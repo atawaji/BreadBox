@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<preset_data>
+  <preset Name="OldGame">
+    <button ID="A">S</button>
+    <button ID="Start">Escape</button>
+    <trigger ID="LeftTrigger">Q</trigger>
+    <trigger ID="RightTrigger">E</trigger>
+    <axis ID="X" Position="Min">Left</axis>
+    <axis ID="X" Position="Max">Right</axis>
+    <axis ID="Y" Position="Min">Down</axis>
+    <axis ID="Y" Position="Max">Up</axis>
+    <dpad ID="Up">I</dpad>
+    <dpad ID="Down">K</dpad>
+    <dpad ID="Left">J</dpad>
+    <dpad ID="Right">L</dpad>
+    <custom ID="Button_A">Enter</custom>
+    <custom ID="Left_Trigger">F</custom>
+    <custom ID="Axis_X_Min">G</custom>
+    <custom ID="Dpad_Up">T</custom>
+  </preset>
+</preset_data>

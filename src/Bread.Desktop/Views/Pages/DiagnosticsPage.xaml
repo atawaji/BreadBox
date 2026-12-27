@@ -1,0 +1,191 @@
+<UserControl x:Class="Bread.Desktop.Views.Pages.DiagnosticsPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             d:DesignHeight="640"
+             d:DesignWidth="880"
+             Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+             TextElement.Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+             mc:Ignorable="d">
+    <Grid Margin="24,16,24,16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid Margin="0,0,0,14">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel>
+                <ui:TextBlock FontTypography="Title" Text="Diagnostics" />
+                <ui:TextBlock Margin="0,4,0,0"
+                              Appearance="Secondary"
+                              TextWrapping="Wrap"
+                              Text="Snapshot of capture, emulation, Raw Input and masking. Refreshes on state changes and once per second." />
+            </StackPanel>
+            <ui:TextBlock Grid.Column="1"
+                          Margin="12,0,10,0"
+                          VerticalAlignment="Center"
+                          Appearance="Secondary"
+                          FontSize="12.5"
+                          Text="{Binding DiagnosticsUpdatedText}" />
+            <ui:Button Grid.Column="2"
+                       Content="Refresh"
+                       Command="{Binding RefreshDiagnosticsCommand}"
+                       Icon="{ui:SymbolIcon ArrowClockwise24}"
+                       Appearance="Secondary"
+                       VerticalAlignment="Center"
+                       ToolTip="Capture a fresh diagnostics snapshot now." />
+        </Grid>
+
+        <ScrollViewer Grid.Row="1"
+                      HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollBarVisibility="Auto">
+            <Grid Margin="0,0,6,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="12" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="12" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Session -->
+                <ui:Card Grid.Row="0" Grid.Column="0" Padding="16" VerticalAlignment="Top">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="Games24"
+                                           FontSize="18"
+                                           Margin="0,0,8,0"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                            <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Session" />
+                        </StackPanel>
+                        <Grid Margin="0,10,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="150" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <ui:TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Input capture" />
+                            <ui:TextBlock Grid.Row="0" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagInputCapture}" />
+                            <ui:TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Emulation" />
+                            <ui:TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagEmulation}" />
+                            <ui:TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Active game profile" />
+                            <ui:TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagActiveProfile}" />
+                            <ui:TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Configured slots" />
+                            <ui:TextBlock Grid.Row="3" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagSlotCount}" />
+                            <ui:TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Raw Input devices" />
+                            <ui:TextBlock Grid.Row="4" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagRawInputSummary}" />
+                            <ui:TextBlock Grid.Row="5" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Raw Input events" />
+                            <ui:TextBlock Grid.Row="5" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagRawInputEvents}" />
+                        </Grid>
+                    </StackPanel>
+                </ui:Card>
+
+                <!-- Translation pipeline -->
+                <ui:Card Grid.Row="0" Grid.Column="2" Padding="16" VerticalAlignment="Top">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="DataHistogram24"
+                                           FontSize="18"
+                                           Margin="0,0,8,0"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                            <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Translation pipeline" />
+                        </StackPanel>
+                        <Grid Margin="0,10,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="160" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <ui:TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Mode" />
+                            <ui:TextBlock Grid.Row="0" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagPipelineMode}" />
+                            <ui:TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Queued events" />
+                            <ui:TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagQueuedEvents}" />
+                            <ui:TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Processed events" />
+                            <ui:TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagProcessedEvents}" />
+                            <ui:TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Dropped events" />
+                            <ui:TextBlock Grid.Row="3" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagDroppedEvents}" />
+                            <ui:TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Stuck-key releases" />
+                            <ui:TextBlock Grid.Row="4" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagStuckKeyReleases}" />
+                            <ui:TextBlock Grid.Row="5" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Pending reconnects" />
+                            <ui:TextBlock Grid.Row="5" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagPendingReconnects}" />
+                            <ui:TextBlock Grid.Row="6" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Tracked pressed keys" />
+                            <ui:TextBlock Grid.Row="6" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagTrackedPressedKeys}" />
+                            <ui:TextBlock Grid.Row="7" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Active macros" />
+                            <ui:TextBlock Grid.Row="7" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagActiveMacros}" />
+                            <ui:TextBlock Grid.Row="8" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Macro steps executed" />
+                            <ui:TextBlock Grid.Row="8" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagMacroSteps}" />
+                        </Grid>
+                    </StackPanel>
+                </ui:Card>
+
+                <!-- HID masking -->
+                <ui:Card Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3" Padding="16">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="Shield24"
+                                           FontSize="18"
+                                           Margin="0,0,8,0"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                            <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="HID masking" />
+                        </StackPanel>
+                        <Grid Margin="0,10,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="150" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <ui:TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Proxy" />
+                            <ui:TextBlock Grid.Row="0" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagMaskingAvailability}" />
+                            <ui:TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Proxy executable" />
+                            <ui:TextBlock Grid.Row="1"
+                                          Grid.Column="1"
+                                          Style="{StaticResource MetricValue}"
+                                          FontFamily="{StaticResource MonoFontFamily}"
+                                          FontSize="11.5"
+                                          Text="{Binding DiagMaskingProxy}" />
+                            <ui:TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Stored rules" />
+                            <ui:TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagMaskingRuleCount}" />
+                        </Grid>
+                    </StackPanel>
+                </ui:Card>
+            </Grid>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

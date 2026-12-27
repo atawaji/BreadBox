@@ -1,0 +1,125 @@
+namespace Bread.Desktop.Views;
+
+using System.Collections.Specialized;
+using System.Windows;
+using System.Windows.Threading;
+using Bread.Desktop.ViewModels;
+using Wpf.Ui.Controls;
+
+/// <summary>
+/// Main window code-behind. It only handles view concerns (the collapsible activity log and
+/// its auto-scroll) and leaves all state and commands to <see cref="MainViewModel"/>.
+/// </summary>
+public partial class MainWindow : FluentWindow
+{
+    private MainViewModel? _viewModel;
+    private FrameworkElement? _currentPage;
+    private bool _logScrollPending;
+    private bool _initialNavigationDone;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        RootNavigation.Navigated += OnNavigated;
+        DataContextChanged += OnDataContextChanged;
+        Loaded += OnLoaded;
+        Closed += OnClosed;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_initialNavigationDone)
+        {
+            return;
+        }
+
+        _initialNavigationDone = true;
+        RootNavigation.Navigate(typeof(Pages.ControllersPage), DataContext);
+    }
+
+    /// <summary>
+    /// Pages hosted by the NavigationView's frame do not inherit the window's data context,
+    /// so each navigated page is given the shell's <see cref="FrameworkElement.DataContext"/>.
+    /// </summary>
+    private void OnNavigated(NavigationView sender, NavigatedEventArgs args)
+    {
+        _currentPage = args.Page as FrameworkElement;
+        if (_currentPage is not null)
+        {
+            _currentPage.DataContext = DataContext;
+        }
+    }
+
+    private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        DetachLogSubscriptions();
+        _viewModel = DataContext as MainViewModel;
+        if (_viewModel is not null)
+        {
+            _viewModel.LogEntries.CollectionChanged += OnLogEntriesChanged;
+        }
+
+        if (_currentPage is not null)
+        {
+            _currentPage.DataContext = DataContext;
+        }
+    }
+
+    private void OnLogEntriesChanged(object? sender, NotifyCollectionChangedEventArgs e) => ScheduleLogScroll();
+
+    private void OnToggleLogClick(object sender, RoutedEventArgs e)
+    {
+        var show = LogPanel.Visibility != Visibility.Visible;
+        LogPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        LogToggleButton.Content = show ? "Hide log" : "Activity log";
+        if (show)
+        {
+            ScheduleLogScroll();
+        }
+    }
+
+    /// <summary>
+    /// Scrolls the activity log after the current dispatcher operation finishes. Calling
+    /// <c>ScrollIntoView</c> on the log list directly from a CollectionChanged handler forces a
+    /// nested layout pass while the ItemsControl is still applying the same change, which makes
+    /// WPF throw "An ItemsControl is inconsistent with its items source".
+    /// </summary>
+    private void ScheduleLogScroll()
+    {
+        if (_logScrollPending || LogPanel.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        _logScrollPending = true;
+        Dispatcher.BeginInvoke(
+            DispatcherPriority.Background,
+            new Action(() =>
+            {
+                _logScrollPending = false;
+                if (_viewModel is null
+                    || !IsLoaded
+                    || LogPanel.Visibility != Visibility.Visible
+                    || _viewModel.LogEntries.Count == 0
+                    || LogList.Items.Count == 0)
+                {
+                    return;
+                }
+
+                LogList.ScrollIntoView(_viewModel.LogEntries[^1]);
+            }));
+    }
+
+    private void OnClosed(object? sender, EventArgs e) => DetachLogSubscriptions();
+
+    private void DetachLogSubscriptions()
+    {
+        if (_viewModel is not null)
+        {
+            _viewModel.LogEntries.CollectionChanged -= OnLogEntriesChanged;
+            _viewModel = null;
+        }
+
+        _logScrollPending = false;
+    }
+}

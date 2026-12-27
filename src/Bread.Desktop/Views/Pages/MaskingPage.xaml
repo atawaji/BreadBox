@@ -1,0 +1,221 @@
+<UserControl x:Class="Bread.Desktop.Views.Pages.MaskingPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             d:DesignHeight="640"
+             d:DesignWidth="880"
+             Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+             TextElement.Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+             mc:Ignorable="d">
+    <Grid Margin="24,16,24,16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Margin="0,0,0,14">
+            <ui:TextBlock FontTypography="Title" Text="Masking" />
+            <ui:TextBlock Margin="0,4,0,0"
+                          Appearance="Secondary"
+                          TextWrapping="Wrap"
+                          Text="Hide physical keyboards and mice from selected game processes only. Raw Input capture and other applications keep receiving input." />
+        </StackPanel>
+
+        <ScrollViewer Grid.Row="1"
+                      HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="0,0,6,0">
+                <!-- Proxy status -->
+                <ui:Card Margin="0,0,0,12" Padding="16">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse Width="9"
+                                         Height="9"
+                                         Margin="0,0,8,0"
+                                         VerticalAlignment="Center">
+                                    <Ellipse.Style>
+                                        <Style TargetType="{x:Type Ellipse}">
+                                            <Setter Property="Fill" Value="{DynamicResource SystemFillColorCautionBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Masking.IsAvailable}" Value="True">
+                                                    <Setter Property="Fill" Value="{DynamicResource SystemFillColorSuccessBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Ellipse.Style>
+                                </Ellipse>
+                                <ui:TextBlock FontSize="16"
+                                              FontWeight="SemiBold"
+                                              Text="hidshim proxy" />
+                            </StackPanel>
+                            <ui:TextBlock Margin="0,6,0,0"
+                                          Appearance="Secondary"
+                                          FontSize="12.5"
+                                          TextWrapping="Wrap"
+                                          Text="{Binding Masking.AvailabilityText}" />
+                            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                <ui:TextBlock Style="{StaticResource CaptionText}"
+                                              Text="Proxy:" />
+                                <ui:TextBlock Margin="6,0,0,0"
+                                              FontFamily="{StaticResource MonoFontFamily}"
+                                              FontSize="11.5"
+                                              TextTrimming="CharacterEllipsis"
+                                              Text="{Binding Masking.ProxyPathText}" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1"
+                                    Orientation="Horizontal"
+                                    VerticalAlignment="Center"
+                                    Margin="16,0,0,0">
+                            <ui:Button Content="Apply rules"
+                                       Command="{Binding Masking.ApplyRulesCommand}"
+                                       Icon="{ui:SymbolIcon ShieldCheckmark24}"
+                                       Appearance="Primary"
+                                       Margin="0,0,8,0"
+                                       ToolTip="Validate, save and apply the rules below to the hidshim proxy." />
+                            <ui:Button Content="Clear rules"
+                                       Command="{Binding Masking.ClearRulesCommand}"
+                                       Icon="{ui:SymbolIcon Delete24}"
+                                       Appearance="Danger"
+                                       ToolTip="Remove all masking rules and ask the proxy to stop hiding devices." />
+                        </StackPanel>
+                    </Grid>
+                </ui:Card>
+
+                <!-- Rules -->
+                <ui:Card Padding="16">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <ui:TextBlock FontSize="16"
+                                              FontWeight="SemiBold"
+                                              Text="Masking rules" />
+                                <ui:TextBlock Margin="0,2,0,0"
+                                              Appearance="Secondary"
+                                              FontSize="12.5"
+                                              TextWrapping="Wrap"
+                                              Text="Each rule hides matching physical devices from one process. Leave the device filter empty to hide every keyboard or mouse from that process." />
+                            </StackPanel>
+                            <ui:Button Grid.Column="1"
+                                       Content="Add rule"
+                                       Command="{Binding Masking.AddRuleCommand}"
+                                       Icon="{ui:SymbolIcon Add24}"
+                                       Appearance="Secondary"
+                                       VerticalAlignment="Top"
+                                       Margin="16,0,0,0"
+                                       ToolTip="Add a new masking rule." />
+                        </Grid>
+
+                        <ui:TextBlock Margin="0,10,0,6"
+                                      FontSize="12.5"
+                                      FontWeight="SemiBold"
+                                      Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                      Text="{Binding Masking.RulesSummary}"
+                                      Visibility="{Binding Masking.HasRules, Converter={StaticResource BoolToVisibility}}" />
+
+                        <ui:TextBlock Text="No masking rules yet. Add a rule for a game process and apply it to hide physical keyboards or mice from that game only.">
+                            <ui:TextBlock.Style>
+                                <Style TargetType="{x:Type ui:TextBlock}" BasedOn="{StaticResource EmptyState}">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Masking.HasRules}" Value="True">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ui:TextBlock.Style>
+                        </ui:TextBlock>
+
+                        <ItemsControl ItemsSource="{Binding Masking.Rules}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Margin="0,0,0,8"
+                                            Padding="12"
+                                            Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}"
+                                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="6">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="2*" />
+                                                <ColumnDefinition Width="12" />
+                                                <ColumnDefinition Width="2*" />
+                                                <ColumnDefinition Width="16" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="12" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+
+                                            <ui:TextBlock Grid.Row="0"
+                                                          Grid.Column="0"
+                                                          Style="{StaticResource FieldLabel}"
+                                                          Text="Target process" />
+                                            <ui:TextBlock Grid.Row="0"
+                                                          Grid.Column="2"
+                                                          Style="{StaticResource FieldLabel}"
+                                                          Text="HID device filter (optional)" />
+
+                                            <TextBox Grid.Row="1"
+                                                     Grid.Column="0"
+                                                     Text="{Binding ProcessName, UpdateSourceTrigger=PropertyChanged}"
+                                                     ToolTip="Process name such as game or game.exe. The .exe suffix is optional." />
+                                            <TextBox Grid.Row="1"
+                                                     Grid.Column="2"
+                                                     Text="{Binding DeviceInstanceId, UpdateSourceTrigger=PropertyChanged}"
+                                                     ToolTip="Optional HID device instance id or vendor/product fragment. Leave empty to hide all matching keyboards/mice from the process." />
+
+                                            <StackPanel Grid.Row="1"
+                                                        Grid.Column="4"
+                                                        Orientation="Horizontal"
+                                                        VerticalAlignment="Center">
+                                                <CheckBox Content="Keyboards"
+                                                          IsChecked="{Binding HideKeyboards}"
+                                                          Margin="0,0,12,0" />
+                                                <CheckBox Content="Mice"
+                                                          IsChecked="{Binding HideMice}" />
+                                            </StackPanel>
+
+                                            <ui:Button Grid.Row="1"
+                                                       Grid.Column="6"
+                                                       Content="Remove"
+                                                       Command="{Binding DataContext.Masking.RemoveRuleCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                                                       CommandParameter="{Binding}"
+                                                       Appearance="Danger"
+                                                       Padding="10,4"
+                                                       FontSize="12.5"
+                                                       VerticalAlignment="Center"
+                                                       ToolTip="Remove this masking rule." />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </ui:Card>
+
+                <ui:TextBlock Margin="4,10,4,0"
+                              Appearance="Secondary"
+                              FontSize="12"
+                              TextWrapping="Wrap"
+                              Text="Rules only hide devices from the listed process. Ctrl+Alt+Delete still acts as an emergency stop for emulation." />
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

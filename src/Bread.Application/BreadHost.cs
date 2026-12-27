@@ -1,0 +1,1077 @@
+namespace Bread.Application;
+
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using Bread.Core.Common;
+using Bread.Core.Domain;
+using Bread.Core.Emulation;
+using Bread.Core.Input;
+using Bread.Core.Masking;
+using Bread.Core.Preset;
+using Bread.Core.Profiles;
+using Bread.Core.Services;
+using Bread.Core.Translation;
+using Bread.Infrastructure.HidMaestro;
+using Bread.Infrastructure.Masking;
+using Bread.Infrastructure.RawInput;
+using Microsoft.Extensions.Logging;
+
+/// <summary>
+/// UI-agnostic composition root wiring the Raw Input monitor, input/emulation managers, the
+/// translation pipeline, preset and game-profile persistence and optional HID masking.
+/// WPF and WinUI 3 layers consume this facade plus the underlying observables.
+/// </summary>
+public sealed class BreadHost : ObservableObject, IDisposable
+{
+    private readonly BreadHostOptions _options;
+    private readonly IInputMonitor _monitor;
+    private readonly IXInputBus _xinputBus;
+    private readonly IHidMaskingService? _maskingService;
+    private readonly IRunningProcessSource _processSource;
+    private readonly TimeProvider _timeProvider;
+    private readonly ILogger<BreadHost>? _logger;
+    private readonly InputManager _inputManager;
+    private readonly object _sync = new();
+    private readonly Dictionary<uint, Preset> _basePresets = new();
+
+    private Preset? _preferredPreset;
+    private GameProfile? _activeGameProfile;
+    private Preset? _activeProfilePreset;
+    private ITimer? _profileTimer;
+    private string? _lastPresetError;
+    private string? _lastProfileError;
+    private bool _disposed;
+
+    public BreadHost(
+        BreadHostOptions options,
+        IInputMonitor monitor,
+        IXInputBus xinputBus,
+        Func<uint, IVirtualGamepad>? gamepadFactory = null,
+        IHidMaskingService? maskingService = null,
+        IRunningProcessSource? processSource = null,
+        TimeProvider? timeProvider = null,
+        ILoggerFactory? loggerFactory = null)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(monitor);
+        ArgumentNullException.ThrowIfNull(xinputBus);
+
+        var emulationOptions = options.EmulationManagerOptions
+            ?? throw new ArgumentException("Emulation options are required.", nameof(options));
+        if (emulationOptions.MaxSlotsCount is < 1 or > 4)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "MaxSlotsCount must be between 1 and 4.");
+        }
+
+        if (options.InitialSlotCount < 1 || options.InitialSlotCount > emulationOptions.MaxSlotsCount)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(options),
+                $"InitialSlotCount must be between 1 and {emulationOptions.MaxSlotsCount}.");
+        }
+
+        if (string.IsNullOrWhiteSpace(options.PresetsFilePath))
+        {
+            throw new ArgumentException("A presets file path is required.", nameof(options));
+        }
+
+        if (string.IsNullOrWhiteSpace(options.GameProfilesFilePath))
+        {
+            throw new ArgumentException("A game profiles file path is required.", nameof(options));
+        }
+
+        if (gamepadFactory is null)
+        {
+            gamepadFactory = xinputBus is HidMaestroBus bus
+                ? bus.CreateGamepadFactory()
+                : throw new ArgumentNullException(
+                    nameof(gamepadFactory),
+                    "A gamepad factory is required unless the bus is a HidMaestroBus.");
+        }
+
+        _options = options;
+        _monitor = monitor;
+        _xinputBus = xinputBus;
+        _maskingService = maskingService;
+        _processSource = processSource ?? new RunningProcessSource(loggerFactory?.CreateLogger<RunningProcessSource>());
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _logger = loggerFactory?.CreateLogger<BreadHost>();
+
+        PresetManager = new PresetManager(options.PresetsFilePath, loggerFactory?.CreateLogger<PresetManager>());
+        PresetManager.LoadFailed += OnPresetLoadFailed;
+
+        GameProfiles = new GameProfileStore();
+
+        _inputManager = new InputManager(monitor, loggerFactory?.CreateLogger<InputManager>());
+        InputManager = _inputManager;
+        EmulationManager = new EmulationManager(
+            new ObservableCollection<IEmulationSlot>(),
+            gamepadFactory,
+            InputManager,
+            xinputBus,
+            emulationOptions,
+            loggerFactory?.CreateLogger<EmulationManager>(),
+            _timeProvider);
+        Splitter = new Splitter(
+            InputManager,
+            EmulationManager,
+            loggerFactory?.CreateLogger<Splitter>(),
+            options.SplitterOptions,
+            _timeProvider);
+
+        _inputManager.PropertyChanged += OnInputManagerPropertyChanged;
+        _inputManager.EmergencyStop += OnEmergencyStop;
+        EmulationManager.EmulationStarted += OnEmulationStateChanged;
+        EmulationManager.EmulationStopped += OnEmulationStateChanged;
+        EmulationManager.Slots.CollectionChanged += OnSlotsCollectionChanged;
+        if (_maskingService is not null)
+        {
+            _maskingService.RulesChanged += OnMaskingRulesChanged;
+        }
+
+        // Load persisted presets and create the initial slots before profiles can be applied.
+        var succeeded = PresetManager.Load();
+        if (!succeeded)
+        {
+            // OnPresetLoadFailed already captured the error and forwarded the event.
+            _lastPresetError ??= "The presets file could not be read; built-in presets were restored.";
+        }
+
+        _preferredPreset = ResolvePresetByName(options.DefaultPresetName);
+        EmulationManager.ChangeSlotsCountBy(options.InitialSlotCount);
+        if (!succeeded)
+        {
+            // PresetManager.Load only invalidates slots passed to it; the initial slots are
+            // created afterwards, so apply the legacy startup invalidation here.
+            foreach (var slot in EmulationManager.Slots)
+            {
+                slot.InvalidateReason = SlotInvalidationReason.Presets_Parse_Failed;
+            }
+        }
+
+        ReloadProfilesCore();
+        RefreshActiveGameProfile();
+    }
+
+    /// <summary>Raised when capture, emulation, profiles, presets or masking state changes.</summary>
+    public event EventHandler? StateChanged;
+
+    /// <summary>Raised after presets were added, removed or reloaded.</summary>
+    public event EventHandler? PresetsChanged;
+
+    /// <summary>Raised after the game profile list was loaded from disk.</summary>
+    public event EventHandler? ProfilesChanged;
+
+    /// <summary>Raised when the persisted presets file could not be parsed.</summary>
+    public event EventHandler<PresetLoadFailedEventArgs>? PresetLoadFailed;
+
+    public BreadHostOptions Options => _options;
+
+    public PresetManager PresetManager { get; }
+
+    public ObservableCollection<Preset> Presets => PresetManager.Presets;
+
+    public GameProfileStore GameProfiles { get; }
+
+    public IInputManager InputManager { get; }
+
+    public IEmulationManager EmulationManager { get; }
+
+    public Splitter Splitter { get; }
+
+    public IHidMaskingService? Masking => _maskingService;
+
+    public bool IsInputRunning => InputManager.IsRunning;
+
+    public bool IsEmulationStarted => EmulationManager.IsEmulationStarted;
+
+    /// <summary>
+    /// Gets whether the virtual-controller driver is ready. Buses without a separate driver
+    /// (such as test doubles) are reported as ready.
+    /// </summary>
+    public bool IsVirtualControllerDriverInstalled =>
+        _xinputBus is not IVirtualControllerDriver driver || driver.IsDriverInstalled;
+
+    /// <summary>
+    /// Installs the virtual-controller driver when the bus exposes one. This requires the
+    /// calling process to be elevated.
+    /// </summary>
+    public void InstallVirtualControllerDriver()
+    {
+        ThrowIfDisposed();
+        if (_xinputBus is IVirtualControllerDriver driver)
+        {
+            driver.InstallDriver();
+        }
+    }
+
+    /// <summary>
+    /// Re-reads the virtual-controller driver state after an external installer ran.
+    /// </summary>
+    public void RefreshVirtualControllerDriverState()
+    {
+        ThrowIfDisposed();
+        if (!EmulationManager.IsEmulationStarted && _xinputBus is IVirtualControllerDriver driver)
+        {
+            driver.RefreshDriverState();
+        }
+    }
+
+    public GameProfile? ActiveGameProfile
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _activeGameProfile;
+            }
+        }
+    }
+
+    public string? LastPresetError
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _lastPresetError;
+            }
+        }
+    }
+
+    public string? LastProfileError
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _lastProfileError;
+            }
+        }
+    }
+
+    public string? LastError => LastPresetError ?? LastProfileError;
+
+    /// <summary>
+    /// Creates a host composed with the real Windows implementations: Raw Input capture,
+    /// HIDMaestro virtual controllers, hidshim-style masking (optional) and system services.
+    /// </summary>
+    public static BreadHost CreateDefault(
+        BreadHostOptions? options = null,
+        ILoggerFactory? loggerFactory = null)
+    {
+        options ??= new BreadHostOptions();
+        var bus = new HidMaestroBus(loggerFactory?.CreateLogger<HidMaestroBus>());
+        try
+        {
+            var monitor = new RawInputMonitor(loggerFactory?.CreateLogger<RawInputMonitor>());
+            IHidMaskingService? masking = options.EnableHidMasking
+                ? new HidShimMaskingService(
+                    options.HidShimOptions,
+                    loggerFactory?.CreateLogger<HidShimMaskingService>())
+                : null;
+            return new BreadHost(
+                options,
+                monitor,
+                bus,
+                bus.CreateGamepadFactory(),
+                masking,
+                loggerFactory: loggerFactory);
+        }
+        catch
+        {
+            bus.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Starts input capture (if needed), device auto-assignment, profile polling and matching.</summary>
+    public void Start()
+    {
+        ThrowIfDisposed();
+
+        if (!InputManager.IsRunning)
+        {
+            InputManager.Start();
+            AutoAssignDevices();
+        }
+
+        EnsureProfileTimer();
+        RefreshActiveGameProfile();
+        OnPropertyChanged(nameof(IsInputRunning));
+        RaiseStateChanged();
+    }
+
+    /// <summary>Stops emulation and input capture.</summary>
+    public void Stop()
+    {
+        ThrowIfDisposed();
+
+        if (EmulationManager.IsEmulationStarted)
+        {
+            EmulationManager.Stop();
+        }
+
+        DisposeProfileTimer();
+        if (InputManager.IsRunning)
+        {
+            InputManager.Stop();
+        }
+
+        OnPropertyChanged(nameof(IsInputRunning));
+        RaiseStateChanged();
+    }
+
+    /// <summary>
+    /// Starts emulation. Capture is started automatically when it is not running yet.
+    /// </summary>
+    public void StartEmulation(bool forced = false)
+    {
+        ThrowIfDisposed();
+        if (!InputManager.IsRunning)
+        {
+            Start();
+        }
+
+        EmulationManager.Start(forced);
+    }
+
+    /// <summary>Stops emulation while leaving input capture and profile watching running.</summary>
+    public void StopEmulation()
+    {
+        ThrowIfDisposed();
+        if (EmulationManager.IsEmulationStarted)
+        {
+            EmulationManager.Stop();
+        }
+    }
+
+    /// <summary>Adds a slot when emulation is stopped and fewer than the maximum are configured.</summary>
+    public bool AddSlot()
+    {
+        ThrowIfDisposed();
+        ThrowIfEmulationStarted("add slots");
+        if (EmulationManager.Slots.Count >= _options.EmulationManagerOptions.MaxSlotsCount)
+        {
+            return false;
+        }
+
+        EmulationManager.ChangeSlotsCountBy(1);
+        RaiseStateChanged();
+        return true;
+    }
+
+    /// <summary>Removes the last slot when emulation is stopped; at least one slot is kept.</summary>
+    public bool RemoveSlot()
+    {
+        ThrowIfDisposed();
+        ThrowIfEmulationStarted("remove slots");
+        if (EmulationManager.Slots.Count <= 1)
+        {
+            return false;
+        }
+
+        var removedNumber = EmulationManager.Slots[^1].SlotNumber;
+        EmulationManager.ChangeSlotsCountBy(-1);
+        lock (_sync)
+        {
+            _basePresets.Remove(removedNumber);
+        }
+
+        RaiseStateChanged();
+        return true;
+    }
+
+    /// <summary>
+    /// Selects the preset for one slot. While a game profile overrides the preset, the
+    /// selection becomes the base preset restored when the profile ends.
+    /// </summary>
+    public bool SelectPresetForSlot(uint slotNumber, Preset preset)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(preset);
+
+        lock (_sync)
+        {
+            var slot = FindSlot(slotNumber);
+            if (slot is null)
+            {
+                return false;
+            }
+
+            _basePresets[slotNumber] = preset;
+            _preferredPreset = preset;
+            if (_activeProfilePreset is null)
+            {
+                slot.Preset = preset;
+            }
+        }
+
+        RaiseStateChanged();
+        return true;
+    }
+
+    /// <summary>Selects the preset for every slot and for slots added later.</summary>
+    public bool SelectPresetForAllSlots(Preset preset)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(preset);
+
+        lock (_sync)
+        {
+            _preferredPreset = preset;
+            foreach (var slot in EmulationManager.Slots)
+            {
+                _basePresets[slot.SlotNumber] = preset;
+                if (_activeProfilePreset is null)
+                {
+                    slot.Preset = preset;
+                }
+            }
+        }
+
+        RaiseStateChanged();
+        return true;
+    }
+
+    /// <summary>Assigns the keyboard and mouse of a slot; only allowed while emulation is stopped.</summary>
+    public bool SelectDevicesForSlot(uint slotNumber, Keyboard keyboard, Mouse mouse)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(keyboard);
+        ArgumentNullException.ThrowIfNull(mouse);
+        ThrowIfEmulationStarted("change input devices");
+
+        var slot = FindSlot(slotNumber);
+        if (slot is null)
+        {
+            return false;
+        }
+
+        slot.Keyboard = keyboard;
+        slot.Mouse = mouse;
+        RefreshInputInvalidation(slot);
+        RaiseStateChanged();
+        return true;
+    }
+
+    /// <summary>Recreates a slot through the emulation manager (allowed only while stopped).</summary>
+    public bool ResetSlot(uint slotNumber)
+    {
+        ThrowIfDisposed();
+        ThrowIfEmulationStarted("reset slots");
+
+        if (FindSlot(slotNumber) is not EmulationSlot slot)
+        {
+            return false;
+        }
+
+        slot.RequestReset();
+        RaiseStateChanged();
+        return true;
+    }
+
+    /// <summary>Assigns free connected keyboards/mice to slots that have no device selected yet.</summary>
+    public void AutoAssignDevices()
+    {
+        ThrowIfDisposed();
+        var changed = false;
+        foreach (var slot in EmulationManager.Slots)
+        {
+            if (slot.Keyboard.DeviceID == 0)
+            {
+                var keyboard = InputManager.Keyboards.FirstOrDefault(candidate =>
+                    candidate.DeviceID != 0 && !IsAssigned(candidate, slot));
+                if (keyboard is not null)
+                {
+                    slot.Keyboard = keyboard;
+                    changed = true;
+                }
+            }
+
+            if (slot.Mouse.DeviceID == 0)
+            {
+                var mouse = InputManager.Mice.FirstOrDefault(candidate =>
+                    candidate.DeviceID != 0 && !IsAssigned(candidate, slot));
+                if (mouse is not null)
+                {
+                    slot.Mouse = mouse;
+                    changed = true;
+                }
+            }
+
+            RefreshInputInvalidation(slot);
+        }
+
+        if (changed)
+        {
+            RaiseStateChanged();
+        }
+    }
+
+    /// <summary>
+    /// Reloads the presets file. On a malformed file the slots are invalidated with
+    /// <see cref="SlotInvalidationReason.Presets_Parse_Failed"/> (legacy behavior) and
+    /// built-in presets remain active; use <see cref="ResetSlot"/> after fixing the file.
+    /// </summary>
+    public bool ReloadPresets()
+    {
+        ThrowIfDisposed();
+
+        bool succeeded;
+        lock (_sync)
+        {
+            succeeded = PresetManager.Load(EmulationManager.Slots);
+            if (succeeded)
+            {
+                _lastPresetError = null;
+            }
+            else
+            {
+                _lastPresetError ??= "The presets file could not be read; built-in presets were restored.";
+            }
+
+            _preferredPreset = ResolvePresetByName(_preferredPreset?.Name ?? _options.DefaultPresetName);
+
+            if (_activeGameProfile is not null)
+            {
+                try
+                {
+                    _activeProfilePreset = ResolveProfilePreset(_activeGameProfile);
+                }
+                catch (Exception exception)
+                {
+                    _activeProfilePreset = null;
+                    _lastProfileError = $"Game profile '{_activeGameProfile.Name}' could not be applied: {exception.Message}";
+                    _logger?.LogWarning(exception, "Game profile {Profile} could not be re-resolved after reloading presets", _activeGameProfile.Name);
+                }
+            }
+
+            foreach (var slot in EmulationManager.Slots)
+            {
+                if (_basePresets.TryGetValue(slot.SlotNumber, out var previous))
+                {
+                    _basePresets[slot.SlotNumber] = ResolvePresetByName(previous.Name);
+                }
+            }
+
+            ApplyPresetsLocked();
+        }
+
+        PresetsChanged?.Invoke(this, EventArgs.Empty);
+        OnPropertyChanged(nameof(LastPresetError));
+        OnPropertyChanged(nameof(LastProfileError));
+        OnPropertyChanged(nameof(LastError));
+        RaiseStateChanged();
+        return succeeded;
+    }
+
+    /// <summary>Persists the current presets to <see cref="BreadHostOptions.PresetsFilePath"/>.</summary>
+    public void SavePresets()
+    {
+        ThrowIfDisposed();
+        EnsureDirectoryFor(PresetManager.PresetsFilePath);
+        PresetManager.Save();
+    }
+
+    /// <summary>Reloads game profiles from disk and re-evaluates the active profile.</summary>
+    public void ReloadProfiles()
+    {
+        ThrowIfDisposed();
+        ReloadProfilesCore();
+        ProfilesChanged?.Invoke(this, EventArgs.Empty);
+        RefreshActiveGameProfile();
+        OnPropertyChanged(nameof(LastProfileError));
+        OnPropertyChanged(nameof(LastError));
+        RaiseStateChanged();
+    }
+
+    /// <summary>Persists the current game profiles using the format implied by the file extension.</summary>
+    public void SaveProfiles()
+    {
+        ThrowIfDisposed();
+        EnsureDirectoryFor(_options.GameProfilesFilePath);
+        GameProfiles.Save(_options.GameProfilesFilePath);
+    }
+
+    /// <summary>
+    /// Explicitly applies a game profile (or clears it when <paramref name="profile"/> is
+    /// <see langword="null"/>). If the profile's preset cannot be resolved the previous
+    /// profile and slot presets are kept and <see cref="LastProfileError"/> is set.
+    /// </summary>
+    public void ApplyGameProfile(GameProfile? profile)
+    {
+        ThrowIfDisposed();
+
+        Preset? overridePreset = null;
+        if (profile is not null)
+        {
+            try
+            {
+                overridePreset = ResolveProfilePreset(profile);
+            }
+            catch (Exception exception)
+            {
+                _logger?.LogWarning(exception, "Game profile {Profile} could not be resolved", profile.Name);
+                lock (_sync)
+                {
+                    _lastProfileError = $"Game profile '{profile.Name}' could not be applied: {exception.Message}";
+                }
+
+                OnPropertyChanged(nameof(LastProfileError));
+                OnPropertyChanged(nameof(LastError));
+                RaiseStateChanged();
+                return;
+            }
+        }
+
+        lock (_sync)
+        {
+            _activeGameProfile = profile;
+            _activeProfilePreset = overridePreset;
+            _lastProfileError = null;
+            ApplyPresetsLocked();
+        }
+
+        OnPropertyChanged(nameof(ActiveGameProfile));
+        OnPropertyChanged(nameof(LastProfileError));
+        OnPropertyChanged(nameof(LastError));
+        RaiseStateChanged();
+    }
+
+    /// <summary>Evaluates running processes and applies the first matching enabled profile, if any.</summary>
+    public void RefreshActiveGameProfile()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        GameProfile? matched = null;
+        try
+        {
+            var candidates = GameProfiles.Profiles.Where(profile => profile.Enabled && profile.Processes.Count > 0).ToArray();
+            if (candidates.Length > 0)
+            {
+                var names = new HashSet<string>(
+                    _processSource
+                        .GetRunningProcessNames()
+                        .Where(name => !string.IsNullOrWhiteSpace(name))
+                        .Select(GameProfile.NormalizeProcessName),
+                    StringComparer.OrdinalIgnoreCase);
+
+                foreach (var profile in candidates)
+                {
+                    if (profile.Processes.Any(process => names.Contains(GameProfile.NormalizeProcessName(process))))
+                    {
+                        matched = profile;
+                        break;
+                    }
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogWarning(exception, "Enumerating running processes for game profiles failed");
+            return;
+        }
+
+        GameProfile? current;
+        lock (_sync)
+        {
+            current = _activeGameProfile;
+        }
+
+        if (!ReferenceEquals(current, matched))
+        {
+            ApplyGameProfile(matched);
+        }
+    }
+
+    /// <summary>Drives a deterministic output test pattern through the slot's virtual gamepad.</summary>
+    public void ApplyOutputTestPattern(uint slotNumber, int pattern)
+    {
+        ThrowIfDisposed();
+        var slot = GetTestableSlot(slotNumber);
+        HidMaestroOutputTester.ApplyPattern(slot.Gamepad, pattern);
+    }
+
+    /// <summary>Releases every button, trigger, stick and D-pad direction on the slot's gamepad.</summary>
+    public void ResetOutputTest(uint slotNumber)
+    {
+        ThrowIfDisposed();
+        var slot = GetTestableSlot(slotNumber);
+        HidMaestroOutputTester.Reset(slot.Gamepad);
+    }
+
+    /// <summary>Captures a diagnostics snapshot for a diagnostics view.</summary>
+    public BreadDiagnostics GetDiagnostics()
+    {
+        string? activeProfile;
+        lock (_sync)
+        {
+            activeProfile = _activeGameProfile?.Name;
+        }
+
+        return new BreadDiagnostics(
+            InputRunning: InputManager.IsRunning,
+            EmulationStarted: EmulationManager.IsEmulationStarted,
+            ActiveGameProfile: activeProfile,
+            SlotCount: EmulationManager.Slots.Count,
+            Pipeline: Splitter.Diagnostics,
+            RawInput: _monitor is RawInputMonitor rawInput ? rawInput.Diagnostics : null,
+            MaskingAvailable: _maskingService?.IsAvailable ?? false,
+            MaskingProxyPath: _maskingService?.ProxyPath,
+            MaskingRuleCount: _maskingService?.Rules.Count ?? 0);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        DisposeProfileTimer();
+
+        _inputManager.PropertyChanged -= OnInputManagerPropertyChanged;
+        _inputManager.EmergencyStop -= OnEmergencyStop;
+        EmulationManager.EmulationStarted -= OnEmulationStateChanged;
+        EmulationManager.EmulationStopped -= OnEmulationStateChanged;
+        EmulationManager.Slots.CollectionChanged -= OnSlotsCollectionChanged;
+        PresetManager.LoadFailed -= OnPresetLoadFailed;
+        if (_maskingService is not null)
+        {
+            _maskingService.RulesChanged -= OnMaskingRulesChanged;
+        }
+
+        try
+        {
+            if (EmulationManager.IsEmulationStarted)
+            {
+                EmulationManager.Stop();
+            }
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogWarning(exception, "Stopping emulation during shutdown failed");
+        }
+
+        Splitter.Dispose();
+        EmulationManager.Dispose();
+        InputManager.Dispose();
+        _maskingService?.Dispose();
+        (_xinputBus as IDisposable)?.Dispose();
+        OnPropertyChanged(nameof(IsInputRunning));
+        OnPropertyChanged(nameof(IsEmulationStarted));
+        GC.SuppressFinalize(this);
+    }
+
+    private void ReloadProfilesCore()
+    {
+        try
+        {
+            if (File.Exists(_options.GameProfilesFilePath))
+            {
+                GameProfiles.Load(_options.GameProfilesFilePath);
+            }
+            else
+            {
+                GameProfiles.Profiles.Clear();
+            }
+
+            lock (_sync)
+            {
+                _lastProfileError = null;
+            }
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogError(exception, "Reading game profiles from {File} failed", _options.GameProfilesFilePath);
+            lock (_sync)
+            {
+                _lastProfileError = $"Game profiles could not be read: {exception.Message}";
+            }
+
+            return;
+        }
+
+        // Profile instances were replaced: drop the active profile and let the caller re-match.
+        GameProfile? current;
+        lock (_sync)
+        {
+            current = _activeGameProfile;
+        }
+
+        if (current is not null)
+        {
+            ApplyGameProfile(null);
+        }
+    }
+
+    private Preset? ResolveProfilePreset(GameProfile profile)
+    {
+        if (!string.IsNullOrWhiteSpace(profile.PresetFile))
+        {
+            var path = profile.PresetFile.Trim();
+            if (!Path.IsPathRooted(path))
+            {
+                var directory = Path.GetDirectoryName(Path.GetFullPath(_options.GameProfilesFilePath));
+                if (!string.IsNullOrEmpty(directory))
+                {
+                    path = Path.Combine(directory, path);
+                }
+            }
+
+            return PresetFileLoader.Load(path);
+        }
+
+        if (!string.IsNullOrWhiteSpace(profile.PresetName))
+        {
+            return PresetManager.FindPreset(profile.PresetName.Trim())
+                ?? throw new InvalidOperationException($"Preset '{profile.PresetName}' was not found.");
+        }
+
+        return null;
+    }
+
+    private void ApplyPresetsLocked()
+    {
+        foreach (var slot in EmulationManager.Slots)
+        {
+            var preset = _activeProfilePreset
+                ?? (_basePresets.TryGetValue(slot.SlotNumber, out var basePreset)
+                    ? basePreset
+                    : _preferredPreset)
+                ?? Preset.Default;
+
+            if (!ReferenceEquals(slot.Preset, preset))
+            {
+                slot.Preset = preset;
+            }
+        }
+    }
+
+    private Preset ResolvePresetByName(string? name)
+    {
+        if (!string.IsNullOrWhiteSpace(name) && PresetManager.FindPreset(name) is { } preset)
+        {
+            return preset;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_options.DefaultPresetName)
+            && PresetManager.FindPreset(_options.DefaultPresetName) is { } configured)
+        {
+            return configured;
+        }
+
+        return Preset.Default;
+    }
+
+    private IEmulationSlot? FindSlot(uint slotNumber) =>
+        EmulationManager.Slots.FirstOrDefault(slot => slot.SlotNumber == slotNumber);
+
+    private IEmulationSlot GetTestableSlot(uint slotNumber)
+    {
+        if (!EmulationManager.IsEmulationStarted)
+        {
+            throw new InvalidOperationException("Start emulation before testing controller output.");
+        }
+
+        return FindSlot(slotNumber)
+            ?? throw new ArgumentException($"Slot #{slotNumber} does not exist.", nameof(slotNumber));
+    }
+
+    private static void RefreshInputInvalidation(IEmulationSlot slot)
+    {
+        var hasKeyboard = slot.Keyboard.DeviceID != 0;
+        var hasMouse = slot.Mouse.DeviceID != 0;
+        switch (slot.InvalidateReason)
+        {
+            case SlotInvalidationReason.No_Input_Device_Selected when hasKeyboard || hasMouse:
+            case SlotInvalidationReason.Keyboard_Unplugged when hasKeyboard:
+            case SlotInvalidationReason.Mouse_Unplugged when hasMouse:
+                slot.InvalidateReason = SlotInvalidationReason.None;
+                break;
+        }
+    }
+
+    private bool IsAssigned(InputDevice device, IEmulationSlot except)
+    {
+        foreach (var slot in EmulationManager.Slots)
+        {
+            if (ReferenceEquals(slot, except))
+            {
+                continue;
+            }
+
+            if (slot.Keyboard.Match(device) || slot.Mouse.Match(device))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void OnSlotsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (e.Action == NotifyCollectionChangedAction.Reset)
+        {
+            lock (_sync)
+            {
+                var existing = EmulationManager.Slots.Select(slot => slot.SlotNumber).ToHashSet();
+                foreach (var number in _basePresets.Keys.Where(number => !existing.Contains(number)).ToList())
+                {
+                    _basePresets.Remove(number);
+                }
+            }
+
+            RaiseStateChanged();
+            return;
+        }
+
+        lock (_sync)
+        {
+            if (e.NewItems is not null)
+            {
+                foreach (IEmulationSlot slot in e.NewItems)
+                {
+                    if (!_basePresets.ContainsKey(slot.SlotNumber))
+                    {
+                        _basePresets[slot.SlotNumber] = _preferredPreset ?? Preset.Default;
+                    }
+
+                    var preset = _activeProfilePreset ?? _basePresets[slot.SlotNumber];
+                    if (!ReferenceEquals(slot.Preset, preset))
+                    {
+                        slot.Preset = preset;
+                    }
+                }
+            }
+        }
+
+        RaiseStateChanged();
+    }
+
+    private void OnPresetLoadFailed(object? sender, PresetLoadFailedEventArgs e)
+    {
+        lock (_sync)
+        {
+            _lastPresetError = e.IsBackupCreated
+                ? "The presets file could not be read; a backup was created and built-in presets were restored."
+                : "The presets file could not be read; built-in presets were restored.";
+        }
+
+        _logger?.LogError(e.Exception, "Presets file {File} failed to load", PresetManager.PresetsFilePath);
+        PresetLoadFailed?.Invoke(this, e);
+        OnPropertyChanged(nameof(LastPresetError));
+        OnPropertyChanged(nameof(LastError));
+        RaiseStateChanged();
+    }
+
+    private void OnEmergencyStop(object? sender, EventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _logger?.LogWarning("Emergency stop gesture (Ctrl+Alt+Delete) detected; stopping emulation");
+        try
+        {
+            if (EmulationManager.IsEmulationStarted)
+            {
+                EmulationManager.Stop();
+            }
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogError(exception, "Stopping emulation after the emergency gesture failed");
+        }
+    }
+
+    private void OnEmulationStateChanged(object? sender, EventArgs e)
+    {
+        OnPropertyChanged(nameof(IsEmulationStarted));
+        RaiseStateChanged();
+    }
+
+    private void OnInputManagerPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(IInputManager.IsRunning))
+        {
+            OnPropertyChanged(nameof(IsInputRunning));
+            RaiseStateChanged();
+        }
+        else if (e.PropertyName is nameof(IInputManager.Keyboards) or nameof(IInputManager.Mice))
+        {
+            RaiseStateChanged();
+        }
+    }
+
+    private void OnMaskingRulesChanged(object? sender, EventArgs e) => RaiseStateChanged();
+
+    private void EnsureProfileTimer()
+    {
+        if (_options.GameProfilePollInterval <= TimeSpan.Zero)
+        {
+            return;
+        }
+
+        lock (_sync)
+        {
+            _profileTimer ??= _timeProvider.CreateTimer(
+                _ => PollGameProfiles(),
+                state: null,
+                dueTime: _options.GameProfilePollInterval,
+                period: _options.GameProfilePollInterval);
+        }
+    }
+
+    private void DisposeProfileTimer()
+    {
+        ITimer? timer;
+        lock (_sync)
+        {
+            timer = _profileTimer;
+            _profileTimer = null;
+        }
+
+        timer?.Dispose();
+    }
+
+    private void PollGameProfiles()
+    {
+        try
+        {
+            RefreshActiveGameProfile();
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogError(exception, "Polling running processes for game profiles failed");
+        }
+    }
+
+    private static void EnsureDirectoryFor(string filePath)
+    {
+        var directory = Path.GetDirectoryName(Path.GetFullPath(filePath));
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+    }
+
+    private void ThrowIfEmulationStarted(string action)
+    {
+        if (EmulationManager.IsEmulationStarted)
+        {
+            throw new InvalidOperationException($"Stop emulation before you {action}.");
+        }
+    }
+
+    private void RaiseStateChanged() => StateChanged?.Invoke(this, EventArgs.Empty);
+
+    private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_disposed, this);
+}

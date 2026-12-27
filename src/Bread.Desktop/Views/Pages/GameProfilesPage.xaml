@@ -1,0 +1,260 @@
+<UserControl x:Class="Bread.Desktop.Views.Pages.GameProfilesPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             d:DesignHeight="640"
+             d:DesignWidth="880"
+             Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+             TextElement.Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+             mc:Ignorable="d">
+    <Grid Margin="24,16,24,16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Margin="0,0,0,14">
+            <ui:TextBlock FontTypography="Title" Text="Game profiles" />
+            <ui:TextBlock Margin="0,4,0,0"
+                          Appearance="Secondary"
+                          TextWrapping="Wrap"
+                          Text="Switch presets automatically based on running processes while capture runs." />
+        </StackPanel>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="290" />
+                <ColumnDefinition Width="14" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Profile list -->
+            <ui:Card Grid.Column="0"
+                     Padding="16"
+                     VerticalAlignment="Stretch"
+                     VerticalContentAlignment="Stretch">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Margin="0,0,0,8">
+                        <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Profiles" />
+                        <ui:TextBlock Margin="0,2,0,0"
+                                      Appearance="Secondary"
+                                      FontSize="12"
+                                      TextWrapping="Wrap"
+                                      Text="Profiles are matched while capture is running." />
+                    </StackPanel>
+
+                    <Grid Grid.Row="1">
+                        <ListBox MinHeight="110"
+                                 ItemsSource="{Binding GameProfiles.Profiles}"
+                                 SelectedItem="{Binding GameProfiles.SelectedProfile}"
+                                 ItemContainerStyle="{StaticResource SelectableListItem}"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <ui:TextBlock FontWeight="SemiBold"
+                                                          TextTrimming="CharacterEllipsis"
+                                                          Text="{Binding DisplayName}" />
+                                            <ui:TextBlock Margin="0,2,0,0"
+                                                          Appearance="Secondary"
+                                                          FontSize="11.5"
+                                                          TextTrimming="CharacterEllipsis"
+                                                          Text="{Binding ProcessesSummary}" />
+                                        </StackPanel>
+                                        <Border Grid.Column="1"
+                                                Style="{StaticResource ActiveBadge}"
+                                                Visibility="{Binding IsActive, Converter={StaticResource BoolToVisibility}}">
+                                            <ui:TextBlock FontSize="10.5"
+                                                          FontWeight="SemiBold"
+                                                          Foreground="{DynamicResource SystemFillColorSuccessBrush}"
+                                                          Text="Active" />
+                                        </Border>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <ui:TextBlock Text="No game profiles yet. Click Add profile to bind a process to a preset.">
+                            <ui:TextBlock.Style>
+                                <Style TargetType="{x:Type ui:TextBlock}" BasedOn="{StaticResource InlineEmptyState}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding GameProfiles.Profiles.Count}" Value="0">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ui:TextBlock.Style>
+                        </ui:TextBlock>
+                    </Grid>
+
+                    <StackPanel Grid.Row="2" Margin="0,10,0,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <ui:Button Content="Add profile"
+                                       Command="{Binding GameProfiles.AddProfileCommand}"
+                                       Appearance="Secondary" />
+                            <ui:Button Grid.Column="2"
+                                       Content="Remove"
+                                       Command="{Binding GameProfiles.RemoveProfileCommand}"
+                                       Appearance="Danger" />
+                        </Grid>
+                        <Grid Margin="0,8,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <ui:Button Content="Apply profile"
+                                       Command="{Binding GameProfiles.ApplyProfileCommand}"
+                                       Appearance="Primary"
+                                       ToolTip="Apply this profile now, overriding every slot's preset until deactivated or another profile matches." />
+                            <ui:Button Grid.Column="2"
+                                       Content="Deactivate"
+                                       Command="{Binding GameProfiles.DeactivateProfileCommand}"
+                                       Appearance="Secondary"
+                                       ToolTip="Clear the active profile and restore each slot's own preset." />
+                        </Grid>
+
+                        <Border Height="1"
+                                Margin="0,12"
+                                Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <ui:Button Content="Reload"
+                                       Command="{Binding GameProfiles.ReloadProfilesCommand}"
+                                       Appearance="Secondary"
+                                       ToolTip="Reload game profiles from disk." />
+                            <ui:Button Grid.Column="2"
+                                       Content="Save profiles"
+                                       Command="{Binding GameProfiles.SaveProfilesCommand}"
+                                       Appearance="Primary"
+                                       ToolTip="Save game profiles in YAML or JSON according to the file extension." />
+                        </Grid>
+                        <ui:TextBlock Margin="0,6,0,0"
+                                      Appearance="Secondary"
+                                      FontSize="11"
+                                      TextTrimming="CharacterEllipsis"
+                                      Text="{Binding GameProfiles.ProfilesFilePath}"
+                                      ToolTip="{Binding GameProfiles.ProfilesFilePath}" />
+                    </StackPanel>
+                </Grid>
+            </ui:Card>
+
+            <!-- Profile settings -->
+            <ui:Card Grid.Column="2"
+                     Padding="18"
+                     VerticalAlignment="Stretch"
+                     VerticalContentAlignment="Stretch">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Profile settings" />
+                        <ui:TextBlock Grid.Column="1" VerticalAlignment="Center">
+                            <Run Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Active: " /><Run FontWeight="SemiBold" Text="{Binding GameProfiles.ActiveProfileText, Mode=OneWay}" />
+                        </ui:TextBlock>
+                    </Grid>
+
+                    <Grid Grid.Row="1" Margin="0,12,0,0">
+                        <ScrollViewer HorizontalScrollBarVisibility="Disabled"
+                                      VerticalScrollBarVisibility="Auto"
+                                      Visibility="{Binding GameProfiles.HasSelectedProfile, Converter={StaticResource BoolToVisibility}}">
+                            <StackPanel Margin="0,0,6,0">
+                                <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Profile name" />
+                                <TextBox Text="{Binding GameProfiles.SelectedProfile.Name, UpdateSourceTrigger=PropertyChanged}" />
+
+                                <CheckBox Margin="0,10,0,0"
+                                          Content="Enabled — activate automatically when a listed process is running"
+                                          IsChecked="{Binding GameProfiles.SelectedProfile.Enabled}" />
+
+                                <ui:TextBlock Style="{StaticResource FieldLabel}"
+                                              Margin="0,12,0,4"
+                                              Text="Process names" />
+                                <TextBox Text="{Binding GameProfiles.SelectedProfile.ProcessesText, UpdateSourceTrigger=PropertyChanged}"
+                                         AcceptsReturn="True"
+                                         TextWrapping="Wrap"
+                                         VerticalScrollBarVisibility="Auto"
+                                         VerticalContentAlignment="Top"
+                                         MinHeight="72"
+                                         MaxHeight="130"
+                                         ToolTip="One process name per line. Commas and semicolons are also accepted." />
+                                <ui:TextBlock Margin="0,4,0,0"
+                                              Appearance="Secondary"
+                                              FontSize="12"
+                                              TextWrapping="Wrap"
+                                              Text="One process name per line. The optional .exe suffix and folder are ignored." />
+
+                                <Grid Margin="0,12,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="12" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Preset from the preset list" />
+                                        <ComboBox ItemsSource="{Binding GameProfiles.PresetNameOptions}"
+                                                  SelectedItem="{Binding GameProfiles.SelectedProfile.SelectedPresetName}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Or preset file (.xml / .json)" />
+                                        <TextBox Text="{Binding GameProfiles.SelectedProfile.PresetFile, UpdateSourceTrigger=LostFocus}" />
+                                    </StackPanel>
+                                </Grid>
+                                <ui:TextBlock Margin="0,4,0,0"
+                                              Appearance="Secondary"
+                                              FontSize="12"
+                                              TextWrapping="Wrap"
+                                              Text="A preset file takes precedence over the preset name. Relative paths resolve next to the profiles file." />
+
+                                <ui:TextBlock Margin="0,10,0,0"
+                                              FontWeight="SemiBold"
+                                              Foreground="{DynamicResource SystemFillColorSuccessBrush}"
+                                              TextWrapping="Wrap"
+                                              Text="{Binding GameProfiles.SelectedProfileActiveHint}" />
+                            </StackPanel>
+                        </ScrollViewer>
+
+                        <ui:TextBlock Style="{StaticResource EmptyState}"
+                                      Text="Select a profile to edit its settings, or click Add profile to create one."
+                                      Visibility="{Binding GameProfiles.HasSelectedProfile, Converter={StaticResource InverseBoolToVisibility}}" />
+
+                        <ui:InfoBar Title="Profile error"
+                                    Message="{Binding GameProfiles.ProfileErrorText}"
+                                    Severity="Error"
+                                    IsClosable="False"
+                                    IsOpen="{Binding GameProfiles.HasProfileError}"
+                                    VerticalAlignment="Bottom" />
+                    </Grid>
+                </Grid>
+            </ui:Card>
+        </Grid>
+    </Grid>
+</UserControl>

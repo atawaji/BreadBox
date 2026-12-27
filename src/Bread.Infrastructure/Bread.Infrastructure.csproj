@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!--
+      Windows 10 26100 or newer, 64-bit only: Raw Input P/Invokes are OS APIs and
+      HIDMaestro.Core ships x64 / ARM64 native drivers only.
+    -->
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <RootNamespace>Bread.Infrastructure</RootNamespace>
+    <AssemblyName>Bread.Infrastructure</AssemblyName>
+    <IsWindowsDesktop>false</IsWindowsDesktop>
+    <Platforms>x64;ARM64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Bread.Core/Bread.Core.csproj" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="9.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="9.0.0" />
+    <InternalsVisibleTo Include="Bread.Infrastructure.Tests" />
+  </ItemGroup>
+
+  <!--
+    HIDMaestro is MIT-licensed and distributed as a release ZIP (not NuGet);
+    HIDMaestro.Core.dll is vendored under third_party/HIDMaestro together with
+    its license and third-party notices.
+  -->
+  <ItemGroup>
+    <Reference Include="HIDMaestro.Core">
+      <HintPath>..\..\third_party\HIDMaestro\HIDMaestro.Core.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\third_party\HIDMaestro\LICENSE" Link="HIDMaestro\LICENSE" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\third_party\HIDMaestro\THIRD-PARTY-NOTICES.txt" Link="HIDMaestro\THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

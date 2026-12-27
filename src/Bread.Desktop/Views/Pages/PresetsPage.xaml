@@ -1,0 +1,379 @@
+<UserControl x:Class="Bread.Desktop.Views.Pages.PresetsPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             d:DesignHeight="640"
+             d:DesignWidth="880"
+             Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+             TextElement.Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+             mc:Ignorable="d">
+    <Grid Margin="24,16,24,16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Margin="0,0,0,14">
+            <ui:TextBlock FontTypography="Title" Text="Presets" />
+            <ui:TextBlock Margin="0,4,0,0"
+                          Appearance="Secondary"
+                          TextWrapping="Wrap"
+                          Text="Built-in presets are read-only. Saving writes the legacy UTF-16 XML file so the original Keyboard Splitter can still read it." />
+        </StackPanel>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="290" />
+                <ColumnDefinition Width="14" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Preset library -->
+            <ui:Card Grid.Column="0"
+                     Padding="16"
+                     VerticalAlignment="Stretch"
+                     VerticalContentAlignment="Stretch">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Margin="0,0,0,8">
+                        <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Preset library" />
+                        <ui:TextBlock Margin="0,2,0,0"
+                                      Appearance="Secondary"
+                                      FontSize="12"
+                                      TextWrapping="Wrap"
+                                      Text="Select a preset to view or edit it." />
+                    </StackPanel>
+
+                    <ListBox Grid.Row="1"
+                             MinHeight="110"
+                             ItemsSource="{Binding Presets.PresetItems}"
+                             SelectedItem="{Binding Presets.SelectedPresetItem}"
+                             ItemContainerStyle="{StaticResource SelectableListItem}"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <ui:TextBlock FontWeight="SemiBold"
+                                                      TextTrimming="CharacterEllipsis"
+                                                      Text="{Binding DisplayName}" />
+                                        <ui:TextBlock Margin="0,2,0,0"
+                                                      Appearance="Secondary"
+                                                      FontSize="11.5"
+                                                      TextTrimming="CharacterEllipsis"
+                                                      Text="{Binding Summary}" />
+                                    </StackPanel>
+                                    <Border Grid.Column="1"
+                                            Style="{StaticResource Badge}"
+                                            VerticalAlignment="Top"
+                                            Margin="6,0,0,0">
+                                        <ui:TextBlock FontSize="10.5"
+                                                      FontWeight="SemiBold"
+                                                      Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                                                      Text="{Binding BadgeText}" />
+                                    </Border>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <StackPanel Grid.Row="2" Margin="0,10,0,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox Text="{Binding Presets.NewPresetName, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="Name of a new custom preset." />
+                            <ui:Button Grid.Column="1"
+                                       Content="Create"
+                                       Command="{Binding Presets.AddPresetCommand}"
+                                       Appearance="Primary"
+                                       Margin="6,0,0,0"
+                                       ToolTip="Create an empty custom preset with this name." />
+                        </Grid>
+                        <Grid Margin="0,6,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <ui:Button Content="Duplicate"
+                                       Command="{Binding Presets.DuplicatePresetCommand}"
+                                       Appearance="Secondary" />
+                            <ui:Button Grid.Column="2"
+                                       Content="Delete"
+                                       Command="{Binding Presets.DeletePresetCommand}"
+                                       Appearance="Danger" />
+                        </Grid>
+
+                        <Border Height="1"
+                                Margin="0,12"
+                                Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <ui:Button Content="Save presets"
+                                       Command="{Binding Presets.SavePresetsCommand}"
+                                       Appearance="Primary"
+                                       ToolTip="Write presets to the UTF-16 XML file compatible with legacy Keyboard Splitter." />
+                            <ui:Button Grid.Column="2"
+                                       Content="Reload"
+                                       Command="{Binding Presets.ReloadPresetsCommand}"
+                                       Appearance="Secondary"
+                                       ToolTip="Reload presets from disk, discarding unsaved edits." />
+                        </Grid>
+                        <ui:TextBlock Margin="0,6,0,0"
+                                      Appearance="Secondary"
+                                      FontSize="11"
+                                      TextTrimming="CharacterEllipsis"
+                                      Text="{Binding Presets.PresetsFilePath}"
+                                      ToolTip="{Binding Presets.PresetsFilePath}" />
+                    </StackPanel>
+                </Grid>
+            </ui:Card>
+
+            <!-- Preset editor -->
+            <ui:Card Grid.Column="2"
+                     Padding="18"
+                     VerticalAlignment="Stretch"
+                     VerticalContentAlignment="Stretch">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Preset editor" />
+                            <ui:TextBlock Grid.Column="1"
+                                          VerticalAlignment="Center"
+                                          HorizontalAlignment="Right"
+                                          FontSize="12"
+                                          FontWeight="SemiBold"
+                                          Foreground="{DynamicResource SystemFillColorCautionBrush}"
+                                          Text="Built-in presets cannot be modified."
+                                          Visibility="{Binding Presets.CanEditSelectedPreset, Converter={StaticResource InverseBoolToVisibility}}" />
+                        </Grid>
+                        <ui:TextBlock Margin="0,2,0,12"
+                                      Appearance="Secondary"
+                                      FontSize="12.5"
+                                      TextWrapping="Wrap"
+                                      Text="{Binding Presets.SelectedPresetItem.DetailSummary}" />
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="2*" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Preset name" />
+                                <TextBox Text="{Binding Presets.SelectedPresetItem.Name, UpdateSourceTrigger=LostFocus}"
+                                         IsEnabled="{Binding Presets.CanEditSelectedPreset}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <ui:TextBlock Style="{StaticResource FieldLabel}" Text="SOCD cleaning" />
+                                <ComboBox ItemsSource="{Binding Presets.SocdModes}"
+                                          SelectedItem="{Binding Presets.SelectedPresetSocd}"
+                                          IsEnabled="{Binding Presets.CanEditSelectedPreset}"
+                                          ToolTip="How opposite directions on an analog stick or the D-pad are cleaned.">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Converter={StaticResource SocdModeDisplay}}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+
+                    <Grid Grid.Row="1" Margin="0,14,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="11*" />
+                            <ColumnDefinition Width="16" />
+                            <ColumnDefinition Width="9*" />
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Single-key button bindings -->
+                        <Grid Grid.Column="0">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <StackPanel Margin="0,0,0,6">
+                                <ui:TextBlock FontWeight="SemiBold" Text="Button bindings" />
+                                <ui:TextBlock Margin="0,2,0,0"
+                                              Appearance="Secondary"
+                                              FontSize="12"
+                                              TextWrapping="Wrap"
+                                              Text="Single keys mapped to controller buttons." />
+                            </StackPanel>
+
+                            <Grid Grid.Row="1">
+                                <ListBox ItemsSource="{Binding Presets.ButtonBindings}"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock VerticalAlignment="Center"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Text="{Binding Description}"
+                                                           ToolTip="{Binding Description}" />
+                                                <ui:Button Grid.Column="1"
+                                                           Content="Remove"
+                                                           Command="{Binding DataContext.Presets.RemoveButtonBindingCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                                                           CommandParameter="{Binding}"
+                                                           Appearance="Secondary"
+                                                           Padding="8,3"
+                                                           FontSize="12" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                                <ui:TextBlock Text="No single-key button bindings in this preset.">
+                                    <ui:TextBlock.Style>
+                                        <Style TargetType="{x:Type ui:TextBlock}" BasedOn="{StaticResource InlineEmptyState}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Presets.ButtonBindings.Count}" Value="0">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ui:TextBlock.Style>
+                                </ui:TextBlock>
+                            </Grid>
+
+                            <StackPanel Grid.Row="2" Margin="0,10,0,0">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox ItemsSource="{Binding Presets.XboxButtons}"
+                                              SelectedItem="{Binding Presets.NewButton}"
+                                              IsEnabled="{Binding Presets.CanEditSelectedPreset}"
+                                              ToolTip="Controller button" />
+                                    <ComboBox Grid.Column="2"
+                                              ItemsSource="{Binding Presets.InputKeys}"
+                                              SelectedItem="{Binding Presets.NewKey}"
+                                              IsEnabled="{Binding Presets.CanEditSelectedPreset}"
+                                              ToolTip="Physical keyboard or mouse key">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Converter={StaticResource InputKeyDisplay}}" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </Grid>
+                                <ui:Button Content="Add binding"
+                                           Command="{Binding Presets.AddButtonBindingCommand}"
+                                           Icon="{ui:SymbolIcon Add24}"
+                                           Appearance="Primary"
+                                           Padding="10,4"
+                                           FontSize="12.5"
+                                           HorizontalAlignment="Right"
+                                           Margin="0,8,0,0"
+                                           ToolTip="Map the selected controller button to the selected key." />
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- Read-only other mappings -->
+                        <Grid Grid.Column="2">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+
+                            <StackPanel Margin="0,0,0,6">
+                                <ui:TextBlock FontWeight="SemiBold" Text="Other mappings" />
+                                <ui:TextBlock Margin="0,2,0,0"
+                                              Appearance="Secondary"
+                                              FontSize="12"
+                                              TextWrapping="Wrap"
+                                              Text="Triggers, axes, D-pad, custom functions, chords, toggles and macros (read-only)." />
+                            </StackPanel>
+
+                            <Grid Grid.Row="1">
+                                <ScrollViewer HorizontalScrollBarVisibility="Disabled"
+                                              VerticalScrollBarVisibility="Auto">
+                                    <ItemsControl ItemsSource="{Binding Presets.OtherBindings}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Margin="0,0,0,4"
+                                                        Padding="8,6"
+                                                        CornerRadius="4"
+                                                        Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}"
+                                                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                        BorderThickness="1">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Border Padding="6,1"
+                                                                CornerRadius="4"
+                                                                VerticalAlignment="Top"
+                                                                Background="{DynamicResource ControlFillColorSecondaryBrush}">
+                                                            <ui:TextBlock FontSize="10.5"
+                                                                          FontWeight="SemiBold"
+                                                                          Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                                          Text="{Binding Category}" />
+                                                        </Border>
+                                                        <ui:TextBlock Grid.Column="1"
+                                                                      Margin="8,1,0,0"
+                                                                      FontSize="12"
+                                                                      TextWrapping="Wrap"
+                                                                      Text="{Binding Description}" />
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                                <ui:TextBlock Text="No other mappings in this preset.">
+                                    <ui:TextBlock.Style>
+                                        <Style TargetType="{x:Type ui:TextBlock}" BasedOn="{StaticResource InlineEmptyState}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Presets.OtherBindings.Count}" Value="0">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ui:TextBlock.Style>
+                                </ui:TextBlock>
+                            </Grid>
+                        </Grid>
+                    </Grid>
+                </Grid>
+            </ui:Card>
+        </Grid>
+    </Grid>
+</UserControl>
