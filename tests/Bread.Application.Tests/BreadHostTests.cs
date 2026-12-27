@@ -756,7 +756,7 @@ public class BreadHostTests
     {
         using var fixture = new HostFixture();
         AddDefaultDevices(fixture);
-        var options = OptionsFor(fixture, splitter: new SplitterOptions { ProcessInputSynchronously = true });
+        var options = OptionsFor(fixture, splitter: new SplitterOptions { Mode = ProcessingMode.Synchronous });
         using var host = fixture.CreateHost(options);
         var preset = CreatePreset("diagnostics", InputKey.S, XboxButton.A);
         host.PresetManager.AddPreset(preset);

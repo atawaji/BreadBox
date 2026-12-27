@@ -18,6 +18,21 @@ public partial class App : Application
     private LogHub? _logHub;
     private MainViewModel? _viewModel;
 
+    public App()
+    {
+        // Capture unhandled UI thread exceptions so we can see the real error.
+        DispatcherUnhandledException += (s, e) =>
+        {
+            _logHub?.CreateLogger<App>().LogError(e.Exception, "Unhandled UI exception");
+            MessageBox.Show(
+                $"Unhandled exception:{Environment.NewLine}{e.Exception}{Environment.NewLine}{Environment.NewLine}{e.Exception.StackTrace}",
+                "Bread - Unhandled Exception",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+            e.Handled = true;
+        };
+    }
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);

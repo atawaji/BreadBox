@@ -34,7 +34,7 @@ internal sealed class SplitterHarness : IDisposable
             xinputBus: null,
             options: new EmulationManagerOptions { SuggestInputDevicesForNewSlots = true },
             timeProvider: Time);
-        Options = options ?? new SplitterOptions { ProcessInputSynchronously = true };
+        Options = options ?? new SplitterOptions { Mode = ProcessingMode.Synchronous };
         Splitter = new Splitter(Input, Emulation, options: Options, timeProvider: Time);
     }
 

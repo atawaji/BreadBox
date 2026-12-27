@@ -40,7 +40,7 @@ public class SplitterTests
             Splitter = new Splitter(
                 Input,
                 Emulation,
-                options: new SplitterOptions { ProcessInputSynchronously = true },
+                options: new SplitterOptions { Mode = ProcessingMode.Synchronous },
                 timeProvider: Time);
         }
 

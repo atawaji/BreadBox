@@ -1,6 +1,7 @@
 namespace Bread.Infrastructure.RawInput;
 
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Bread.Core.Domain;
 using Bread.Core.Input;
@@ -845,7 +846,7 @@ public sealed class RawInputMonitor : IInputMonitor
 
         foreach (var keyInfo in keyInfos)
         {
-            RaiseInputActivity(device, keyInfo.Key, keyInfo.IsDown);
+            RaiseInputActivity(device, keyInfo.Key, keyInfo.IsDown, keyInfo.Timestamp);
             if (keyInfo.IsDown && keyInfo.AutoRelease)
             {
                 ReleaseKeyWithDelay(device, keyInfo.Key, MouseAutoReleaseDelay);
@@ -853,7 +854,7 @@ public sealed class RawInputMonitor : IInputMonitor
         }
     }
 
-    private bool RaiseInputActivity(RawInputDeviceInfo device, InputKey key, bool isDown)
+    private bool RaiseInputActivity(RawInputDeviceInfo device, InputKey key, bool isDown, long timestamp)
     {
         var handler = InputActivity;
         if (handler is null)
@@ -861,7 +862,12 @@ public sealed class RawInputMonitor : IInputMonitor
             return false;
         }
 
-        var args = new InputEventArgs(device.InputDevice, key, isDown, handled: false);
+        var args = new InputEventArgs(device.InputDevice, key, isDown, handled: false)
+        {
+            // Preserve the capture-thread timestamp from the raw packet so latency
+            // measurements start at packet reception, not at event delivery.
+            Timestamp = timestamp,
+        };
         try
         {
             handler(this, args);
@@ -923,7 +929,7 @@ public sealed class RawInputMonitor : IInputMonitor
 
             if (wasDown)
             {
-                RaiseInputActivity(device, key, isDown: false);
+                RaiseInputActivity(device, key, isDown: false, Stopwatch.GetTimestamp());
             }
         });
     }

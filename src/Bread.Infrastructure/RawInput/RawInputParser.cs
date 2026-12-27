@@ -1,12 +1,13 @@
 namespace Bread.Infrastructure.RawInput;
 
+using System.Diagnostics;
 using Bread.Core.Domain;
 using Bread.Core.Input;
 
 /// <summary>
 /// A single logical key event decoded from a raw keyboard or mouse packet.
 /// </summary>
-public readonly record struct RawInputKeyEvent(InputKey Key, bool IsDown, bool AutoRelease);
+public readonly record struct RawInputKeyEvent(InputKey Key, bool IsDown, bool AutoRelease, long Timestamp);
 
 /// <summary>
 /// Pure, platform-independent translation of Raw Input packets into logical key events.
@@ -51,7 +52,8 @@ public static class RawInputParser
         }
 
         var isDown = (state & KeyState.Up) == 0;
-        return new RawInputKeyEvent(corrected, isDown, AutoRelease: false);
+        var timestamp = Stopwatch.GetTimestamp();
+        return new RawInputKeyEvent(corrected, isDown, AutoRelease: false, Timestamp: timestamp);
     }
 
     /// <summary>
@@ -67,22 +69,23 @@ public static class RawInputParser
         int moveDeadZone)
     {
         var events = new List<RawInputKeyEvent>(8);
+        var timestamp = Stopwatch.GetTimestamp();
 
-        AddButton(events, buttonFlags, RiMouseLeftButtonDown, RiMouseLeftButtonUp, InputKey.MouseLeftButton);
-        AddButton(events, buttonFlags, RiMouseRightButtonDown, RiMouseRightButtonUp, InputKey.MouseRightButton);
-        AddButton(events, buttonFlags, RiMouseMiddleButtonDown, RiMouseMiddleButtonUp, InputKey.MouseMiddleButton);
-        AddButton(events, buttonFlags, RiMouseButton4Down, RiMouseButton4Up, InputKey.MouseExtraLeft);
-        AddButton(events, buttonFlags, RiMouseButton5Down, RiMouseButton5Up, InputKey.MouseExtraRight);
+        AddButton(events, buttonFlags, RiMouseLeftButtonDown, RiMouseLeftButtonUp, InputKey.MouseLeftButton, timestamp);
+        AddButton(events, buttonFlags, RiMouseRightButtonDown, RiMouseRightButtonUp, InputKey.MouseRightButton, timestamp);
+        AddButton(events, buttonFlags, RiMouseMiddleButtonDown, RiMouseMiddleButtonUp, InputKey.MouseMiddleButton, timestamp);
+        AddButton(events, buttonFlags, RiMouseButton4Down, RiMouseButton4Up, InputKey.MouseExtraLeft, timestamp);
+        AddButton(events, buttonFlags, RiMouseButton5Down, RiMouseButton5Up, InputKey.MouseExtraRight, timestamp);
 
         if ((buttonFlags & RiMouseWheel) != 0)
         {
             if (buttonData > 0)
             {
-                events.Add(new RawInputKeyEvent(InputKey.MouseWheelUp, IsDown: true, AutoRelease: true));
+                events.Add(new RawInputKeyEvent(InputKey.MouseWheelUp, IsDown: true, AutoRelease: true, Timestamp: timestamp));
             }
             else if (buttonData < 0)
             {
-                events.Add(new RawInputKeyEvent(InputKey.MouseWheelDown, IsDown: true, AutoRelease: true));
+                events.Add(new RawInputKeyEvent(InputKey.MouseWheelDown, IsDown: true, AutoRelease: true, Timestamp: timestamp));
             }
         }
 
@@ -90,11 +93,11 @@ public static class RawInputParser
         {
             if (buttonData > 0)
             {
-                events.Add(new RawInputKeyEvent(InputKey.MouseWheelRight, IsDown: true, AutoRelease: true));
+                events.Add(new RawInputKeyEvent(InputKey.MouseWheelRight, IsDown: true, AutoRelease: true, Timestamp: timestamp));
             }
             else if (buttonData < 0)
             {
-                events.Add(new RawInputKeyEvent(InputKey.MouseWheelLeft, IsDown: true, AutoRelease: true));
+                events.Add(new RawInputKeyEvent(InputKey.MouseWheelLeft, IsDown: true, AutoRelease: true, Timestamp: timestamp));
             }
         }
 
@@ -103,20 +106,20 @@ public static class RawInputParser
         {
             if (lastX < -moveDeadZone)
             {
-                events.Add(new RawInputKeyEvent(InputKey.MouseMoveLeft, IsDown: true, AutoRelease: true));
+                events.Add(new RawInputKeyEvent(InputKey.MouseMoveLeft, IsDown: true, AutoRelease: true, Timestamp: timestamp));
             }
             else if (lastX > moveDeadZone)
             {
-                events.Add(new RawInputKeyEvent(InputKey.MouseMoveRight, IsDown: true, AutoRelease: true));
+                events.Add(new RawInputKeyEvent(InputKey.MouseMoveRight, IsDown: true, AutoRelease: true, Timestamp: timestamp));
             }
 
             if (lastY < -moveDeadZone)
             {
-                events.Add(new RawInputKeyEvent(InputKey.MouseMoveUp, IsDown: true, AutoRelease: true));
+                events.Add(new RawInputKeyEvent(InputKey.MouseMoveUp, IsDown: true, AutoRelease: true, Timestamp: timestamp));
             }
             else if (lastY > moveDeadZone)
             {
-                events.Add(new RawInputKeyEvent(InputKey.MouseMoveDown, IsDown: true, AutoRelease: true));
+                events.Add(new RawInputKeyEvent(InputKey.MouseMoveDown, IsDown: true, AutoRelease: true, Timestamp: timestamp));
             }
         }
 
@@ -128,16 +131,17 @@ public static class RawInputParser
         ushort buttonFlags,
         ushort downFlag,
         ushort upFlag,
-        InputKey key)
+        InputKey key,
+        long timestamp)
     {
         if ((buttonFlags & downFlag) != 0)
         {
-            events.Add(new RawInputKeyEvent(key, IsDown: true, AutoRelease: false));
+            events.Add(new RawInputKeyEvent(key, IsDown: true, AutoRelease: false, Timestamp: timestamp));
         }
 
         if ((buttonFlags & upFlag) != 0)
         {
-            events.Add(new RawInputKeyEvent(key, IsDown: false, AutoRelease: false));
+            events.Add(new RawInputKeyEvent(key, IsDown: false, AutoRelease: false, Timestamp: timestamp));
         }
     }
 }

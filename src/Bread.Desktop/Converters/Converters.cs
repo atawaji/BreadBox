@@ -80,6 +80,72 @@ public sealed class InputKeyDisplayConverter : IValueConverter
 /// <summary>
 /// Shows a <see cref="Bread.Core.Preset.SocdMode"/> as spaced words.
 /// </summary>
+/// <summary>
+/// Multi-converter for key visual state: pressed + assigned → color.
+/// </summary>
+public sealed class BoolToColorConverter : IMultiValueConverter
+{
+    public object Convert(object?[] values, Type targetType, object? parameter, CultureInfo culture)
+    {
+        var isPressed = values.Length > 0 && values[0] is bool p && p;
+        var isAssigned = values.Length > 1 && values[1] is bool a && a;
+
+        Color? color = (isPressed, isAssigned) switch
+        {
+            (true, true) => Color.FromRgb(0x22, 0xC5, 0x5E), // bright green (pressed + assigned)
+            (true, false) => Color.FromRgb(0x3B, 0x82, 0xF6), // blue (pressed only)
+            (false, true) => Color.FromRgb(0xF5, 0x9E, 0x0B), // amber (assigned only)
+            _ => null // transparent / default
+        };
+
+        return color is { } c
+            ? new SolidColorBrush(c) { Opacity = 0.9 }
+            : Binding.DoNothing;
+    }
+
+    public object[] ConvertBack(object? value, Type[] targetTypes, object? parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
+/// <summary>
+/// Converts a <see cref="Bread.Core.Input.KeyboardKeyType"/> to a font size for visual scaling.
+/// </summary>
+public sealed class KeyTypeToFontSizeConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value switch
+        {
+            Bread.Core.Input.KeyboardKeyType.Modifier => 9.0,
+            Bread.Core.Input.KeyboardKeyType.Lock => 9.0,
+            Bread.Core.Input.KeyboardKeyType.Toggle => 9.0,
+            Bread.Core.Input.KeyboardKeyType.Space => 10.0,
+            Bread.Core.Input.KeyboardKeyType.Function => 9.0,
+            _ => 10.5
+        };
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+/// <summary>
+/// Converts a <see cref="bool"/> to a color (for example, capture state indicator).
+/// </summary>
+public sealed class BooleanToColorConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        if (value is bool flag && flag)
+        {
+            return new SolidColorBrush(Color.FromRgb(0x22, 0xC5, 0x5E)); // green
+        }
+
+        return new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B)); // gray
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
 public sealed class SocdModeDisplayConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>

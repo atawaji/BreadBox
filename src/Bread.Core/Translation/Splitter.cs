@@ -1,5 +1,6 @@
 namespace Bread.Core.Translation;
 
+using System.Diagnostics;
 using System.Threading.Channels;
 using Bread.Core.Common;
 using Bread.Core.Domain;
@@ -30,24 +31,31 @@ public sealed class Splitter : ObservableObject, IDisposable
     private readonly Dictionary<(string Device, InputKey Key), PressedKeyInfo> _pressedKeys = new();
     private readonly Dictionary<(string Device, InputKey Key), long> _pressOrder = new();
     private readonly List<PendingReconnect> _pendingReconnects = new();
-    private readonly Dictionary<(IEmulationSlot Slot, PresetMacro Macro), CancellationTokenSource> _activeMacros = new();
+    private readonly Dictionary<IEmulationSlot, MacroEngine> _macroEngines = new();
 
     private readonly Channel<QueuedInput>? _channel;
     private readonly CancellationTokenSource? _workerCts;
     private readonly Task? _workerTask;
     private readonly ITimer? _watchdogTimer;
     private readonly CancellationTokenSource _lifetimeCts = new();
+    private readonly SocdResolver _socdResolver = new();
+    private readonly MappingEngine _mappingEngine = new();
 
     private long _pressSequence;
     private long _queuedEvents;
     private long _processedEvents;
     private long _droppedEvents;
     private long _stuckKeyReleases;
-    private long _macroStepsExecuted;
-    private int _activeMacrosCount;
     private bool _shouldBlockKeyboards = true;
     private bool _shouldBlockMice;
     private bool _disposed;
+
+    // Capture-to-translation latency samples (monotonic clock, milliseconds).
+    private static readonly int LatencySampleCapacity = 512;
+    private readonly long[] _latencySamples = new long[LatencySampleCapacity];
+    private int _latencySampleIndex;
+    private int _latencySampleCount;
+    private long _latencyMaxMs;
 
     public Splitter(
         IInputManager inputManager,
@@ -99,6 +107,7 @@ public sealed class Splitter : ObservableObject, IDisposable
 
         _emulationManager.EmulationStarted += OnEmulationStarted;
         _emulationManager.EmulationStopped += OnEmulationStopped;
+        _emulationManager.Slots.CollectionChanged += OnSlotsCollectionChanged;
     }
 
     public IInputManager InputManager => _inputManager;
@@ -116,6 +125,7 @@ public sealed class Splitter : ObservableObject, IDisposable
         {
             lock (_processLock)
             {
+                var (averageMs, maxMs, p95Ms) = ComputeLatencyStats();
                 return new SplitterDiagnostics(
                     IsAsyncPipeline: !_options.ProcessInputSynchronously,
                     QueuedEvents: Interlocked.Read(ref _queuedEvents),
@@ -124,8 +134,11 @@ public sealed class Splitter : ObservableObject, IDisposable
                     StuckKeyReleases: Interlocked.Read(ref _stuckKeyReleases),
                     PendingReconnectSlots: _pendingReconnects.Count,
                     TrackedPressedKeys: _pressedKeys.Count,
-                    ActiveMacros: Volatile.Read(ref _activeMacrosCount),
-                    MacroStepsExecuted: Interlocked.Read(ref _macroStepsExecuted));
+                    ActiveMacros: _macroEngines.Values.Sum(e => e.ActiveMacrosCount),
+                    MacroStepsExecuted: _macroEngines.Values.Sum(e => e.MacroStepsExecuted),
+                    AverageCaptureToTranslationMs: averageMs,
+                    MaxCaptureToTranslationMs: maxMs,
+                    P95CaptureToTranslationMs: p95Ms);
             }
         }
     }
@@ -159,6 +172,7 @@ public sealed class Splitter : ObservableObject, IDisposable
 
         _emulationManager.EmulationStarted -= OnEmulationStarted;
         _emulationManager.EmulationStopped -= OnEmulationStopped;
+        _emulationManager.Slots.CollectionChanged -= OnSlotsCollectionChanged;
 
         _watchdogTimer?.Dispose();
         _lifetimeCts.Cancel();
@@ -185,11 +199,20 @@ public sealed class Splitter : ObservableObject, IDisposable
         lock (_processLock)
         {
             _disposed = true;
-            CancelAllMacrosLocked();
             _keyStates.Clear();
             _pressedKeys.Clear();
             _pressOrder.Clear();
             _pendingReconnects.Clear();
+        }
+
+        lock (_macroEngines)
+        {
+            foreach (var engine in _macroEngines.Values)
+            {
+                engine.Dispose();
+            }
+
+            _macroEngines.Clear();
         }
     }
 
@@ -221,7 +244,19 @@ public sealed class Splitter : ObservableObject, IDisposable
             return;
         }
 
-        if (_channel.Reader.Count >= _options.InputQueueCapacity)
+        // Mouse movement events are high-frequency and transient: when the channel is under
+        // pressure they should be dropped first so they cannot displace critical button and
+        // key transitions (bounded backpressure with event-type priority).
+        var isMouseMovement = KeysHelper.IsMouseMoveKey(e.Key);
+        var channelFull = _channel.Reader.Count >= _options.InputQueueCapacity;
+
+        if (isMouseMovement && channelFull)
+        {
+            Interlocked.Increment(ref _droppedEvents);
+            return;
+        }
+
+        if (channelFull)
         {
             Interlocked.Increment(ref _droppedEvents);
         }
@@ -260,6 +295,8 @@ public sealed class Splitter : ObservableObject, IDisposable
 
     private void ProcessInputLocked(InputEventArgs e)
     {
+        RecordCaptureToTranslationLatency(e);
+
         UpdateKeyState(e);
 
         if (_emulationManager.IsEmulationStarted)
@@ -292,6 +329,68 @@ public sealed class Splitter : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// Records the capture-to-translation latency for the input event using the monotonic
+    /// clock timestamp captured on the input thread.
+    /// </summary>
+    private void RecordCaptureToTranslationLatency(InputEventArgs e)
+    {
+        var now = Stopwatch.GetTimestamp();
+        var elapsedMs = (now - e.Timestamp) * (1000.0 / Stopwatch.Frequency);
+
+        var index = _latencySampleIndex;
+        _latencySamples[index] = (long)Math.Round(elapsedMs);
+        _latencySampleIndex = (index + 1) % LatencySampleCapacity;
+        if (_latencySampleCount < LatencySampleCapacity)
+        {
+            _latencySampleCount++;
+        }
+
+        var msRounded = (long)Math.Round(elapsedMs);
+        if (msRounded > _latencyMaxMs)
+        {
+            _latencyMaxMs = msRounded;
+        }
+    }
+
+    /// <summary>
+    /// Computes the average, max and P95 capture-to-translation latency from the sample buffer.
+    /// </summary>
+    private (double AverageMs, double MaxMs, double P95Ms) ComputeLatencyStats()
+    {
+        if (_latencySampleCount == 0)
+        {
+            return (0, 0, 0);
+        }
+
+        var count = _latencySampleCount;
+        var sum = 0L;
+        var max = 0L;
+        var sorted = new long[count];
+
+        for (var i = 0; i < count; i++)
+        {
+            var idx = (_latencySampleIndex + i) % LatencySampleCapacity;
+            var sample = _latencySamples[idx];
+            sorted[i] = sample;
+            sum += sample;
+            if (sample > max)
+            {
+                max = sample;
+            }
+        }
+
+        Array.Sort(sorted);
+        var p95Index = (int)Math.Ceiling(count * 0.95) - 1;
+        if (p95Index < 0) p95Index = 0;
+        if (p95Index >= count) p95Index = count - 1;
+
+        return (
+            AverageMs: sum / (double)count,
+            MaxMs: max,
+            P95Ms: sorted[p95Index]);
+    }
+
+    /// <summary>
     /// Handles key-driven features that bypass regular and SOCD translation: toggles,
     /// macros and chords. Returns <see langword="true"/> when the key is reserved by one
     /// of them, in which case regular mappings must not run.
@@ -303,7 +402,7 @@ public sealed class Splitter : ObservableObject, IDisposable
             return true;
         }
 
-        if (ProcessMacroInput(e, slot))
+        if (GetOrCreateMacroEngine(slot).TryTrigger(e))
         {
             return true;
         }
@@ -333,174 +432,6 @@ public sealed class Splitter : ObservableObject, IDisposable
         }
 
         return matched;
-    }
-
-    private bool ProcessMacroInput(InputEventArgs e, IEmulationSlot slot)
-    {
-        var matched = false;
-        foreach (var macro in slot.Preset.Macros.ToArray())
-        {
-            if (macro.Key != e.Key)
-            {
-                continue;
-            }
-
-            matched = true;
-            if (!e.IsDown)
-            {
-                continue;
-            }
-
-            var key = (slot, macro);
-            if (_activeMacros.ContainsKey(key))
-            {
-                if (!macro.IsToggle)
-                {
-                    continue;
-                }
-
-                if (_activeMacros.Remove(key, out var running))
-                {
-                    running.Cancel();
-                }
-
-                _logger?.LogDebug("Macro {Key} on slot #{Slot} cancelled by toggle", macro.Key, slot.SlotNumber);
-                continue;
-            }
-
-            if (macro.Steps.Count == 0)
-            {
-                continue;
-            }
-
-            StartMacroLocked(slot, macro);
-        }
-
-        return matched;
-    }
-
-    private void StartMacroLocked(IEmulationSlot slot, PresetMacro macro)
-    {
-        if (_disposed || _lifetimeCts.IsCancellationRequested)
-        {
-            return;
-        }
-
-        CancellationTokenSource cts;
-        try
-        {
-            cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
-        }
-        catch (ObjectDisposedException)
-        {
-            return;
-        }
-
-        _activeMacros[(slot, macro)] = cts;
-        Interlocked.Increment(ref _activeMacrosCount);
-        _ = RunMacroAsync(slot, macro, cts);
-    }
-
-    private async Task RunMacroAsync(IEmulationSlot slot, PresetMacro macro, CancellationTokenSource cts)
-    {
-        var cancellationToken = cts.Token;
-        PresetMacroStep? pressedStep = null;
-
-        try
-        {
-            foreach (var step in macro.Steps.ToArray())
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                if (!Enum.IsDefined(typeof(XboxCustomFunction), step.Function))
-                {
-                    continue;
-                }
-
-                var hold = Math.Max(0, step.HoldMilliseconds);
-                var delay = Math.Max(0, step.DelayMilliseconds);
-
-                pressedStep = step;
-                slot.Gamepad.SetCustomFunctionState((uint)step.Function, true);
-                Interlocked.Increment(ref _macroStepsExecuted);
-                _logger?.LogDebug(
-                    "Macro {Key} on slot #{Slot}: {Function} down for {Hold}ms",
-                    macro.Key,
-                    slot.SlotNumber,
-                    step.Function,
-                    hold);
-
-                if (hold > 0)
-                {
-                    await Task.Delay(TimeSpan.FromMilliseconds(hold), _timeProvider, cancellationToken).ConfigureAwait(false);
-                }
-
-                slot.Gamepad.SetCustomFunctionState((uint)step.Function, false);
-                pressedStep = null;
-
-                if (delay > 0)
-                {
-                    await Task.Delay(TimeSpan.FromMilliseconds(delay), _timeProvider, cancellationToken).ConfigureAwait(false);
-                }
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            // Cancelled by toggle, emulation stop or disposal.
-        }
-        catch (Exception exception)
-        {
-            _logger?.LogError(exception, "Macro {Key} on slot #{Slot} failed", macro.Key, slot.SlotNumber);
-        }
-        finally
-        {
-            if (pressedStep is not null)
-            {
-                try
-                {
-                    slot.Gamepad.SetCustomFunctionState((uint)pressedStep.Function, false);
-                }
-                catch (Exception exception)
-                {
-                    _logger?.LogWarning(exception, "Releasing the interrupted macro step failed");
-                }
-            }
-
-            try
-            {
-                cts.Dispose();
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-
-            lock (_processLock)
-            {
-                var key = (slot, macro);
-                if (_activeMacros.TryGetValue(key, out var current) && ReferenceEquals(current, cts))
-                {
-                    _activeMacros.Remove(key);
-                }
-            }
-
-            Interlocked.Decrement(ref _activeMacrosCount);
-        }
-    }
-
-    private void CancelAllMacrosLocked()
-    {
-        foreach (var cts in _activeMacros.Values.ToArray())
-        {
-            try
-            {
-                cts.Cancel();
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-        }
-
-        _activeMacros.Clear();
     }
 
     private bool ProcessChordInput(InputEventArgs e, IEmulationSlot slot)
@@ -619,7 +550,10 @@ public sealed class Splitter : ObservableObject, IDisposable
             physicallyDown = null;
         }
 
-        var expired = now - info.Since >= _options.StuckKeyTimeout;
+        var keyTimeout = _options.PerKeyStuckKeyTimeouts.TryGetValue(id.Key, out var overrideTimeout)
+            ? overrideTimeout
+            : _options.StuckKeyTimeout;
+        var expired = now - info.Since >= keyTimeout;
         if (physicallyDown == true)
         {
             if (expired)
@@ -716,7 +650,7 @@ public sealed class Splitter : ObservableObject, IDisposable
             return;
         }
 
-        var mappings = GetMappings(e.Key, slot, functionType);
+        var mappings = _mappingEngine.GetMappings(slot.Preset, e.Key, functionType);
 
         foreach (var mapping in mappings)
         {
@@ -786,14 +720,11 @@ public sealed class Splitter : ObservableObject, IDisposable
         var maxKeys = slot.Preset.GetKeys(new PresetAxis(axis, (short)XboxAxisPosition.Max, InputKey.None));
         var minActive = GetActiveKeys(e.InputDevice, minKeys);
         var maxActive = GetActiveKeys(e.InputDevice, maxKeys);
-        var direction = ResolveSocd(mode, e.InputDevice, negativeActive: minActive, positiveActive: maxActive);
-
-        var desired = direction switch
-        {
-            < 0 => (short)XboxAxisPosition.Min,
-            > 0 => (short)XboxAxisPosition.Max,
-            _ => (short)XboxAxisPosition.Center
-        };
+        var desired = _socdResolver.ResolveAxis(
+            mode,
+            minActive,
+            maxActive,
+            key => GetPressOrder(e.InputDevice, key));
 
         var current = slot.Gamepad.GetAxisState(axis);
         if (current == desired)
@@ -812,19 +743,13 @@ public sealed class Splitter : ObservableObject, IDisposable
         var leftKeys = slot.Preset.GetKeys(new PresetDpad((int)XboxDpadDirection.Left, InputKey.None));
         var rightKeys = slot.Preset.GetKeys(new PresetDpad((int)XboxDpadDirection.Right, InputKey.None));
 
-        var vertical = ResolveSocd(
+        var desired = _socdResolver.ResolveDpad(
             mode,
-            e.InputDevice,
-            negativeActive: GetActiveKeys(e.InputDevice, downKeys),
-            positiveActive: GetActiveKeys(e.InputDevice, upKeys));
-        var horizontal = ResolveSocd(
-            mode,
-            e.InputDevice,
-            negativeActive: GetActiveKeys(e.InputDevice, leftKeys),
-            positiveActive: GetActiveKeys(e.InputDevice, rightKeys));
-
-        var desired = (vertical < 0 ? (int)XboxDpadDirection.Down : vertical > 0 ? (int)XboxDpadDirection.Up : 0)
-            | (horizontal < 0 ? (int)XboxDpadDirection.Left : horizontal > 0 ? (int)XboxDpadDirection.Right : 0);
+            GetActiveKeys(e.InputDevice, downKeys),
+            GetActiveKeys(e.InputDevice, upKeys),
+            GetActiveKeys(e.InputDevice, leftKeys),
+            GetActiveKeys(e.InputDevice, rightKeys),
+            key => GetPressOrder(e.InputDevice, key));
 
         var current = slot.Gamepad.GetDpadState();
         if (current == desired)
@@ -838,44 +763,6 @@ public sealed class Splitter : ObservableObject, IDisposable
 
     private List<InputKey> GetActiveKeys(InputDevice device, List<InputKey> keys) =>
         keys.Where(key => IsKeyDownLocal(device, key)).Distinct().ToList();
-
-    private int ResolveSocd(
-        SocdMode mode,
-        InputDevice device,
-        IReadOnlyList<InputKey> negativeActive,
-        IReadOnlyList<InputKey> positiveActive)
-    {
-        if (negativeActive.Count == 0 && positiveActive.Count == 0)
-        {
-            return 0;
-        }
-
-        if (negativeActive.Count == 0)
-        {
-            return 1;
-        }
-
-        if (positiveActive.Count == 0)
-        {
-            return -1;
-        }
-
-        if (mode == SocdMode.Neutral)
-        {
-            return 0;
-        }
-
-        var negativeOrder = negativeActive.Select(key => GetPressOrder(device, key)).ToList();
-        var positiveOrder = positiveActive.Select(key => GetPressOrder(device, key)).ToList();
-
-        if (mode == SocdMode.FirstInputWins)
-        {
-            return negativeOrder.Min() <= positiveOrder.Min() ? -1 : 1;
-        }
-
-        // LastInputWins (and any future mode that resolves by recency).
-        return negativeOrder.Max() >= positiveOrder.Max() ? -1 : 1;
-    }
 
     private long GetPressOrder(InputDevice device, InputKey key) =>
         _pressOrder.TryGetValue((device.StrongName, key), out var order) ? order : long.MinValue;
@@ -977,89 +864,6 @@ public sealed class Splitter : ObservableObject, IDisposable
         return !AreAllKeysUp(inputDevice, keys);
     }
 
-    private List<Mapping> GetMappings(InputKey inputKey, IEmulationSlot slot, FunctionType functionType)
-    {
-        var filtered = slot.Preset.FilterByKey(inputKey);
-        var mappings = new List<Mapping>();
-
-        switch (functionType)
-        {
-            case FunctionType.Button:
-                foreach (var presetButton in filtered.Buttons)
-                {
-                    mappings.Add(new Mapping(presetButton.Button, slot.Preset.GetKeys(presetButton)));
-                }
-
-                foreach (var customFunction in filtered.CustomFunctions)
-                {
-                    var xboxFunction = (XboxCustomFunction)customFunction.Function;
-                    if (CustomFunctionHelper.GetFunctionType(xboxFunction) == functionType)
-                    {
-                        var button = (uint)CustomFunctionHelper.GetXboxButton(xboxFunction);
-                        mappings.Add(new Mapping(button, slot.Preset.GetKeys(customFunction)));
-                    }
-                }
-
-                break;
-
-            case FunctionType.Axis:
-                foreach (var presetAxis in filtered.Axes)
-                {
-                    mappings.Add(new Mapping(presetAxis.Axis, slot.Preset.GetKeys(presetAxis), presetAxis.Value));
-                }
-
-                foreach (var presetCustom in filtered.CustomFunctions)
-                {
-                    var xboxCustomFunction = (XboxCustomFunction)presetCustom.Function;
-                    if (CustomFunctionHelper.GetFunctionType(xboxCustomFunction) == functionType)
-                    {
-                        var axis = CustomFunctionHelper.GetXboxAxis(xboxCustomFunction, out var pos);
-                        mappings.Add(new Mapping((uint)axis, slot.Preset.GetKeys(presetCustom), (short)pos));
-                    }
-                }
-
-                break;
-
-            case FunctionType.Dpad:
-                foreach (var presetDpad in filtered.Dpads)
-                {
-                    mappings.Add(new Mapping((uint)presetDpad.Direction, slot.Preset.GetKeys(presetDpad)));
-                }
-
-                foreach (var customDpad in filtered.CustomFunctions)
-                {
-                    var xboxFunction = (XboxCustomFunction)customDpad.Function;
-                    if (CustomFunctionHelper.GetFunctionType(xboxFunction) == functionType)
-                    {
-                        var direction = CustomFunctionHelper.GetDpadDirection(xboxFunction);
-                        mappings.Add(new Mapping((uint)direction, slot.Preset.GetKeys(customDpad)));
-                    }
-                }
-
-                break;
-
-            case FunctionType.Trigger:
-                foreach (var presetTrigger in filtered.Triggers)
-                {
-                    mappings.Add(new Mapping(presetTrigger.Trigger, slot.Preset.GetKeys(presetTrigger)));
-                }
-
-                foreach (var customFunction in filtered.CustomFunctions)
-                {
-                    var xboxFunction = (XboxCustomFunction)customFunction.Function;
-                    if (CustomFunctionHelper.GetFunctionType(xboxFunction) == functionType)
-                    {
-                        var trigger = (uint)CustomFunctionHelper.GetXboxTrigger(xboxFunction);
-                        mappings.Add(new Mapping(trigger, slot.Preset.GetKeys(customFunction)));
-                    }
-                }
-
-                break;
-        }
-
-        return mappings;
-    }
-
     private bool AreAllKeysUp(InputDevice device, List<InputKey> keys) =>
         keys.All(key => !IsKeyDownLocal(device, key));
 
@@ -1128,6 +932,44 @@ public sealed class Splitter : ObservableObject, IDisposable
                 AddPendingReconnect(slot, changedDevice, isKeyboard: false);
             }
         }
+
+        // Release every logical key the device was holding so a disconnect can never
+        // leave a virtual button stuck down (spec 1.4: release controls immediately on
+        // disconnection). Also drop the device from the physical/logical state models.
+        ReleaseDeviceState(changedDevice);
+    }
+
+    /// <summary>
+    /// Synthesizes key-up events for every key the device currently has pressed, then
+    /// purges the device from all tracked state dictionaries. Called on device removal
+    /// and on disposal.
+    /// </summary>
+    private void ReleaseDeviceState(InputDevice device)
+    {
+        var strongName = device.StrongName;
+
+        List<InputEventArgs> releases;
+        lock (_processLock)
+        {
+            releases = _pressedKeys
+                .Where(pair => pair.Key.Device == strongName && pair.Value.ReleasePending == false)
+                .Select(pair => new InputEventArgs(device, pair.Key.Key, isDown: false, handled: false))
+                .ToList();
+
+            foreach (var release in releases)
+            {
+                var id = (release.InputDevice.StrongName, release.Key);
+                _keyStates[id] = false;
+                _pressedKeys.Remove(id);
+                _pressOrder.Remove(id);
+            }
+        }
+
+        foreach (var release in releases)
+        {
+            Interlocked.Increment(ref _stuckKeyReleases);
+            ProcessInputLocked(release);
+        }
     }
 
     private void AddPendingReconnect(IEmulationSlot slot, InputDevice device, bool isKeyboard)
@@ -1192,6 +1034,46 @@ public sealed class Splitter : ObservableObject, IDisposable
         }
 
         RefreshAssignedDevices();
+    }
+
+    private MacroEngine GetOrCreateMacroEngine(IEmulationSlot slot)
+    {
+        lock (_macroEngines)
+        {
+            if (!_macroEngines.TryGetValue(slot, out var engine))
+            {
+                engine = new MacroEngine(slot, _logger, _timeProvider);
+                _macroEngines[slot] = engine;
+            }
+
+            return engine;
+        }
+    }
+
+    private void OnSlotsCollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+    {
+        if (e.OldItems is not null)
+        {
+            foreach (IEmulationSlot slot in e.OldItems)
+            {
+                lock (_macroEngines)
+                {
+                    if (_macroEngines.TryGetValue(slot, out var engine))
+                    {
+                        _macroEngines.Remove(slot);
+                        engine.Dispose();
+                    }
+                }
+            }
+        }
+
+        if (e.NewItems is not null)
+        {
+            foreach (IEmulationSlot slot in e.NewItems)
+            {
+                GetOrCreateMacroEngine(slot);
+            }
+        }
     }
 
     private void TryReplugAfterReconnect(IEmulationSlot slot)
@@ -1277,9 +1159,20 @@ public sealed class Splitter : ObservableObject, IDisposable
     {
         lock (_processLock)
         {
-            CancelAllMacrosLocked();
+            CancelAllMacroEngines();
             _assignedInputDevices.Clear();
             _pendingReconnects.RemoveAll(p => !_emulationManager.Slots.Contains(p.Slot));
+        }
+    }
+
+    private void CancelAllMacroEngines()
+    {
+        lock (_macroEngines)
+        {
+            foreach (var engine in _macroEngines.Values)
+            {
+                engine.CancelAll();
+            }
         }
     }
 

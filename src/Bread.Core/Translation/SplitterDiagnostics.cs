@@ -12,4 +12,7 @@ public sealed record SplitterDiagnostics(
     int PendingReconnectSlots,
     int TrackedPressedKeys,
     int ActiveMacros,
-    long MacroStepsExecuted);
+    long MacroStepsExecuted,
+    double AverageCaptureToTranslationMs,
+    double MaxCaptureToTranslationMs,
+    double P95CaptureToTranslationMs);

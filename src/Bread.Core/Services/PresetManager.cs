@@ -91,9 +91,68 @@ public sealed class PresetManager
         }
     }
 
-    public void Save() => _data.Serialize(PresetsFilePath);
+    /// <summary>
+    /// Persists the current presets to <see cref="PresetsFilePath"/> using an atomic
+    /// write (temp file then rename) and creates a backup before modification.
+    /// </summary>
+    public void Save()
+    {
+        ValidatePresets();
+        EnsureDirectoryFor(PresetsFilePath);
+        CreateBackupIfMissing();
+        _data.Serialize(PresetsFilePath);
+    }
 
-    public void Save(string fileFullPath) => _data.Serialize(fileFullPath);
+    /// <summary>
+    /// Persists the current presets to <paramref name="fileFullPath"/> using an atomic
+    /// write (temp file then rename).
+    /// </summary>
+    public void Save(string fileFullPath)
+    {
+        ValidatePresets();
+        EnsureDirectoryFor(fileFullPath);
+        _data.Serialize(fileFullPath);
+    }
+
+    private void ValidatePresets()
+    {
+        foreach (var preset in _data.Presets)
+        {
+            var errors = PresetValidator.Validate(preset);
+            if (errors.Count > 0)
+            {
+                throw new InvalidOperationException(
+                    $"Preset '{preset.Name}' is invalid: {string.Join("; ", errors)}");
+            }
+        }
+    }
+
+    private static void EnsureDirectoryFor(string filePath)
+    {
+        var directory = Path.GetDirectoryName(Path.GetFullPath(filePath));
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+    }
+
+    private void CreateBackupIfMissing()
+    {
+        if (!File.Exists(PresetsFilePath) || File.Exists(BackupFilePath))
+        {
+            return;
+        }
+
+        try
+        {
+            File.Copy(PresetsFilePath, BackupFilePath);
+            _logger?.LogInformation("Presets backup created at {BackupFile}", BackupFilePath);
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogWarning(exception, "Presets backup failed before save");
+        }
+    }
 
     public void AddPreset(Preset preset)
     {

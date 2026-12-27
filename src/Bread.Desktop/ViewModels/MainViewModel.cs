@@ -47,6 +47,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Presets = new PresetsViewModel(host, SetStatus);
         GameProfiles = new GameProfilesViewModel(host, SetStatus);
         Masking = new MaskingViewModel(host, SetStatus);
+        VisualMapper = new VisualMapperViewModel(host, SetStatus);
 
         StartEmulationCommand = new RelayCommand(StartEmulation, () => !_isEmulationStarted);
         StopEmulationCommand = new RelayCommand(StopEmulation, () => _isEmulationStarted);
@@ -83,6 +84,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public GameProfilesViewModel GameProfiles { get; }
 
     public MaskingViewModel Masking { get; }
+
+    public VisualMapperViewModel VisualMapper { get; }
 
     public ObservableCollection<LogEntry> LogEntries { get; } = new();
 

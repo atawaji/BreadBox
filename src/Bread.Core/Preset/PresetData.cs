@@ -85,6 +85,51 @@ public class PresetData
         serializer.Serialize(writer, filteredData);
     }
 
+    /// <summary>
+    /// Serializes to a temporary file in the same directory, then atomically moves it to
+    /// the target path. Prevents partial writes from corrupting the presets file.
+    /// </summary>
+    public void SerializeAtomically(string path)
+    {
+        var directory = Path.GetDirectoryName(Path.GetFullPath(path)) ?? string.Empty;
+        var tempPath = Path.Combine(directory, $".{Path.GetFileName(path)}.tmp");
+
+        try
+        {
+            var filteredPresets = new ObservableCollection<Preset>();
+            foreach (var preset in Presets)
+            {
+                if (Preset.ImmutablePresets.Any(x => string.Equals(x.Name, preset.Name, StringComparison.InvariantCultureIgnoreCase)))
+                {
+                    continue;
+                }
+
+                filteredPresets.Add(preset);
+            }
+
+            var filteredData = new PresetData { Presets = filteredPresets };
+
+            var serializer = new XmlSerializer(GetType());
+            using var writer = new StreamWriter(tempPath, append: false, encoding: Encoding.Unicode);
+            serializer.Serialize(writer, filteredData);
+            writer.Flush();
+
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+
+            File.Move(tempPath, path);
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+            {
+                try { File.Delete(tempPath); } catch { }
+            }
+        }
+    }
+
     private static void InsertImmutablePresets(PresetData data)
     {
         for (var i = 0; i < Preset.ImmutablePresets.Count; i++)
