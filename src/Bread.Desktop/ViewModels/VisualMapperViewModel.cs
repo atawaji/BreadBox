@@ -5,62 +5,188 @@ using Bread.Application;
 using Bread.Core.Common;
 using Bread.Core.Domain;
 using Bread.Core.Input;
-using Bread.Core.Preset;
 using Bread.Desktop.Commands;
 
 /// <summary>
-/// View model for the visual keyboard/mouse mapper.
-/// Tracks live pressed-key state and preset assignments for each graphical key.
+/// View model for the visual keyboard/mapper workspace.
+/// Drives the real 3D keyboard and controller models side by side, exposes per-key and
+/// per-control visual states (hover, selected, pressed, mapped), and implements the
+/// click-to-map workflow in both directions.
 /// </summary>
-public sealed class VisualMapperViewModel : ObservableObject
+public sealed class VisualMapperViewModel : ObservableObject, IDisposable
 {
     private readonly BreadHost _host;
     private readonly StatusReporter _setStatus;
-    private readonly Dictionary<InputKey, VisualKeyViewModel> _keysByInputKey = new();
-    private readonly ObservableCollection<VisualKeyViewModel> _keys = new();
-    private readonly List<KeyboardRowViewModel> _rows = new();
-    private string _searchText = string.Empty;
-    private VisualKeyViewModel? _selectedKey;
-    private bool _isCapturing;
-    private string _capturePrompt = "Press a key to assign...";
+    private readonly InputStateStore _inputStateStore;
+    private readonly VisualLayoutRegistry _layoutRegistry;
+    private readonly MappingProfile _profile;
+    private readonly MappingEditorState _editor;
 
-    public VisualMapperViewModel(BreadHost host, StatusReporter setStatus)
+    private readonly ObservableCollection<VisualKeyState> _keyStates = new();
+    private readonly ObservableCollection<VisualControlState> _controlStates = new();
+    private readonly Dictionary<InputKey, VisualKeyState> _keysByInputKey = new();
+    private readonly Dictionary<string, VisualControlState> _controlsById = new();
+
+    private VisualKeyState? _selectedKey;
+    private VisualControlState? _selectedControl;
+    private string _searchText = string.Empty;
+    private string _statusMessage = "Ready.";
+    private bool _isDetecting;
+    private string _detectPrompt = "Select a control to begin mapping.";
+
+    public VisualMapperViewModel(
+        BreadHost host,
+        StatusReporter setStatus,
+        InputStateStore inputStateStore,
+        VisualLayoutRegistry layoutRegistry,
+        MappingProfile profile)
     {
         _host = host ?? throw new ArgumentNullException(nameof(host));
         _setStatus = setStatus ?? throw new ArgumentNullException(nameof(setStatus));
+        _inputStateStore = inputStateStore ?? throw new ArgumentNullException(nameof(inputStateStore));
+        _layoutRegistry = layoutRegistry ?? throw new ArgumentNullException(nameof(layoutRegistry));
+        _profile = profile ?? throw new ArgumentNullException(nameof(profile));
 
-        // Build visual keys from the QWERTY layout.
-        foreach (var layoutKey in KeyboardLayouts.Qwerty.Keys)
-        {
-            var vk = new VisualKeyViewModel(layoutKey, this);
-            _keys.Add(vk);
-            _keysByInputKey[layoutKey.InputKey] = vk;
-        }
+        _editor = new MappingEditorState(_profile, _layoutRegistry);
 
-        // Group keys by row for row-based rendering.
-        _rows = _keys
-            .GroupBy(k => k.Row)
-            .OrderBy(g => g.Key)
-            .Select(g => new KeyboardRowViewModel(g.Key, g.ToList()))
-            .ToList();
+        // Initialize layouts
+        _layoutRegistry.Register(AnsiKeyboardLayout.Create());
+        _layoutRegistry.Register(IsoKeyboardLayout.Create());
+        _layoutRegistry.Register(XboxControllerLayout.Create());
+        _layoutRegistry.Register(DualSenseControllerLayout.Create());
 
-        // Subscribe to live input for highlighting.
+        SelectedKeyboardLayout = _layoutRegistry.GetKeyboardLayout(AnsiKeyboardLayout.LayoutId)!;
+        SelectedControllerLayout = _layoutRegistry.GetControllerLayout(XboxControllerLayout.LayoutId)!;
+        StatusMessage = "Ready.";
+
+        // Subscribe to live input
         _host.InputManager.InputActivity += OnInputActivity;
+        _inputStateStore.StateChanged += OnInputStateChanged;
 
-        RefreshAssignments();
-
-        CaptureKeyCommand = new RelayCommand<InputKey>(key => StartCapture(key),
-            key => !_isCapturing);
-        ClearKeyCommand = new RelayCommand<InputKey>(key => ClearAssignment(key),
-            key => _selectedKey is not null && !_isCapturing);
-        CancelCaptureCommand = new RelayCommand(() => StopCapture());
-        RefreshAssignmentsCommand = new RelayCommand(() => RefreshAssignments());
+        // Commands
+        SelectKeyCommand = new RelayCommand<InputKey>(key => SelectKey(key));
+        SelectControlCommand = new RelayCommand<string>(id => SelectControl(id));
+        DetectInputCommand = new RelayCommand(() => StartDetect(), () => !_isDetecting);
+        CancelCommand = new RelayCommand(CancelMapping);
+        ClearMappingCommand = new RelayCommand<InputKey>(key => ClearKeyMapping(key),
+            key => _selectedKey is not null);
+        SaveProfileCommand = new RelayCommand(SaveProfile);
+        StartKeyboardToGamepadCommand = new RelayCommand(() => StartMapping(MappingDirection.KeyboardToGamepad));
+        StartGamepadToKeyboardCommand = new RelayCommand(() => StartMapping(MappingDirection.GamepadToKeyboard));
     }
 
-    public ObservableCollection<VisualKeyViewModel> Keys => _keys;
+    // Layouts
+    private KeyboardLayoutDefinition? _selectedKeyboardLayout;
+    public KeyboardLayoutDefinition SelectedKeyboardLayout
+    {
+        get => _selectedKeyboardLayout!;
+        set
+        {
+            if (value is null || ReferenceEquals(_selectedKeyboardLayout, value))
+            {
+                return;
+            }
 
-    /// <summary>Keys grouped by row, for row-based keyboard rendering.</summary>
-    public IReadOnlyList<KeyboardRowViewModel> KeyboardRows => _rows;
+            if (SetProperty(ref _selectedKeyboardLayout, value))
+            {
+                RebuildKeyboardKeys();
+                StatusMessage = $"Keyboard layout: {value.DisplayName}";
+            }
+        }
+    }
+
+    private ControllerLayoutDefinition? _selectedControllerLayout;
+    public ControllerLayoutDefinition SelectedControllerLayout
+    {
+        get => _selectedControllerLayout!;
+        set
+        {
+            if (value is null || ReferenceEquals(_selectedControllerLayout, value))
+            {
+                return;
+            }
+
+            if (SetProperty(ref _selectedControllerLayout, value))
+            {
+                RebuildControllerControls();
+                StatusMessage = $"Controller layout: {value.DisplayName}";
+            }
+        }
+    }
+
+    public IReadOnlyList<KeyboardLayoutDefinition> KeyboardLayouts =>
+        _layoutRegistry.KeyboardLayouts;
+
+    public IReadOnlyList<ControllerLayoutDefinition> ControllerLayouts =>
+        _layoutRegistry.ControllerLayouts;
+
+    // Visual states
+    public ObservableCollection<VisualKeyState> KeyStates => _keyStates;
+    public ObservableCollection<VisualControlState> ControlStates => _controlStates;
+
+    // Selection
+    public VisualKeyState? SelectedKey
+    {
+        get => _selectedKey;
+        set
+        {
+            if (SetProperty(ref _selectedKey, value))
+            {
+                ClearMappingCommand?.RaiseCanExecuteChanged();
+                UpdateMappingHighlights();
+                OnPropertyChanged(nameof(SelectionSummary));
+            }
+        }
+    }
+
+    public VisualControlState? SelectedControl
+    {
+        get => _selectedControl;
+        set
+        {
+            if (SetProperty(ref _selectedControl, value))
+            {
+                UpdateMappingHighlights();
+                OnPropertyChanged(nameof(SelectionSummary));
+            }
+        }
+    }
+
+    /// <summary>Human readable summary of the currently selected key or controller control.</summary>
+    public string SelectionSummary
+    {
+        get
+        {
+            if (_selectedKey is not null)
+            {
+                return $"Keyboard key: {_selectedKey.Label}";
+            }
+
+            if (_selectedControl is not null)
+            {
+                return $"Controller control: {_selectedControl.Label}";
+            }
+
+            return "Nothing selected — click a key or controller control to inspect it.";
+        }
+    }
+
+    // Editor state
+    public MappingEditorMode EditorMode => _editor.Mode;
+
+    public bool IsCapturing => _isDetecting;
+
+    public string StatusMessage
+    {
+        get => _statusMessage;
+        private set => SetProperty(ref _statusMessage, value);
+    }
+
+    public string DetectPrompt
+    {
+        get => _detectPrompt;
+        private set => SetProperty(ref _detectPrompt, value);
+    }
 
     public string SearchText
     {
@@ -74,215 +200,617 @@ public sealed class VisualMapperViewModel : ObservableObject
         }
     }
 
-    public VisualKeyViewModel? SelectedKey
+    public IReadOnlyList<InputMapping> Mappings => _editor.Mappings;
+
+    // Commands
+    public RelayCommand<InputKey> SelectKeyCommand { get; }
+    public RelayCommand<string> SelectControlCommand { get; }
+    public RelayCommand DetectInputCommand { get; }
+    public RelayCommand CancelCommand { get; }
+    public RelayCommand<InputKey> ClearMappingCommand { get; }
+    public RelayCommand SaveProfileCommand { get; }
+    public RelayCommand StartKeyboardToGamepadCommand { get; }
+    public RelayCommand StartGamepadToKeyboardCommand { get; }
+
+    // Layout selection
+    public void SelectKeyboardLayout(KeyboardLayoutDefinition layout)
     {
-        get => _selectedKey;
-        set
+        SelectedKeyboardLayout = layout;
+        _setStatus($"Keyboard layout: {layout.DisplayName}");
+    }
+
+    public void SelectControllerLayout(ControllerLayoutDefinition layout)
+    {
+        SelectedControllerLayout = layout;
+        _setStatus($"Controller layout: {layout.DisplayName}");
+    }
+
+    // Key selection (click-to-map source or target)
+    public void SelectKey(InputKey key)
+    {
+        if (!_keysByInputKey.TryGetValue(key, out var keyState))
         {
-            if (SetProperty(ref _selectedKey, value))
+            return;
+        }
+
+        if (_editor.Mode == MappingEditorMode.SelectingSource)
+        {
+            if (_editor.PendingDirection != MappingDirection.KeyboardToGamepad)
             {
-                ClearKeyCommand?.RaiseCanExecuteChanged();
-                ApplySearchFilter();
+                StatusMessage = "Select a controller control as the source.";
+                return;
             }
+
+            SelectedControl = null;
+            SelectedKey = keyState;
+            var physicalId = keyState.Definition.ToPhysicalInputId("keyboard");
+            var result = _editor.SelectSource(physicalId);
+            if (result.IsValid)
+            {
+                StatusMessage = $"Source: {keyState.Label}. Choose a controller control as target.";
+                keyState.IsSelected = true;
+            }
+            else
+            {
+                StatusMessage = result.ErrorMessage ?? "Invalid source.";
+            }
+
+            return;
         }
-    }
 
-    public bool IsCapturing
-    {
-        get => _isCapturing;
-        private set => SetProperty(ref _isCapturing, value);
-    }
-
-    public string CapturePrompt
-    {
-        get => _capturePrompt;
-        private set => SetProperty(ref _capturePrompt, value);
-    }
-
-    public RelayCommand<InputKey> CaptureKeyCommand { get; }
-    public RelayCommand<InputKey> ClearKeyCommand { get; }
-    public RelayCommand CancelCaptureCommand { get; }
-    public RelayCommand RefreshAssignmentsCommand { get; }
-
-    /// <summary>Gets whether the given input key is currently physically pressed.</summary>
-    public bool IsKeyPressed(InputKey key) =>
-        _keysByInputKey.TryGetValue(key, out var vk) && vk.IsPressed;
-
-    /// <summary>Gets the Xbox function(s) assigned to the given key, or empty if none.</summary>
-    public string GetAssignmentText(InputKey key)
-    {
-        if (_keysByInputKey.TryGetValue(key, out var vk))
+        if (_editor.Mode == MappingEditorMode.SelectingTarget && _editor.SelectedSource is { } source)
         {
-            return vk.AssignmentSummary;
+            if (_editor.PendingDirection != MappingDirection.GamepadToKeyboard)
+            {
+                StatusMessage = "Choose a controller control as the target.";
+                return;
+            }
+
+            SelectedControl = null;
+            SelectedKey = keyState;
+            var targetPhysicalId = keyState.Definition.ToPhysicalInputId("keyboard");
+            var targetAction = new TargetAction(TargetActionType.KeyboardKey, (uint)key, keyState.Label);
+            var result = _editor.SelectTarget(targetPhysicalId, targetAction);
+            if (result.IsValid)
+            {
+                FinishMapping($"Mapped: {DescribeSource(source)} → {keyState.Label}");
+            }
+            else
+            {
+                StatusMessage = result.ErrorMessage ?? "Failed to create mapping.";
+            }
+
+            return;
         }
 
-        return string.Empty;
+        // Idle mode - just select for inspection
+        SelectedControl = null;
+        SelectedKey = keyState;
+        StatusMessage = $"Selected: {keyState.Label}";
+        UpdateMappingHighlights();
     }
 
-    public void Dispose()
+    // Control selection (click-to-map source or target)
+    public void SelectControl(string controlId)
     {
-        _host.InputManager.InputActivity -= OnInputActivity;
+        if (!_controlsById.TryGetValue(controlId, out var controlState))
+        {
+            return;
+        }
+
+        if (_editor.Mode == MappingEditorMode.SelectingSource)
+        {
+            if (_editor.PendingDirection != MappingDirection.GamepadToKeyboard)
+            {
+                StatusMessage = "Select a keyboard key as the source.";
+                return;
+            }
+
+            SelectedKey = null;
+            SelectedControl = controlState;
+            var physicalId = controlState.Definition.ToButtonInputId(
+                "controller",
+                unchecked((int)ComputeControlCode(controlId)));
+            var result = _editor.SelectSource(physicalId);
+            if (result.IsValid)
+            {
+                StatusMessage = $"Source: {controlState.Label}. Choose a keyboard key as target.";
+                controlState.IsSelected = true;
+            }
+            else
+            {
+                StatusMessage = result.ErrorMessage ?? "Invalid source.";
+            }
+
+            return;
+        }
+
+        if (_editor.Mode == MappingEditorMode.SelectingTarget && _editor.SelectedSource is { } source)
+        {
+            if (_editor.PendingDirection != MappingDirection.KeyboardToGamepad)
+            {
+                StatusMessage = "Choose a keyboard key as the target.";
+                return;
+            }
+
+            SelectedKey = null;
+            SelectedControl = controlState;
+            var targetPhysicalId = controlState.Definition.ToButtonInputId(
+                "controller",
+                unchecked((int)ComputeControlCode(controlId)));
+            var targetAction = new TargetAction(
+                TargetActionType.VirtualGamepadButton,
+                ComputeControlCode(controlId),
+                controlState.Label);
+            var result = _editor.SelectTarget(targetPhysicalId, targetAction);
+            if (result.IsValid)
+            {
+                FinishMapping($"Mapped: {DescribeSource(source)} → {controlState.Label}");
+            }
+            else
+            {
+                StatusMessage = result.ErrorMessage ?? "Failed to create mapping.";
+            }
+
+            return;
+        }
+
+        // Idle mode - just select for inspection
+        SelectedKey = null;
+        SelectedControl = controlState;
+        StatusMessage = $"Selected: {controlState.Label}";
+        UpdateMappingHighlights();
     }
 
+    /// <summary>Clears the current inspection selection when no mapping operation is in progress.</summary>
+    public void ClearSelection()
+    {
+        if (_editor.Mode != MappingEditorMode.Idle || (_selectedKey is null && _selectedControl is null))
+        {
+            return;
+        }
+
+        SelectedKey = null;
+        SelectedControl = null;
+        StatusMessage = "Selection cleared.";
+        UpdateMappingHighlights();
+    }
+
+    public void StartMapping(MappingDirection direction)
+    {
+        _editor.StartSelectingSource(direction);
+        SelectedKey = null;
+        SelectedControl = null;
+        StatusMessage = direction == MappingDirection.KeyboardToGamepad
+            ? "Select a keyboard key as source."
+            : "Select a controller control as source.";
+        OnPropertyChanged(nameof(EditorMode));
+    }
+
+    private void StartDetect()
+    {
+        _isDetecting = true;
+        _editor.StartDetecting(null);
+        _detectPrompt = "Press any physical key or controller button to detect it.";
+        StatusMessage = "Detect mode: waiting for physical input...";
+        OnPropertyChanged(nameof(IsCapturing));
+    }
+
+    private void FinishMapping(string message)
+    {
+        _editor.Cancel();
+        _isDetecting = false;
+        SelectedKey = null;
+        SelectedControl = null;
+        UpdateMappingHighlights();
+        OnPropertyChanged(nameof(IsCapturing));
+        OnPropertyChanged(nameof(EditorMode));
+        StatusMessage = message;
+    }
+
+    private void CancelMapping()
+    {
+        FinishMapping("Mapping cancelled.");
+        _detectPrompt = "Select a control to begin mapping.";
+    }
+
+    private void ClearKeyMapping(InputKey key)
+    {
+        if (!_keysByInputKey.TryGetValue(key, out var keyState))
+        {
+            return;
+        }
+
+        var physicalId = keyState.Definition.ToPhysicalInputId("keyboard");
+        if (_editor.ClearMapping(physicalId))
+        {
+            StatusMessage = $"Cleared mapping for {keyState.Label}";
+            UpdateMappingHighlights();
+        }
+    }
+
+    private void SaveProfile()
+    {
+        var errors = _profile.Validate();
+        if (errors.Count > 0)
+        {
+            StatusMessage = $"Save failed: {string.Join("; ", errors)}";
+            return;
+        }
+
+        _host.SavePresets();
+        StatusMessage = $"Profile '{_profile.Name}' saved.";
+    }
+
+    // Input handling
     private void OnInputActivity(object? sender, InputEventArgs e)
     {
-        // Marshal to UI thread for live highlighting.
         System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
         {
-            if (_keysByInputKey.TryGetValue(e.Key, out var vk))
+            if (_keysByInputKey.TryGetValue(e.Key, out var keyState))
             {
-                vk.IsPressed = e.IsDown;
+                keyState.IsPressed = e.IsDown;
+
+                // Handle detect mode
+                if (_isDetecting && e.IsDown)
+                {
+                    var physicalId = keyState.Definition.ToPhysicalInputId("keyboard");
+                    CompleteDetectFromInput(physicalId, new TargetAction(TargetActionType.KeyboardKey, (uint)e.Key));
+                }
             }
         });
     }
 
-    private void RefreshAssignments()
+    private void OnInputStateChanged(object? sender, InputSnapshot snapshot)
     {
-        foreach (var vk in _keys)
+        System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
         {
-            vk.RefreshAssignment(_host);
+            // Update keyboard key pressed states from snapshot
+            foreach (var keyState in _keyStates)
+            {
+                var physicalId = keyState.Definition.ToPhysicalInputId("keyboard");
+                keyState.IsPressed = snapshot.IsPressed(physicalId);
+            }
+
+            // Update controller control states from snapshot
+            foreach (var controlState in _controlStates)
+            {
+                var physicalId = controlState.Definition.ToButtonInputId(
+                    "controller",
+                    unchecked((int)ComputeControlCode(controlState.ControlId)));
+                controlState.IsPressed = snapshot.IsPressed(physicalId);
+                controlState.AnalogValue = snapshot.GetAnalogValue(physicalId);
+            }
+
+            // Handle detect mode
+            if (_isDetecting)
+            {
+                // Check for any newly pressed input
+                foreach (var (id, value) in snapshot.KeyboardState)
+                {
+                    if (value.IsPressed)
+                    {
+                        CompleteDetectFromInput(id, new TargetAction(TargetActionType.KeyboardKey, (uint)value.InputId.NativeCode));
+                        return;
+                    }
+                }
+                foreach (var (id, value) in snapshot.GamepadState)
+                {
+                    if (value.IsPressed)
+                    {
+                        CompleteDetectFromInput(id, new TargetAction(TargetActionType.VirtualGamepadButton, (uint)value.InputId.NativeCode));
+                        return;
+                    }
+                }
+            }
+        });
+    }
+
+    private void CompleteDetectFromInput(PhysicalInputId inputId, TargetAction targetAction)
+    {
+        _isDetecting = false;
+        OnPropertyChanged(nameof(IsCapturing));
+        var direction = inputId.InputKind == InputKind.Key
+            ? MappingDirection.KeyboardToGamepad
+            : MappingDirection.GamepadToKeyboard;
+        _editor.StartSelectingSource(direction);
+        var result = _editor.SelectSource(inputId);
+        if (!result.IsValid)
+        {
+            FinishMapping(result.ErrorMessage ?? "Detect failed.");
+            return;
         }
+
+        // Auto-select target based on input type
+        if (direction == MappingDirection.KeyboardToGamepad)
+        {
+            // Keyboard source → need controller target
+            StatusMessage = $"Detected: {DescribeSource(inputId)}. Choose a controller control as target.";
+        }
+        else
+        {
+            // Controller source → need keyboard target
+            StatusMessage = $"Detected: {DescribeSource(inputId)}. Choose a keyboard key as target.";
+        }
+    }
+
+    // Visual mapping highlights
+    private void UpdateMappingHighlights()
+    {
+        foreach (var key in _keyStates)
+        {
+            key.IsSelected = false;
+            key.IsMapped = false;
+        }
+
+        foreach (var control in _controlStates)
+        {
+            control.IsSelected = false;
+            control.IsMapped = false;
+        }
+
+        foreach (var mapping in _profile.Mappings)
+        {
+            if (!mapping.Enabled)
+            {
+                continue;
+            }
+
+            if (mapping.SourceInputId.InputKind == InputKind.Key)
+            {
+                var sourceKey = FindKeyForSource(mapping.SourceInputId);
+                if (sourceKey is not null)
+                {
+                    sourceKey.IsMapped = true;
+                }
+            }
+            else
+            {
+                var sourceControl = FindControlForSource(mapping.SourceInputId);
+                if (sourceControl is not null)
+                {
+                    sourceControl.IsMapped = true;
+                }
+            }
+
+            ApplyTargetHighlight(mapping.TargetAction);
+        }
+
+        if (_selectedKey is not null)
+        {
+            _selectedKey.IsSelected = true;
+        }
+
+        if (_selectedControl is not null)
+        {
+            _selectedControl.IsSelected = true;
+        }
+    }
+
+    private void ApplyTargetHighlight(TargetAction targetAction)
+    {
+        if (targetAction.Type == TargetActionType.KeyboardKey)
+        {
+            if (targetAction.ControlId <= int.MaxValue &&
+                _keysByInputKey.TryGetValue((InputKey)(int)targetAction.ControlId, out var targetKey))
+            {
+                targetKey.IsMapped = true;
+            }
+
+            return;
+        }
+
+        var targetControl = FindControlForTarget(targetAction);
+        if (targetControl is not null)
+        {
+            targetControl.IsMapped = true;
+        }
+    }
+
+    private VisualKeyState? FindKeyForSource(PhysicalInputId source)
+    {
+        const string keyPrefix = "Key.";
+        if (source.SemanticId is { } semantic && semantic.StartsWith(keyPrefix, StringComparison.Ordinal))
+        {
+            var keyName = semantic[keyPrefix.Length..];
+            var bySemantic = _keyStates.FirstOrDefault(state =>
+                string.Equals(state.InputKey.ToString(), keyName, StringComparison.Ordinal));
+            if (bySemantic is not null)
+            {
+                return bySemantic;
+            }
+        }
+
+        return _keyStates.FirstOrDefault(state => state.Definition.ScanCode == source.NativeCode);
+    }
+
+    private VisualControlState? FindControlForSource(PhysicalInputId source)
+    {
+        if (!string.IsNullOrEmpty(source.SemanticId))
+        {
+            var bySemantic = _controlStates.FirstOrDefault(state =>
+                string.Equals(state.SemanticId, source.SemanticId, StringComparison.OrdinalIgnoreCase));
+            if (bySemantic is not null)
+            {
+                return bySemantic;
+            }
+        }
+
+        var code = unchecked((uint)source.NativeCode);
+        return _controlStates.FirstOrDefault(state => ComputeControlCode(state.ControlId) == code);
+    }
+
+    private VisualControlState? FindControlForTarget(TargetAction targetAction)
+    {
+        var byCode = _controlStates.FirstOrDefault(state =>
+            ComputeControlCode(state.ControlId) == targetAction.ControlId);
+        if (byCode is not null)
+        {
+            return byCode;
+        }
+
+        // The stored target code belongs to the controller layout that was active when the
+        // mapping was created. Resolve its semantic id across every registered layout so the
+        // highlight follows the same physical control on a different visual layout.
+        var semanticId = _layoutRegistry.ControllerLayouts
+            .SelectMany(layout => layout.Controls)
+            .FirstOrDefault(control => ComputeControlCode(control.ControlId) == targetAction.ControlId)
+            ?.SemanticId;
+        if (!string.IsNullOrEmpty(semanticId))
+        {
+            var bySemantic = _controlStates.FirstOrDefault(state =>
+                string.Equals(state.SemanticId, semanticId, StringComparison.OrdinalIgnoreCase));
+            if (bySemantic is not null)
+            {
+                return bySemantic;
+            }
+        }
+
+        return targetAction.Label is { Length: > 0 } label
+            ? _controlStates.FirstOrDefault(state =>
+                string.Equals(state.Label, label, StringComparison.OrdinalIgnoreCase))
+            : null;
+    }
+
+    /// <summary>
+    /// Computes a stable, non-zero numeric identifier for a controller control id. Unlike
+    /// <see cref="string.GetHashCode()"/> the FNV-1a hash does not change between processes,
+    /// so stored mappings and visual highlights stay consistent across sessions.
+    /// </summary>
+    internal static uint ComputeControlCode(string controlId)
+    {
+        const uint offsetBasis = 2166136261;
+        const uint prime = 16777619;
+
+        var hash = offsetBasis;
+        foreach (var character in controlId)
+        {
+            hash ^= character;
+            hash *= prime;
+        }
+
+        return hash == 0 ? 1u : hash;
+    }
+
+    private string DescribeSource(PhysicalInputId source)
+    {
+        if (source.InputKind == InputKind.Key)
+        {
+            const string keyPrefix = "Key.";
+            var keySemantic = source.SemanticId;
+            if (!string.IsNullOrEmpty(keySemantic))
+            {
+                return keySemantic.StartsWith(keyPrefix, StringComparison.Ordinal)
+                    ? keySemantic[keyPrefix.Length..]
+                    : keySemantic;
+            }
+        }
+        else if (!string.IsNullOrEmpty(source.SemanticId))
+        {
+            var control = _selectedControllerLayout?.FindBySemanticId(source.SemanticId);
+            if (control is not null)
+            {
+                return control.DisplayLabel;
+            }
+
+            return source.SemanticId;
+        }
+
+        return source.NativeCode.ToString();
     }
 
     private void ApplySearchFilter()
     {
         var term = (SearchText ?? string.Empty).Trim();
-        foreach (var vk in _keys)
+        foreach (var key in _keyStates)
         {
             var matches = string.IsNullOrEmpty(term)
-                || vk.Label.Contains(term, System.StringComparison.OrdinalIgnoreCase)
-                || vk.InputKey.ToString().Contains(term, System.StringComparison.OrdinalIgnoreCase)
-                || vk.AssignmentSummary.Contains(term, System.StringComparison.OrdinalIgnoreCase);
-            vk.IsVisible = matches;
+                || key.Label.Contains(term, System.StringComparison.OrdinalIgnoreCase)
+                || key.InputKey.ToString().Contains(term, System.StringComparison.OrdinalIgnoreCase);
+            // Visibility handled by view through data template
         }
     }
 
-    private void StartCapture(InputKey key)
+    // Layout rebuild
+    private void RebuildKeyboardKeys()
     {
-        if (_isCapturing)
+        if (_selectedKey is not null)
         {
-            return;
+            SelectedKey = null;
         }
 
-        _isCapturing = true;
-        CapturePrompt = $"Press a key to assign to '{key}'...";
-        _setStatus($"Capture mode: press a key to assign it to {key}.");
+        _keyStates.Clear();
+        _keysByInputKey.Clear();
 
-        // Hook input activity to capture the next key press.
-        _host.InputManager.InputActivity += OnCaptureInput;
+        if (SelectedKeyboardLayout is null) return;
+
+        foreach (var def in SelectedKeyboardLayout.Keys)
+        {
+            var keyState = new VisualKeyState(def);
+            _keyStates.Add(keyState);
+            _keysByInputKey[def.InputKey] = keyState;
+        }
+
+        UpdateMappingHighlights();
     }
 
-    private void OnCaptureInput(object? sender, InputEventArgs e)
+    private void RebuildControllerControls()
     {
-        if (!_isCapturing || !e.IsDown)
+        if (_selectedControl is not null)
         {
-            return;
+            SelectedControl = null;
         }
 
-        System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
+        _controlStates.Clear();
+        _controlsById.Clear();
+
+        if (SelectedControllerLayout is null) return;
+
+        foreach (var def in SelectedControllerLayout.Controls)
         {
-            StopCapture();
-            AssignCapturedKey(e.Key);
-        });
+            var controlState = new VisualControlState(def);
+            _controlStates.Add(controlState);
+            _controlsById[def.ControlId] = controlState;
+        }
+
+        UpdateMappingHighlights();
     }
 
-    private void StopCapture()
+    public void Dispose()
     {
-        _isCapturing = false;
-        CapturePrompt = "Press a key to assign...";
-        _host.InputManager.InputActivity -= OnCaptureInput;
-    }
-
-    private void AssignCapturedKey(InputKey capturedKey)
-    {
-        if (SelectedKey is null)
-        {
-            _setStatus("No key selected for assignment.", true);
-            return;
-        }
-
-        var targetKey = SelectedKey.Model.InputKey;
-        var slot = _host.EmulationManager.Slots.FirstOrDefault();
-        if (slot is null)
-        {
-            _setStatus("No emulation slot configured.", true);
-            return;
-        }
-
-        // Assign the captured key to toggle the A button on the selected slot's preset.
-        // This is a starting point; the full editor supports all mapping types.
-        var preset = slot.Preset;
-        var existing = preset.Buttons.FirstOrDefault(b => b.Button == (uint)XboxButton.A);
-        if (existing is not null)
-        {
-            existing.Key = capturedKey;
-        }
-        else
-        {
-            preset.Buttons.Add(new PresetButton((uint)XboxButton.A, capturedKey));
-        }
-
-        RefreshAssignments();
-        _setStatus($"Assigned {capturedKey} to {targetKey} → Xbox A button.");
-    }
-
-    private void ClearAssignment(InputKey key)
-    {
-        if (_keysByInputKey.TryGetValue(key, out var vk))
-        {
-            var slot = _host.EmulationManager.Slots.FirstOrDefault();
-            if (slot is not null)
-            {
-                var preset = slot.Preset;
-                var toRemove = preset.Buttons.Where(b => b.Key == key).ToList();
-                foreach (var r in toRemove)
-                {
-                    preset.Buttons.Remove(r);
-                }
-
-                RefreshAssignments();
-                _setStatus($"Cleared assignment for {key}.");
-            }
-        }
+        _host.InputManager.InputActivity -= OnInputActivity;
+        _inputStateStore.StateChanged -= OnInputStateChanged;
     }
 }
 
 /// <summary>
-/// View model for a single graphical key.
+/// Visual state of a single keyboard key on the mapper.
 /// </summary>
-public sealed class VisualKeyViewModel : ObservableObject
+public sealed class VisualKeyState : ObservableObject
 {
-    private readonly KeyboardKey _layoutKey;
-    private readonly VisualMapperViewModel _owner;
+    private readonly KeyboardKeyDefinition _definition;
     private bool _isPressed;
-    private bool _isVisible = true;
-    private bool _isAssigned;
+    private bool _isSelected;
+    private bool _isMapped;
+    private bool _isHovered;
 
-    public VisualKeyViewModel(KeyboardKey layoutKey, VisualMapperViewModel owner)
+    public VisualKeyState(KeyboardKeyDefinition definition)
     {
-        _layoutKey = layoutKey ?? throw new ArgumentNullException(nameof(layoutKey));
-        _owner = owner ?? throw new ArgumentNullException(nameof(owner));
+        _definition = definition;
     }
 
-    public KeyboardKey Model => _layoutKey;
+    public KeyboardKeyDefinition Definition => _definition;
 
-    public InputKey InputKey => _layoutKey.InputKey;
-
-    public string Label => _layoutKey.Label;
-
-    public int Row => _layoutKey.Row;
-
-    public int Column => _layoutKey.Column;
-
-    public double X => _layoutKey.X;
-
-    public double Y => _layoutKey.Y;
-
-    public double Width => _layoutKey.Width;
-
-    public double Height => _layoutKey.Height;
-
-    public KeyboardKeyType Type => _layoutKey.Type;
+    public string KeyId => _definition.KeyId;
+    public InputKey InputKey => _definition.InputKey;
+    public string Label => _definition.DisplayLabel;
+    public string? SecondaryLabel => _definition.SecondaryLabel;
+    public double X => _definition.X;
+    public double Y => _definition.Y;
+    public double Width => _definition.Width;
+    public double Height => _definition.Height;
+    public KeyCategory Category => _definition.Category;
+    public bool IsLeftSide => _definition.IsLeftSide;
 
     public bool IsPressed
     {
@@ -290,46 +818,84 @@ public sealed class VisualKeyViewModel : ObservableObject
         set => SetProperty(ref _isPressed, value);
     }
 
-    public bool IsVisible
+    public bool IsSelected
     {
-        get => _isVisible;
-        set => SetProperty(ref _isVisible, value);
+        get => _isSelected;
+        set => SetProperty(ref _isSelected, value);
     }
 
-    public bool IsAssigned
+    public bool IsMapped
     {
-        get => _isAssigned;
-        internal set => SetProperty(ref _isAssigned, value);
+        get => _isMapped;
+        set => SetProperty(ref _isMapped, value);
     }
 
-    public string AssignmentSummary => _owner.GetAssignmentText(InputKey);
-
-    public void RefreshAssignment(BreadHost host)
+    public bool IsHovered
     {
-        var slot = host.EmulationManager.Slots.FirstOrDefault();
-        IsAssigned = slot is not null
-            && (slot.Preset.Buttons.Any(b => b.Key == InputKey)
-                || slot.Preset.Triggers.Any(t => t.Key == InputKey)
-                || slot.Preset.Axes.Any(a => a.Key == InputKey)
-                || slot.Preset.Dpads.Any(d => d.Key == InputKey)
-                || slot.Preset.CustomFunctions.Any(c => c.Key == InputKey));
+        get => _isHovered;
+        set => SetProperty(ref _isHovered, value);
     }
 }
 
 /// <summary>
-/// One row of keys on the visual keyboard.
+/// Visual state of a single controller control on the mapper.
 /// </summary>
-public sealed class KeyboardRowViewModel
+public sealed class VisualControlState : ObservableObject
 {
-    private readonly List<VisualKeyViewModel> _keys;
+    private readonly ControllerVisualControlDefinition _definition;
+    private bool _isPressed;
+    private bool _isSelected;
+    private bool _isMapped;
+    private bool _isHovered;
+    private double _analogValue;
 
-    public KeyboardRowViewModel(int row, List<VisualKeyViewModel> keys)
+    public VisualControlState(ControllerVisualControlDefinition definition)
     {
-        Row = row;
-        _keys = keys ?? throw new ArgumentNullException(nameof(keys));
+        _definition = definition;
     }
 
-    public int Row { get; }
+    public ControllerVisualControlDefinition Definition => _definition;
 
-    public IReadOnlyList<VisualKeyViewModel> Keys => _keys;
+    public string ControlId => _definition.ControlId;
+    public string SemanticId => _definition.SemanticId;
+    public string Label => _definition.DisplayLabel;
+    public double CenterX => _definition.CenterX;
+    public double CenterY => _definition.CenterY;
+    public double RadiusX => _definition.RadiusX;
+    public double RadiusY => _definition.RadiusY;
+    public ControllerControlType ControlType => _definition.ControlType;
+    public bool IsLeftSide => _definition.IsLeftSide;
+
+    public bool IsPressed
+    {
+        get => _isPressed;
+        set => SetProperty(ref _isPressed, value);
+    }
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set => SetProperty(ref _isSelected, value);
+    }
+
+    public bool IsMapped
+    {
+        get => _isMapped;
+        set => SetProperty(ref _isMapped, value);
+    }
+
+    public bool IsHovered
+    {
+        get => _isHovered;
+        set => SetProperty(ref _isHovered, value);
+    }
+
+    public double AnalogValue
+    {
+        get => _analogValue;
+        set => SetProperty(ref _analogValue, value);
+    }
+
+    /// <summary>For sticks: normalized deflection magnitude (0-1).</summary>
+    public double Deflection => Math.Abs(_analogValue);
 }

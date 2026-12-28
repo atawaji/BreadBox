@@ -138,5 +138,6 @@ public enum InputKey : ushort
     MouseMoveRight = 20011,
     MouseMoveUp = 20012,
     MouseMoveDown = 20013,
+    Oem102 = 10030,
     Unknown = 30000
 }

@@ -1,5 +1,7 @@
 namespace Bread.Desktop;
 
+using System.IO;
+using System.Threading.Tasks;
 using System.Windows;
 using Bread.Application;
 using Bread.Application.Logging;
@@ -23,13 +25,46 @@ public partial class App : Application
         // Capture unhandled UI thread exceptions so we can see the real error.
         DispatcherUnhandledException += (s, e) =>
         {
-            _logHub?.CreateLogger<App>().LogError(e.Exception, "Unhandled UI exception");
+            try
+            {
+                _logHub?.CreateLogger<App>().LogError(e.Exception, "Unhandled UI exception");
+            }
+            catch { }
+            try
+            {
+                File.AppendAllText("C:\\Temp\\opencode\\bread-crash.log",
+                    $"[{DateTime.Now:HH:mm:ss.fff}] Unhandled UI exception:{Environment.NewLine}{e.Exception}{Environment.NewLine}{e.Exception.StackTrace}{Environment.NewLine}");
+            }
+            catch { }
             MessageBox.Show(
-                $"Unhandled exception:{Environment.NewLine}{e.Exception}{Environment.NewLine}{Environment.NewLine}{e.Exception.StackTrace}",
+                $"Unhandled exception:{Environment.NewLine}{e.Exception.Message}{Environment.NewLine}{Environment.NewLine}{e.Exception.StackTrace}",
                 "Bread - Unhandled Exception",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
             e.Handled = true;
+        };
+
+        // Capture unhandled task exceptions.
+        TaskScheduler.UnobservedTaskException += (s, e) =>
+        {
+            try
+            {
+                File.AppendAllText("C:\\Temp\\opencode\\bread-crash.log",
+                    $"[{DateTime.Now:HH:mm:ss.fff}] Unobserved task exception:{Environment.NewLine}{e.Exception}{Environment.NewLine}");
+            }
+            catch { }
+            e.SetObserved();
+        };
+
+        // Capture app domain exceptions.
+        AppDomain.CurrentDomain.UnhandledException += (s, e) =>
+        {
+            try
+            {
+                File.AppendAllText("C:\\Temp\\opencode\\bread-crash.log",
+                    $"[{DateTime.Now:HH:mm:ss.fff}] AppDomain unhandled exception:{Environment.NewLine}{e.ExceptionObject}{Environment.NewLine}");
+            }
+            catch { }
         };
     }
 

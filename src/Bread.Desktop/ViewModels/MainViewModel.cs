@@ -6,6 +6,7 @@ using Bread.Application;
 using Bread.Application.Logging;
 using Bread.Core.Common;
 using Bread.Core.Emulation;
+using Bread.Core.Input;
 using Bread.Core.Services;
 using Bread.Desktop.Commands;
 using Bread.Desktop.Services;
@@ -47,7 +48,31 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Presets = new PresetsViewModel(host, SetStatus);
         GameProfiles = new GameProfilesViewModel(host, SetStatus);
         Masking = new MaskingViewModel(host, SetStatus);
-        VisualMapper = new VisualMapperViewModel(host, SetStatus);
+
+        var inputStateStore = new InputStateStore();
+        var layoutRegistry = new VisualLayoutRegistry();
+        var mappingProfile = new MappingProfile(
+            profileId: "default",
+            name: "Default Profile",
+            keyboardLayoutId: AnsiKeyboardLayout.LayoutId,
+            controllerVisualLayoutId: XboxControllerLayout.LayoutId);
+
+        try
+        {
+            // Wire live keyboard input to the state store for visual feedback
+            host.InputManager.InputActivity += (s, e) =>
+            {
+                var physicalId = new PhysicalInputId("keyboard", InputKind.Key, (int)e.Key, semanticId: $"Key.{e.Key}");
+                inputStateStore.UpdateKeyboard(physicalId, e.IsDown);
+            };
+
+            VisualMapper = new VisualMapperViewModel(host, SetStatus, inputStateStore, layoutRegistry, mappingProfile);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogError(ex, "Failed to create VisualMapperViewModel");
+            throw;
+        }
 
         StartEmulationCommand = new RelayCommand(StartEmulation, () => !_isEmulationStarted);
         StopEmulationCommand = new RelayCommand(StopEmulation, () => _isEmulationStarted);

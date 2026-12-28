@@ -19,6 +19,18 @@ public sealed class InverseBooleanConverter : IValueConverter
 }
 
 /// <summary>
+/// Converts <see cref="bool"/> to <see cref="Visibility"/>.
+/// </summary>
+public sealed class BooleanToVisibilityConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value is bool flag ? Visibility.Visible : Visibility.Collapsed;
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value is Visibility v ? v == Visibility.Visible : false;
+}
+
+/// <summary>
 /// Shows an element when the bound <see cref="bool"/> is <see langword="false"/>.
 /// </summary>
 public sealed class InverseBooleanToVisibilityConverter : IValueConverter
@@ -140,6 +152,25 @@ public sealed class BooleanToColorConverter : IValueConverter
         }
 
         return new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B)); // gray
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+/// <summary>
+/// Converts a <see cref="double"/> to a <see cref="Thickness"/> with uniform values.
+/// </summary>
+public sealed class DoubleToThicknessConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        if (value is double d)
+        {
+            return new Thickness(d);
+        }
+
+        return new Thickness(0);
     }
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>

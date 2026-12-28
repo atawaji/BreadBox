@@ -26,4 +26,9 @@
     <Resource Include="Assets\app.ico" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Update="Assets\Models\**\*.obj" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Assets\Models\**\info.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>
