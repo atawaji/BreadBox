@@ -45,7 +45,7 @@
                               ItemsSource="{Binding KeyboardLayouts}"
                               DisplayMemberPath="DisplayName"
                               SelectedItem="{Binding SelectedKeyboardLayout}"
-                              Width="160"
+                              Width="190"
                               Margin="0,4,0,0" />
                 </StackPanel>
 
@@ -55,7 +55,7 @@
                               ItemsSource="{Binding ControllerLayouts}"
                               DisplayMemberPath="DisplayName"
                               SelectedItem="{Binding SelectedControllerLayout}"
-                              Width="160"
+                              Width="190"
                               Margin="0,4,0,0" />
                 </StackPanel>
             </Grid>
@@ -145,6 +145,11 @@
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <ui:TextBlock Margin="0,0,12,0"
+                                  VerticalAlignment="Center"
+                                  Appearance="Secondary"
+                                  FontSize="12"
+                                  Text="{Binding MappingSummary}" />
                     <ui:Button Content="Map K→G"
                                Command="{Binding StartKeyboardToGamepadCommand}"
                                Appearance="Secondary"
@@ -153,9 +158,17 @@
                                Command="{Binding StartGamepadToKeyboardCommand}"
                                Appearance="Secondary"
                                Margin="0,0,8,0" />
+                    <ui:Button Content="Clear mapping"
+                               Command="{Binding ClearSelectedMappingCommand}"
+                               Appearance="Secondary"
+                               Margin="0,0,8,0" />
                     <ui:Button Content="Cancel"
                                Command="{Binding CancelCommand}"
-                               Appearance="Secondary" />
+                               Appearance="Secondary"
+                               Margin="0,0,8,0" />
+                    <ui:Button Content="Save profile"
+                               Command="{Binding SaveProfileCommand}"
+                               Appearance="Primary" />
                 </StackPanel>
             </Grid>
         </Border>

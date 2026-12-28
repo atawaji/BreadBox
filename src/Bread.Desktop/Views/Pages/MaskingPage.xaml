@@ -20,7 +20,7 @@
             <ui:TextBlock Margin="0,4,0,0"
                           Appearance="Secondary"
                           TextWrapping="Wrap"
-                          Text="Hide physical keyboards and mice from selected game processes only. Raw Input capture and other applications keep receiving input." />
+                          Text="Hide physical keyboards and mice from selected game processes only, using an optional hidshim-compatible CLI helper. Raw Input capture and other applications keep receiving input." />
         </StackPanel>
 
         <ScrollViewer Grid.Row="1"
@@ -54,7 +54,7 @@
                                 </Ellipse>
                                 <ui:TextBlock FontSize="16"
                                               FontWeight="SemiBold"
-                                              Text="hidshim proxy" />
+                                              Text="hidshim-compatible helper" />
                             </StackPanel>
                             <ui:TextBlock Margin="0,6,0,0"
                                           Appearance="Secondary"
@@ -63,7 +63,7 @@
                                           Text="{Binding Masking.AvailabilityText}" />
                             <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                                 <ui:TextBlock Style="{StaticResource CaptionText}"
-                                              Text="Proxy:" />
+                                              Text="Helper:" />
                                 <ui:TextBlock Margin="6,0,0,0"
                                               FontFamily="{StaticResource MonoFontFamily}"
                                               FontSize="11.5"
@@ -81,12 +81,12 @@
                                        Icon="{ui:SymbolIcon ShieldCheckmark24}"
                                        Appearance="Primary"
                                        Margin="0,0,8,0"
-                                       ToolTip="Validate, save and apply the rules below to the hidshim proxy." />
+                                       ToolTip="Validate, save and apply the rules below through the compatible helper." />
                             <ui:Button Content="Clear rules"
                                        Command="{Binding Masking.ClearRulesCommand}"
                                        Icon="{ui:SymbolIcon Delete24}"
                                        Appearance="Danger"
-                                       ToolTip="Remove all masking rules and ask the proxy to stop hiding devices." />
+                                       ToolTip="Remove all masking rules and ask the helper to stop hiding devices." />
                         </StackPanel>
                     </Grid>
                 </ui:Card>
@@ -126,7 +126,7 @@
                                       Text="{Binding Masking.RulesSummary}"
                                       Visibility="{Binding Masking.HasRules, Converter={StaticResource BoolToVisibility}}" />
 
-                        <ui:TextBlock Text="No masking rules yet. Add a rule for a game process and apply it to hide physical keyboards or mice from that game only.">
+                        <ui:TextBlock Text="No masking rules yet. Add a rule for a game process and apply it to hide physical keyboards or mice from that game only. Applying requires a compatible hidshim CLI helper.">
                             <ui:TextBlock.Style>
                                 <Style TargetType="{x:Type ui:TextBlock}" BasedOn="{StaticResource EmptyState}">
                                     <Setter Property="Visibility" Value="Visible" />
@@ -214,7 +214,7 @@
                               Appearance="Secondary"
                               FontSize="12"
                               TextWrapping="Wrap"
-                              Text="Rules only hide devices from the listed process. Ctrl+Alt+Delete still acts as an emergency stop for emulation." />
+                              Text="Masking requires a hidshim-compatible CLI helper (hidshim.exe with apply/clear --config). The public mattruggio/hidshim proxy DLL is a per-game tool and is not compatible with this page. Ctrl+Alt+Delete still acts as an emergency stop for emulation." />
             </StackPanel>
         </ScrollViewer>
     </Grid>

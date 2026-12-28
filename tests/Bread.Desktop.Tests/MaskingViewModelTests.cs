@@ -109,7 +109,7 @@ public class MaskingViewModelTests
         Assert.True(vm.HasRules);
         Assert.Equal("1 masking rule.", vm.RulesSummary);
         Assert.Equal(
-            "The hidshim proxy is ready. Physical devices in the rules below are hidden from the listed processes only; Raw Input capture keeps working.",
+            "A hidshim-compatible CLI helper is ready. Physical devices in the rules below are hidden from the listed processes only; Raw Input capture keeps working.",
             vm.AvailabilityText);
         Assert.True(vm.AddRuleCommand.CanExecute(null));
         Assert.True(vm.ApplyRulesCommand.CanExecute(null));
@@ -165,7 +165,7 @@ public class MaskingViewModelTests
         Assert.False(vm.CanApplyRules);
         Assert.Null(vm.ProxyPath);
         Assert.Equal("Not found", vm.ProxyPathText);
-        Assert.StartsWith("The hidshim proxy was not found.", vm.AvailabilityText);
+        Assert.StartsWith("No hidshim-compatible CLI helper was found.", vm.AvailabilityText);
         Assert.True(vm.AddRuleCommand.CanExecute(null));
         Assert.False(vm.ApplyRulesCommand.CanExecute(null));
         Assert.False(vm.ClearRulesCommand.CanExecute(null));
@@ -195,7 +195,7 @@ public class MaskingViewModelTests
         Assert.True(vm.CanApplyRules);
         Assert.Equal(@"C:\tools\hidshim.exe", vm.ProxyPath);
         Assert.Equal(@"C:\tools\hidshim.exe", vm.ProxyPathText);
-        Assert.StartsWith("The hidshim proxy is ready.", vm.AvailabilityText);
+        Assert.StartsWith("A hidshim-compatible CLI helper is ready.", vm.AvailabilityText);
         Assert.Equal("dirty-edit", Assert.Single(vm.Rules).ProcessName);
         Assert.Contains(nameof(MaskingViewModel.IsAvailable), properties);
         Assert.Contains(nameof(MaskingViewModel.ProxyPath), properties);

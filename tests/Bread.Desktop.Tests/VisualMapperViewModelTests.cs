@@ -350,4 +350,165 @@ public class VisualMapperViewModelTests
         Assert.True(sKey.IsMapped);
         Assert.True(vm.ControlStates.Single(state => state.ControlId == "face_b").IsMapped);
     }
+
+    [Fact]
+    public void LiveSnapshots_HighlightKeyboardAndControllerControlsBySemanticId()
+    {
+        using var context = new TestContext();
+        var vm = context.Vm;
+        var store = context.Store;
+        var sKey = vm.KeyStates.Single(state => state.InputKey == InputKey.S);
+        var scrollKey = vm.KeyStates.Single(state => state.InputKey == InputKey.ScrollLock);
+        var faceSouth = vm.ControlStates.Single(state => state.ControlId == "face_a");
+        var leftTrigger = vm.ControlStates.Single(state => state.ControlId == "left_trigger");
+        var leftStick = vm.ControlStates.Single(state => state.ControlId == "left_stick");
+
+        store.UpdateKeyboard(new PhysicalInputId("keyboard", InputKind.Key, (int)InputKey.S, "Key.S"), true);
+        Assert.True(sKey.IsPressed);
+
+        // ScrollLock's visual scan code differs from its InputKey value; the semantic id
+        // still links hardware (which stores the logical key) to the visual key.
+        store.UpdateKeyboard(
+            new PhysicalInputId("keyboard", InputKind.Key, (int)InputKey.ScrollLock, "Key.ScrollLock"),
+            true);
+        Assert.True(scrollKey.IsPressed);
+
+        store.ApplyGamepadSnapshot(
+            "controller",
+            new[]
+            {
+                new GamepadInputReading(
+                    new PhysicalInputId("controller", InputKind.Button, 101, "Pad.FaceSouth"),
+                    true,
+                    0),
+                new GamepadInputReading(
+                    new PhysicalInputId("controller", InputKind.Trigger, 102, "Pad.LeftTrigger"),
+                    true,
+                    0.4),
+                new GamepadInputReading(
+                    new PhysicalInputId("controller", InputKind.Axis, 103, "Pad.LeftStick"),
+                    true,
+                    0.8),
+            });
+
+        Assert.True(faceSouth.IsPressed);
+        Assert.Equal(0, faceSouth.AnalogValue);
+        Assert.True(leftTrigger.IsPressed);
+        Assert.Equal(0.4, leftTrigger.AnalogValue, 3);
+        Assert.True(leftStick.IsPressed);
+        Assert.Equal(0.8, leftStick.AnalogValue, 3);
+
+        // The same semantic readings light up the matching DualSense controls.
+        var dualSenseLayout = vm.ControllerLayouts.Single(layout => layout.LayoutId == DualSenseControllerLayout.LayoutId);
+        vm.SelectedControllerLayout = dualSenseLayout;
+        store.ApplyGamepadSnapshot(
+            "controller",
+            new[]
+            {
+                new GamepadInputReading(
+                    new PhysicalInputId("controller", InputKind.Button, 101, "Pad.FaceSouth"),
+                    true,
+                    0),
+                new GamepadInputReading(
+                    new PhysicalInputId("controller", InputKind.Trigger, 102, "Pad.LeftTrigger"),
+                    true,
+                    0.4),
+                new GamepadInputReading(
+                    new PhysicalInputId("controller", InputKind.Axis, 103, "Pad.LeftStick"),
+                    true,
+                    0.8),
+            });
+
+        var cross = vm.ControlStates.Single(state => state.ControlId == "face_cross");
+        Assert.True(cross.IsPressed);
+        Assert.Equal("Pad.FaceSouth", cross.SemanticId);
+        Assert.True(vm.ControlStates.Single(state => state.ControlId == "left_trigger").IsPressed);
+        Assert.True(vm.ControlStates.Single(state => state.ControlId == "left_stick").IsPressed);
+        Assert.Equal(0.4, vm.ControlStates.Single(state => state.ControlId == "left_trigger").AnalogValue, 3);
+        Assert.False(vm.ControlStates.Single(state => state.ControlId == "face_circle").IsPressed);
+
+        // Releasing inputs clears the highlight in both directions.
+        store.ClearDevice("keyboard");
+        store.ClearDevice("controller");
+        Assert.False(sKey.IsPressed);
+        Assert.False(scrollKey.IsPressed);
+        Assert.All(vm.ControlStates, state => Assert.False(state.IsPressed));
+        Assert.All(vm.KeyStates, state => Assert.False(state.IsPressed));
+    }
+
+    [Fact]
+    public void SaveProfile_PersistsMappingsAndLayoutsThroughHost()
+    {
+        using var context = new TestContext();
+        var vm = context.Vm;
+        var dualSense = vm.ControllerLayouts.Single(layout => layout.LayoutId == DualSenseControllerLayout.LayoutId);
+        var iso = vm.KeyboardLayouts.Single(layout => layout.LayoutId == IsoKeyboardLayout.LayoutId);
+        vm.SelectedControllerLayout = dualSense;
+        vm.SelectedKeyboardLayout = iso;
+
+        vm.StartMapping(MappingDirection.KeyboardToGamepad);
+        vm.SelectKey(InputKey.S);
+        vm.SelectControl("face_cross");
+        Assert.Single(context.Profile.Mappings);
+        Assert.Equal("1 mapping", vm.MappingSummary);
+
+        vm.SaveProfileCommand.Execute(null);
+
+        Assert.Equal("Profile 'Test profile' saved.", vm.StatusMessage);
+        Assert.Equal(("Mapping profile 'Test profile' saved.", false), context.Status.Last);
+        Assert.True(File.Exists(context.Fixture.Options.MappingProfilesFilePath));
+        Assert.Contains(context.Host.MappingProfiles, profile => profile.ProfileId == "test-profile");
+
+        var loaded = Assert.Single(
+            new MappingProfileStore(context.Fixture.Options.MappingProfilesFilePath).Load(),
+            profile => profile.ProfileId == "test-profile");
+        Assert.Equal(IsoKeyboardLayout.LayoutId, loaded.KeyboardLayoutId);
+        Assert.Equal(DualSenseControllerLayout.LayoutId, loaded.ControllerVisualLayoutId);
+        var mapping = Assert.Single(loaded.Mappings);
+        Assert.Equal("Key.S", mapping.SourceInputId.SemanticId);
+        Assert.Equal(DualSenseControllerLayout.LayoutId, context.Profile.ControllerVisualLayoutId);
+        Assert.Equal("Pad.FaceSouth", mapping.TargetAction.SemanticId);
+        Assert.Equal("×", mapping.TargetAction.Label);
+    }
+
+    [Fact]
+    public void ClearMappingCommands_RemoveSelectedOrAllMappings()
+    {
+        using var context = new TestContext();
+        var vm = context.Vm;
+        CreateKeyboardToGamepadMapping(vm, InputKey.S, "face_a");
+        CreateKeyboardToGamepadMapping(vm, InputKey.D, "face_b");
+        Assert.Equal(2, context.Profile.Mappings.Count);
+        Assert.Equal("2 mappings", vm.MappingSummary);
+        Assert.True(vm.ClearAllMappingsCommand.CanExecute(null));
+
+        // Select the controller target of the S→A mapping and clear just that mapping.
+        vm.SelectControl("face_a");
+        Assert.True(vm.ClearSelectedMappingCommand.CanExecute(null));
+        vm.ClearSelectedMappingCommand.Execute(null);
+
+        var remaining = Assert.Single(context.Profile.Mappings);
+        Assert.Equal(InputKey.D, (InputKey)(int)remaining.SourceInputId.NativeCode == InputKey.D
+            ? InputKey.D
+            : (InputKey)remaining.SourceInputId.NativeCode);
+        Assert.Equal("Cleared mapping for A.", vm.StatusMessage);
+        Assert.False(vm.ControlStates.Single(state => state.ControlId == "face_a").IsMapped);
+        Assert.False(vm.KeyStates.Single(state => state.InputKey == InputKey.S).IsMapped);
+        Assert.True(vm.KeyStates.Single(state => state.InputKey == InputKey.D).IsMapped);
+
+        // Selecting the keyboard key source of the remaining mapping clears it as well.
+        vm.SelectKey(InputKey.D);
+        vm.ClearSelectedMappingCommand.Execute(null);
+        Assert.Empty(context.Profile.Mappings);
+        Assert.Equal("0 mappings", vm.MappingSummary);
+        Assert.False(vm.ClearAllMappingsCommand.CanExecute(null));
+
+        CreateKeyboardToGamepadMapping(vm, InputKey.S, "face_a");
+        Assert.Equal("1 mapping", vm.MappingSummary);
+        vm.ClearAllMappingsCommand.Execute(null);
+        Assert.Empty(context.Profile.Mappings);
+        Assert.Equal("All mappings cleared.", vm.StatusMessage);
+        Assert.All(vm.ControlStates, state => Assert.False(state.IsMapped));
+        Assert.All(vm.KeyStates, state => Assert.False(state.IsMapped));
+    }
 }

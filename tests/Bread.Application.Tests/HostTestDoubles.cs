@@ -80,6 +80,73 @@ internal sealed class FakeInputMonitor : IInputMonitor
     }
 }
 
+internal sealed class FakeGamepadInputSource : IGamepadInputSource
+{
+    public event EventHandler<GamepadInputSnapshotEventArgs>? SnapshotAvailable;
+
+    public bool IsRunning { get; private set; }
+
+    public string? ActiveDeviceId { get; private set; }
+
+    public int StartCount { get; private set; }
+
+    public int StopCount { get; private set; }
+
+    public int DisposeCount { get; private set; }
+
+    public bool Disposed { get; private set; }
+
+    public void Start()
+    {
+        StartCount++;
+        IsRunning = true;
+        ActiveDeviceId = "controller";
+    }
+
+    public void Stop()
+    {
+        StopCount++;
+        IsRunning = false;
+        ActiveDeviceId = null;
+    }
+
+    public void RaiseSnapshot(GamepadInputSnapshot snapshot)
+    {
+        ActiveDeviceId = snapshot.IsConnected ? snapshot.DeviceId : null;
+        SnapshotAvailable?.Invoke(this, new GamepadInputSnapshotEventArgs(snapshot));
+    }
+
+    public void Dispose()
+    {
+        DisposeCount++;
+        Disposed = true;
+        IsRunning = false;
+        ActiveDeviceId = null;
+    }
+}
+
+internal sealed class FakeKeyboardOutput : IKeyboardOutput, IDisposable
+{
+    private readonly Dictionary<InputKey, bool> _states = new();
+
+    public List<(InputKey Key, bool Pressed)> Calls { get; } = new();
+
+    public bool Disposed { get; private set; }
+
+    public bool IsPressed(InputKey key) => _states.GetValueOrDefault(key);
+
+    public void SetKeyState(InputKey key, bool isPressed)
+    {
+        _states[key] = isPressed;
+        Calls.Add((key, isPressed));
+    }
+
+    public void Dispose()
+    {
+        Disposed = true;
+    }
+}
+
 internal sealed class FakeInputBus : IXInputBus, IVirtualControllerDriver, IDisposable
 {
     public int MaxControllers { get; set; } = 4;
@@ -392,6 +459,7 @@ internal sealed class HostFixture : IDisposable
         {
             PresetsFilePath = Temp.File("splitter_presets.xml"),
             GameProfilesFilePath = Temp.File("game_profiles.yaml"),
+            MappingProfilesFilePath = Temp.File("mapping_profiles.json"),
             GameProfilePollInterval = TimeSpan.FromSeconds(2),
             EmulationManagerOptions = new EmulationManagerOptions
             {
@@ -420,7 +488,9 @@ internal sealed class HostFixture : IDisposable
     public BreadHost CreateHost(
         BreadHostOptions? options = null,
         bool includeMasking = true,
-        ILoggerFactory? loggerFactory = null)
+        ILoggerFactory? loggerFactory = null,
+        IGamepadInputSource? gamepadSource = null,
+        IKeyboardOutput? keyboardOutput = null)
     {
         return new BreadHost(
             options ?? Options,
@@ -430,7 +500,9 @@ internal sealed class HostFixture : IDisposable
             includeMasking ? Masking : null,
             Processes,
             Time,
-            loggerFactory);
+            loggerFactory,
+            gamepadSource,
+            keyboardOutput);
     }
 
     public FakeVirtualGamepad CreateGamepad(uint userIndex)

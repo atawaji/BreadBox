@@ -99,7 +99,7 @@ public sealed class HidShimMaskingService : IHidMaskingService
         if (!IsAvailable)
         {
             throw new HidMaskingUnavailableException(
-                "No hidshim-style proxy was found. Install hidshim or set HIDSHIM_PATH to hidshim.exe.");
+                "No hidshim-compatible CLI helper was found. Provide hidshim.exe implementing apply/clear --config or set HIDSHIM_PATH.");
         }
 
         IReadOnlyList<int> targets;

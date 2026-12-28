@@ -267,7 +267,14 @@ public partial class ControllerVisualView : UserControl
             : state.IsMapped ? PartVisualState.Mapped
             : PartVisualState.Normal;
 
-        var press = Math.Clamp(Math.Max(state.IsPressed ? 1.0 : 0.0, state.AnalogValue), 0.0, 1.0);
+        // Analog controls (triggers, sticks) travel proportionally to their value; digital
+        // buttons travel fully when pressed.
+        var isAnalogControl = state.Definition.ControlType is ControllerControlType.Trigger
+            or ControllerControlType.Stick;
+        var press = Math.Clamp(
+            isAnalogControl ? state.AnalogValue : state.IsPressed ? 1.0 : 0.0,
+            0.0,
+            1.0);
 
         foreach (var part in parts)
         {

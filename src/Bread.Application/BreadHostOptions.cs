@@ -1,6 +1,7 @@
 namespace Bread.Application;
 
 using Bread.Core.Emulation;
+using Bread.Core.Input;
 using Bread.Core.Preset;
 using Bread.Core.Services;
 using Bread.Core.Translation;
@@ -25,6 +26,9 @@ public sealed class BreadHostOptions
 
     /// <summary>Gets the game profiles file path (YAML or JSON by extension).</summary>
     public string GameProfilesFilePath { get; init; } = Path.Combine(DefaultDataDirectory, GameProfilesFileName);
+
+    /// <summary>Gets the visual mapping profiles JSON file path.</summary>
+    public string MappingProfilesFilePath { get; init; } = Path.Combine(DefaultDataDirectory, MappingProfileStore.FileName);
 
     /// <summary>Gets a value indicating whether the hidshim-style masking service is composed.</summary>
     public bool EnableHidMasking { get; init; } = true;

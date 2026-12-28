@@ -23,6 +23,7 @@ public class BreadHostTests
         {
             PresetsFilePath = fixture.Temp.File("splitter_presets.xml"),
             GameProfilesFilePath = fixture.Temp.File("game_profiles.yaml"),
+            MappingProfilesFilePath = fixture.Temp.File("mapping_profiles.json"),
             SplitterOptions = splitter ?? new SplitterOptions(),
             EmulationManagerOptions = new EmulationManagerOptions
             {
@@ -117,6 +118,14 @@ public class BreadHostTests
             GameProfilesFilePath = "  "
         };
         Assert.Throws<ArgumentException>(() => new BreadHost(blankProfiles, fixture.Monitor, fixture.Bus, fixture.CreateGamepad));
+
+        var blankMappingProfiles = new BreadHostOptions
+        {
+            PresetsFilePath = options.PresetsFilePath,
+            GameProfilesFilePath = options.GameProfilesFilePath,
+            MappingProfilesFilePath = "  "
+        };
+        Assert.Throws<ArgumentException>(() => new BreadHost(blankMappingProfiles, fixture.Monitor, fixture.Bus, fixture.CreateGamepad));
 
         // Nothing was created or started by the failed constructions.
         Assert.Empty(fixture.Gamepads);

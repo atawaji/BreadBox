@@ -12,14 +12,16 @@ using Bread.Core.Profiles;
 using Bread.Core.Services;
 using Bread.Core.Translation;
 using Bread.Infrastructure.HidMaestro;
+using Bread.Infrastructure.Keyboard;
 using Bread.Infrastructure.Masking;
 using Bread.Infrastructure.RawInput;
+using Bread.Infrastructure.XInput;
 using Microsoft.Extensions.Logging;
 
 /// <summary>
 /// UI-agnostic composition root wiring the Raw Input monitor, input/emulation managers, the
 /// translation pipeline, preset and game-profile persistence and optional HID masking.
-/// WPF and WinUI 3 layers consume this facade plus the underlying observables.
+/// The WPF desktop client consumes this facade plus the underlying observables.
 /// </summary>
 public sealed class BreadHost : ObservableObject, IDisposable
 {
@@ -31,7 +33,13 @@ public sealed class BreadHost : ObservableObject, IDisposable
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<BreadHost>? _logger;
     private readonly InputManager _inputManager;
+    private readonly IGamepadInputSource? _gamepadSource;
+    private readonly IKeyboardOutput? _keyboardOutput;
+    private readonly MappingProfileStore _mappingProfileStore;
+    private readonly MappingExecutor _mappingExecutor;
+    private readonly List<MappingProfile> _mappingProfiles;
     private readonly object _sync = new();
+    private readonly object _mappingSync = new();
     private readonly Dictionary<uint, Preset> _basePresets = new();
 
     private Preset? _preferredPreset;
@@ -50,7 +58,9 @@ public sealed class BreadHost : ObservableObject, IDisposable
         IHidMaskingService? maskingService = null,
         IRunningProcessSource? processSource = null,
         TimeProvider? timeProvider = null,
-        ILoggerFactory? loggerFactory = null)
+        ILoggerFactory? loggerFactory = null,
+        IGamepadInputSource? gamepadSource = null,
+        IKeyboardOutput? keyboardOutput = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(monitor);
@@ -80,6 +90,11 @@ public sealed class BreadHost : ObservableObject, IDisposable
             throw new ArgumentException("A game profiles file path is required.", nameof(options));
         }
 
+        if (string.IsNullOrWhiteSpace(options.MappingProfilesFilePath))
+        {
+            throw new ArgumentException("A mapping profiles file path is required.", nameof(options));
+        }
+
         if (gamepadFactory is null)
         {
             gamepadFactory = xinputBus is HidMaestroBus bus
@@ -96,11 +111,32 @@ public sealed class BreadHost : ObservableObject, IDisposable
         _processSource = processSource ?? new RunningProcessSource(loggerFactory?.CreateLogger<RunningProcessSource>());
         _timeProvider = timeProvider ?? TimeProvider.System;
         _logger = loggerFactory?.CreateLogger<BreadHost>();
+        _gamepadSource = gamepadSource;
+        _keyboardOutput = keyboardOutput;
 
         PresetManager = new PresetManager(options.PresetsFilePath, loggerFactory?.CreateLogger<PresetManager>());
         PresetManager.LoadFailed += OnPresetLoadFailed;
 
         GameProfiles = new GameProfileStore();
+
+        InputStateStore = new InputStateStore();
+        _mappingProfileStore = new MappingProfileStore(options.MappingProfilesFilePath);
+        _mappingProfiles = LoadMappingProfilesCore();
+        var activeMapping = _mappingProfiles.FirstOrDefault(profile =>
+                string.Equals(profile.ProfileId, "default", StringComparison.OrdinalIgnoreCase))
+            ?? _mappingProfiles.FirstOrDefault();
+        if (activeMapping is null)
+        {
+            activeMapping = new MappingProfile(
+                profileId: "default",
+                name: "Default Profile",
+                keyboardLayoutId: AnsiKeyboardLayout.LayoutId,
+                controllerVisualLayoutId: XboxControllerLayout.LayoutId);
+            _mappingProfiles.Add(activeMapping);
+        }
+
+        ActiveMappingProfile = activeMapping;
+        _mappingExecutor = new MappingExecutor(ActiveMappingProfile);
 
         _inputManager = new InputManager(monitor, loggerFactory?.CreateLogger<InputManager>());
         InputManager = _inputManager;
@@ -121,6 +157,13 @@ public sealed class BreadHost : ObservableObject, IDisposable
 
         _inputManager.PropertyChanged += OnInputManagerPropertyChanged;
         _inputManager.EmergencyStop += OnEmergencyStop;
+        _inputManager.InputActivity += OnInputActivity;
+        InputStateStore.StateChanged += OnInputStateChanged;
+        if (_gamepadSource is not null)
+        {
+            _gamepadSource.SnapshotAvailable += OnGamepadSnapshot;
+        }
+
         EmulationManager.EmulationStarted += OnEmulationStateChanged;
         EmulationManager.EmulationStopped += OnEmulationStateChanged;
         EmulationManager.Slots.CollectionChanged += OnSlotsCollectionChanged;
@@ -174,6 +217,30 @@ public sealed class BreadHost : ObservableObject, IDisposable
     public GameProfileStore GameProfiles { get; }
 
     public IInputManager InputManager { get; }
+
+    /// <summary>Gets the normalized live physical input store (keyboard and gamepad).</summary>
+    public InputStateStore InputStateStore { get; }
+
+    /// <summary>Gets the persistence store for visual mapping profiles.</summary>
+    public MappingProfileStore MappingProfileStore => _mappingProfileStore;
+
+    /// <summary>Gets all loaded visual mapping profiles.</summary>
+    public IReadOnlyList<MappingProfile> MappingProfiles
+    {
+        get
+        {
+            lock (_mappingSync)
+            {
+                return _mappingProfiles.ToList();
+            }
+        }
+    }
+
+    /// <summary>Gets the active visual mapping profile used by the mapper and runtime executor.</summary>
+    public MappingProfile ActiveMappingProfile { get; }
+
+    /// <summary>Gets the runtime executor that applies the active mapping profile.</summary>
+    public MappingExecutor MappingExecutor => _mappingExecutor;
 
     public IEmulationManager EmulationManager { get; }
 
@@ -270,13 +337,17 @@ public sealed class BreadHost : ObservableObject, IDisposable
                     options.HidShimOptions,
                     loggerFactory?.CreateLogger<HidShimMaskingService>())
                 : null;
+            var gamepadSource = new XInputGamepadSource(loggerFactory?.CreateLogger<XInputGamepadSource>());
+            var keyboardOutput = new WindowsKeyboardOutput(loggerFactory?.CreateLogger<WindowsKeyboardOutput>());
             return new BreadHost(
                 options,
                 monitor,
                 bus,
                 bus.CreateGamepadFactory(),
                 masking,
-                loggerFactory: loggerFactory);
+                loggerFactory: loggerFactory,
+                gamepadSource: gamepadSource,
+                keyboardOutput: keyboardOutput);
         }
         catch
         {
@@ -296,6 +367,7 @@ public sealed class BreadHost : ObservableObject, IDisposable
             AutoAssignDevices();
         }
 
+        _gamepadSource?.Start();
         EnsureProfileTimer();
         RefreshActiveGameProfile();
         OnPropertyChanged(nameof(IsInputRunning));
@@ -313,6 +385,7 @@ public sealed class BreadHost : ObservableObject, IDisposable
         }
 
         DisposeProfileTimer();
+        _gamepadSource?.Stop();
         if (InputManager.IsRunning)
         {
             InputManager.Stop();
@@ -595,6 +668,38 @@ public sealed class BreadHost : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// Validates and persists a visual mapping profile to the mapping profiles JSON file,
+    /// adding or replacing the profile with the same id.
+    /// </summary>
+    public void SaveMappingProfile(MappingProfile profile)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(profile);
+
+        var errors = profile.Validate();
+        if (errors.Count > 0)
+        {
+            throw new InvalidOperationException($"Mapping profile is invalid: {string.Join("; ", errors)}");
+        }
+
+        lock (_mappingSync)
+        {
+            var index = _mappingProfiles.FindIndex(existing =>
+                string.Equals(existing.ProfileId, profile.ProfileId, StringComparison.OrdinalIgnoreCase));
+            if (index >= 0)
+            {
+                _mappingProfiles[index] = profile;
+            }
+            else
+            {
+                _mappingProfiles.Add(profile);
+            }
+
+            _mappingProfileStore.Save(_mappingProfiles);
+        }
+    }
+
+    /// <summary>
     /// Explicitly applies a game profile (or clears it when <paramref name="profile"/> is
     /// <see langword="null"/>). If the profile's preset cannot be resolved the previous
     /// profile and slot presets are kept and <see cref="LastProfileError"/> is set.
@@ -737,6 +842,15 @@ public sealed class BreadHost : ObservableObject, IDisposable
 
         _inputManager.PropertyChanged -= OnInputManagerPropertyChanged;
         _inputManager.EmergencyStop -= OnEmergencyStop;
+        _inputManager.InputActivity -= OnInputActivity;
+        InputStateStore.StateChanged -= OnInputStateChanged;
+        if (_gamepadSource is not null)
+        {
+            _gamepadSource.SnapshotAvailable -= OnGamepadSnapshot;
+            _gamepadSource.Stop();
+            _gamepadSource.Dispose();
+        }
+
         EmulationManager.EmulationStarted -= OnEmulationStateChanged;
         EmulationManager.EmulationStopped -= OnEmulationStateChanged;
         EmulationManager.Slots.CollectionChanged -= OnSlotsCollectionChanged;
@@ -758,9 +872,23 @@ public sealed class BreadHost : ObservableObject, IDisposable
             _logger?.LogWarning(exception, "Stopping emulation during shutdown failed");
         }
 
+        try
+        {
+            lock (_mappingSync)
+            {
+                _mappingExecutor.Reset(keyboardOutput: _keyboardOutput);
+            }
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogDebug(exception, "Releasing mapping outputs during shutdown failed");
+        }
+
         Splitter.Dispose();
         EmulationManager.Dispose();
         InputManager.Dispose();
+        InputStateStore.Dispose();
+        (_keyboardOutput as IDisposable)?.Dispose();
         _maskingService?.Dispose();
         (_xinputBus as IDisposable)?.Dispose();
         OnPropertyChanged(nameof(IsInputRunning));
@@ -994,8 +1122,103 @@ public sealed class BreadHost : ObservableObject, IDisposable
 
     private void OnEmulationStateChanged(object? sender, EventArgs e)
     {
+        if (EmulationManager.IsEmulationStarted)
+        {
+            // Apply mappings once immediately so inputs already held at start-up take effect
+            // without waiting for the next physical input change.
+            ApplyMappings(InputStateStore.CreateSnapshot());
+        }
+        else
+        {
+            try
+            {
+                lock (_mappingSync)
+                {
+                    _mappingExecutor.Reset(keyboardOutput: _keyboardOutput);
+                }
+            }
+            catch (Exception exception)
+            {
+                _logger?.LogDebug(exception, "Releasing visual mapping outputs failed");
+            }
+        }
+
         OnPropertyChanged(nameof(IsEmulationStarted));
         RaiseStateChanged();
+    }
+
+    private void OnInputActivity(object? sender, InputEventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var physicalId = new PhysicalInputId(
+            "keyboard",
+            InputKind.Key,
+            (int)e.Key,
+            semanticId: $"Key.{e.Key}");
+        InputStateStore.UpdateKeyboard(physicalId, e.IsDown);
+    }
+
+    private void OnGamepadSnapshot(object? sender, GamepadInputSnapshotEventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (e.Snapshot.IsConnected)
+        {
+            InputStateStore.ApplyGamepadSnapshot(e.Snapshot.DeviceId, e.Snapshot.Readings);
+        }
+        else
+        {
+            InputStateStore.ClearDevice(e.Snapshot.DeviceId);
+        }
+    }
+
+    private void OnInputStateChanged(object? sender, InputSnapshot snapshot)
+    {
+        ApplyMappings(snapshot);
+    }
+
+    private void ApplyMappings(InputSnapshot snapshot)
+    {
+        if (_disposed || !EmulationManager.IsEmulationStarted)
+        {
+            return;
+        }
+
+        try
+        {
+            lock (_mappingSync)
+            {
+                var gamepad = EmulationManager.Slots.FirstOrDefault()?.Gamepad;
+                _mappingExecutor.Apply(snapshot, gamepad, _keyboardOutput);
+            }
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogDebug(exception, "Applying visual mapping failed");
+        }
+    }
+
+    private List<MappingProfile> LoadMappingProfilesCore()
+    {
+        try
+        {
+            return _mappingProfileStore.Load().ToList();
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogWarning(
+                exception,
+                "Reading mapping profiles from {File} failed; using defaults",
+                _mappingProfileStore.FilePath);
+            return new List<MappingProfile>();
+        }
     }
 
     private void OnInputManagerPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)

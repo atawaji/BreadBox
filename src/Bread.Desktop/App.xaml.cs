@@ -32,8 +32,7 @@ public partial class App : Application
             catch { }
             try
             {
-                File.AppendAllText("C:\\Temp\\opencode\\bread-crash.log",
-                    $"[{DateTime.Now:HH:mm:ss.fff}] Unhandled UI exception:{Environment.NewLine}{e.Exception}{Environment.NewLine}{e.Exception.StackTrace}{Environment.NewLine}");
+                AppendCrashLog("Unhandled UI exception", e.Exception.ToString());
             }
             catch { }
             MessageBox.Show(
@@ -49,8 +48,7 @@ public partial class App : Application
         {
             try
             {
-                File.AppendAllText("C:\\Temp\\opencode\\bread-crash.log",
-                    $"[{DateTime.Now:HH:mm:ss.fff}] Unobserved task exception:{Environment.NewLine}{e.Exception}{Environment.NewLine}");
+                AppendCrashLog("Unobserved task exception", e.Exception.ToString());
             }
             catch { }
             e.SetObserved();
@@ -61,8 +59,7 @@ public partial class App : Application
         {
             try
             {
-                File.AppendAllText("C:\\Temp\\opencode\\bread-crash.log",
-                    $"[{DateTime.Now:HH:mm:ss.fff}] AppDomain unhandled exception:{Environment.NewLine}{e.ExceptionObject}{Environment.NewLine}");
+                AppendCrashLog("AppDomain unhandled exception", e.ExceptionObject?.ToString() ?? "(no exception)");
             }
             catch { }
         };
@@ -111,6 +108,16 @@ public partial class App : Application
         _host?.Dispose();
         _logHub?.Dispose();
         base.OnExit(e);
+    }
+
+    private static void AppendCrashLog(string category, string details)
+    {
+        var directory = BreadHostOptions.DefaultDataDirectory;
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "bread-crash.log");
+        File.AppendAllText(
+            path,
+            $"[{DateTime.Now:HH:mm:ss.fff}] {category}:{Environment.NewLine}{details}{Environment.NewLine}");
     }
 
     /// <summary>

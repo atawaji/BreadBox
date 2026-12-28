@@ -4,7 +4,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 
 /// <summary>
-/// Minimal <see cref="INotifyPropertyChanged"/> base class usable from both WPF and WinUI 3.
+/// Minimal <see cref="INotifyPropertyChanged"/> base class usable from WPF and other XAML frameworks.
 /// </summary>
 public abstract class ObservableObject : INotifyPropertyChanged
 {

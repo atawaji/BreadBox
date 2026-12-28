@@ -49,24 +49,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         GameProfiles = new GameProfilesViewModel(host, SetStatus);
         Masking = new MaskingViewModel(host, SetStatus);
 
-        var inputStateStore = new InputStateStore();
         var layoutRegistry = new VisualLayoutRegistry();
-        var mappingProfile = new MappingProfile(
-            profileId: "default",
-            name: "Default Profile",
-            keyboardLayoutId: AnsiKeyboardLayout.LayoutId,
-            controllerVisualLayoutId: XboxControllerLayout.LayoutId);
 
         try
         {
-            // Wire live keyboard input to the state store for visual feedback
-            host.InputManager.InputActivity += (s, e) =>
-            {
-                var physicalId = new PhysicalInputId("keyboard", InputKind.Key, (int)e.Key, semanticId: $"Key.{e.Key}");
-                inputStateStore.UpdateKeyboard(physicalId, e.IsDown);
-            };
-
-            VisualMapper = new VisualMapperViewModel(host, SetStatus, inputStateStore, layoutRegistry, mappingProfile);
+            // The host owns live input state (keyboard and physical gamepad snapshots)
+            // and the active mapping profile loaded from the data directory.
+            VisualMapper = new VisualMapperViewModel(
+                host,
+                SetStatus,
+                host.InputStateStore,
+                layoutRegistry,
+                host.ActiveMappingProfile);
         }
         catch (Exception ex)
         {
@@ -320,6 +314,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _host.PresetLoadFailed -= OnHostPresetLoadFailed;
         Presets.PresetsChanged -= OnPresetsChanged;
         _logHub.LogAdded -= OnLogAdded;
+
+        VisualMapper.Dispose();
 
         foreach (var slot in Slots)
         {

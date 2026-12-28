@@ -55,8 +55,12 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         _layoutRegistry.Register(XboxControllerLayout.Create());
         _layoutRegistry.Register(DualSenseControllerLayout.Create());
 
-        SelectedKeyboardLayout = _layoutRegistry.GetKeyboardLayout(AnsiKeyboardLayout.LayoutId)!;
-        SelectedControllerLayout = _layoutRegistry.GetControllerLayout(XboxControllerLayout.LayoutId)!;
+        var initialKeyboardLayout = _layoutRegistry.GetKeyboardLayout(profile.KeyboardLayoutId)
+            ?? _layoutRegistry.GetKeyboardLayout(AnsiKeyboardLayout.LayoutId)!;
+        SelectedKeyboardLayout = initialKeyboardLayout;
+        var initialControllerLayout = _layoutRegistry.GetControllerLayout(profile.ControllerVisualLayoutId)
+            ?? _layoutRegistry.GetControllerLayout(XboxControllerLayout.LayoutId)!;
+        SelectedControllerLayout = initialControllerLayout;
         StatusMessage = "Ready.";
 
         // Subscribe to live input
@@ -70,6 +74,9 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         CancelCommand = new RelayCommand(CancelMapping);
         ClearMappingCommand = new RelayCommand<InputKey>(key => ClearKeyMapping(key),
             key => _selectedKey is not null);
+        ClearSelectedMappingCommand = new RelayCommand(() => ClearSelectedMapping(),
+            () => _selectedKey is not null || _selectedControl is not null);
+        ClearAllMappingsCommand = new RelayCommand(ClearAllMappings, () => _profile.Mappings.Count > 0);
         SaveProfileCommand = new RelayCommand(SaveProfile);
         StartKeyboardToGamepadCommand = new RelayCommand(() => StartMapping(MappingDirection.KeyboardToGamepad));
         StartGamepadToKeyboardCommand = new RelayCommand(() => StartMapping(MappingDirection.GamepadToKeyboard));
@@ -89,6 +96,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
 
             if (SetProperty(ref _selectedKeyboardLayout, value))
             {
+                _profile.KeyboardLayoutId = value.LayoutId;
                 RebuildKeyboardKeys();
                 StatusMessage = $"Keyboard layout: {value.DisplayName}";
             }
@@ -108,6 +116,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
 
             if (SetProperty(ref _selectedControllerLayout, value))
             {
+                _profile.ControllerVisualLayoutId = value.LayoutId;
                 RebuildControllerControls();
                 StatusMessage = $"Controller layout: {value.DisplayName}";
             }
@@ -133,6 +142,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
             if (SetProperty(ref _selectedKey, value))
             {
                 ClearMappingCommand?.RaiseCanExecuteChanged();
+                ClearSelectedMappingCommand?.RaiseCanExecuteChanged();
                 UpdateMappingHighlights();
                 OnPropertyChanged(nameof(SelectionSummary));
             }
@@ -146,6 +156,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         {
             if (SetProperty(ref _selectedControl, value))
             {
+                ClearSelectedMappingCommand?.RaiseCanExecuteChanged();
                 UpdateMappingHighlights();
                 OnPropertyChanged(nameof(SelectionSummary));
             }
@@ -202,12 +213,19 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
 
     public IReadOnlyList<InputMapping> Mappings => _editor.Mappings;
 
+    /// <summary>Human readable mapping count for the mapper inspector.</summary>
+    public string MappingSummary => _profile.Mappings.Count == 1
+        ? "1 mapping"
+        : $"{_profile.Mappings.Count} mappings";
+
     // Commands
     public RelayCommand<InputKey> SelectKeyCommand { get; }
     public RelayCommand<string> SelectControlCommand { get; }
     public RelayCommand DetectInputCommand { get; }
     public RelayCommand CancelCommand { get; }
     public RelayCommand<InputKey> ClearMappingCommand { get; }
+    public RelayCommand ClearSelectedMappingCommand { get; }
+    public RelayCommand ClearAllMappingsCommand { get; }
     public RelayCommand SaveProfileCommand { get; }
     public RelayCommand StartKeyboardToGamepadCommand { get; }
     public RelayCommand StartGamepadToKeyboardCommand { get; }
@@ -339,9 +357,12 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
                 "controller",
                 unchecked((int)ComputeControlCode(controlId)));
             var targetAction = new TargetAction(
-                TargetActionType.VirtualGamepadButton,
+                GetTargetActionType(controlState.Definition),
                 ComputeControlCode(controlId),
-                controlState.Label);
+                controlState.Label)
+            {
+                SemanticId = controlState.SemanticId,
+            };
             var result = _editor.SelectTarget(targetPhysicalId, targetAction);
             if (result.IsValid)
             {
@@ -396,6 +417,15 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsCapturing));
     }
 
+    private static TargetActionType GetTargetActionType(ControllerVisualControlDefinition definition) =>
+        definition.ControlType switch
+        {
+            ControllerControlType.DpadDirection => TargetActionType.VirtualGamepadDpad,
+            ControllerControlType.Trigger => TargetActionType.VirtualGamepadTrigger,
+            ControllerControlType.Stick => TargetActionType.VirtualGamepadAxis,
+            _ => TargetActionType.VirtualGamepadButton,
+        };
+
     private void FinishMapping(string message)
     {
         _editor.Cancel();
@@ -403,9 +433,18 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         SelectedKey = null;
         SelectedControl = null;
         UpdateMappingHighlights();
+        NotifyMappingsChanged();
         OnPropertyChanged(nameof(IsCapturing));
         OnPropertyChanged(nameof(EditorMode));
         StatusMessage = message;
+    }
+
+    private void NotifyMappingsChanged()
+    {
+        OnPropertyChanged(nameof(Mappings));
+        OnPropertyChanged(nameof(MappingSummary));
+        ClearAllMappingsCommand?.RaiseCanExecuteChanged();
+        ClearSelectedMappingCommand?.RaiseCanExecuteChanged();
     }
 
     private void CancelMapping()
@@ -426,7 +465,57 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         {
             StatusMessage = $"Cleared mapping for {keyState.Label}";
             UpdateMappingHighlights();
+            NotifyMappingsChanged();
         }
+    }
+
+    private void ClearSelectedMapping()
+    {
+        InputMapping? toRemove = null;
+        string? label = null;
+
+        if (_selectedKey is { } keyState)
+        {
+            var physicalId = keyState.Definition.ToPhysicalInputId("keyboard");
+            label = keyState.Label;
+            toRemove = _profile.Mappings.FirstOrDefault(mapping =>
+                mapping.SourceInputId.Equals(physicalId)
+                || (mapping.TargetAction.Type == TargetActionType.KeyboardKey
+                    && mapping.TargetAction.ControlId == (uint)keyState.InputKey));
+        }
+        else if (_selectedControl is { } controlState)
+        {
+            label = controlState.Label;
+            var controlCode = ComputeControlCode(controlState.ControlId);
+            toRemove = _profile.Mappings.FirstOrDefault(mapping =>
+                string.Equals(mapping.SourceInputId.SemanticId, controlState.SemanticId, StringComparison.OrdinalIgnoreCase)
+                || mapping.TargetAction.ControlId == controlCode
+                || string.Equals(mapping.TargetAction.SemanticId, controlState.SemanticId, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (toRemove is null)
+        {
+            StatusMessage = "No mapping found for the selection.";
+            return;
+        }
+
+        _profile.Remove(toRemove.MappingId);
+        UpdateMappingHighlights();
+        NotifyMappingsChanged();
+        StatusMessage = $"Cleared mapping for {label}.";
+    }
+
+    private void ClearAllMappings()
+    {
+        if (_profile.Mappings.Count == 0)
+        {
+            return;
+        }
+
+        _profile.Clear();
+        UpdateMappingHighlights();
+        NotifyMappingsChanged();
+        StatusMessage = "All mappings cleared.";
     }
 
     private void SaveProfile()
@@ -438,14 +527,37 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
             return;
         }
 
-        _host.SavePresets();
-        StatusMessage = $"Profile '{_profile.Name}' saved.";
+        try
+        {
+            _profile.KeyboardLayoutId = SelectedKeyboardLayout.LayoutId;
+            _profile.ControllerVisualLayoutId = SelectedControllerLayout.LayoutId;
+            _host.SaveMappingProfile(_profile);
+            StatusMessage = $"Profile '{_profile.Name}' saved.";
+            _setStatus($"Mapping profile '{_profile.Name}' saved.");
+        }
+        catch (Exception exception)
+        {
+            StatusMessage = $"Save failed: {exception.Message}";
+            _setStatus($"Saving mapping profile failed: {exception.Message}", true);
+        }
     }
 
     // Input handling
+    private static void RunOnUiThread(Action action)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+        {
+            action();
+            return;
+        }
+
+        dispatcher.BeginInvoke(action);
+    }
+
     private void OnInputActivity(object? sender, InputEventArgs e)
     {
-        System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
+        RunOnUiThread(() =>
         {
             if (_keysByInputKey.TryGetValue(e.Key, out var keyState))
             {
@@ -463,23 +575,44 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
 
     private void OnInputStateChanged(object? sender, InputSnapshot snapshot)
     {
-        System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
+        RunOnUiThread(() =>
         {
-            // Update keyboard key pressed states from snapshot
+            // Update keyboard key pressed states from snapshot. Prefer the semantic key id:
+            // hardware backends store the logical InputKey as the native code, while visual
+            // layouts carry scan codes, and those differ for several extended keys.
             foreach (var keyState in _keyStates)
             {
                 var physicalId = keyState.Definition.ToPhysicalInputId("keyboard");
-                keyState.IsPressed = snapshot.IsPressed(physicalId);
+                if (!string.IsNullOrEmpty(physicalId.SemanticId)
+                    && snapshot.TryGetKeyboardValue(physicalId.SemanticId, out var keyboardValue))
+                {
+                    keyState.IsPressed = keyboardValue.IsPressed;
+                }
+                else
+                {
+                    keyState.IsPressed = snapshot.IsPressed(physicalId);
+                }
             }
 
-            // Update controller control states from snapshot
+            // Update controller control states from snapshot. Resolve by semantic id first
+            // so readings from XInput (or any hardware backend) light up the same physical
+            // control on every controller layout; fall back to the layout-specific native code.
             foreach (var controlState in _controlStates)
             {
-                var physicalId = controlState.Definition.ToButtonInputId(
-                    "controller",
-                    unchecked((int)ComputeControlCode(controlState.ControlId)));
-                controlState.IsPressed = snapshot.IsPressed(physicalId);
-                controlState.AnalogValue = snapshot.GetAnalogValue(physicalId);
+                if (!string.IsNullOrEmpty(controlState.SemanticId)
+                    && snapshot.TryGetGamepadValue(controlState.SemanticId, out var semanticValue))
+                {
+                    controlState.IsPressed = semanticValue.IsPressed;
+                    controlState.AnalogValue = semanticValue.IsDigital ? 0 : semanticValue.AnalogValue;
+                }
+                else
+                {
+                    var physicalId = controlState.Definition.ToButtonInputId(
+                        "controller",
+                        unchecked((int)ComputeControlCode(controlState.ControlId)));
+                    controlState.IsPressed = snapshot.IsPressed(physicalId);
+                    controlState.AnalogValue = snapshot.GetAnalogValue(physicalId);
+                }
             }
 
             // Handle detect mode

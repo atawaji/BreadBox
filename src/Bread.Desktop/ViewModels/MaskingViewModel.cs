@@ -154,10 +154,10 @@ public sealed class MaskingViewModel : ObservableObject
 
             if (!_isAvailable)
             {
-                return "The hidshim proxy was not found. Install hidshim or set the HIDSHIM_PATH environment variable, then restart Bread. Rules can still be edited and saved.";
+                return "No hidshim-compatible CLI helper was found. Bread expects hidshim.exe implementing apply/clear --config (set HIDSHIM_PATH, place it beside Bread.exe or on PATH). The public mattruggio/hidshim proxy DLL is a different tool and is not compatible. Rules can still be edited and saved.";
             }
 
-            return "The hidshim proxy is ready. Physical devices in the rules below are hidden from the listed processes only; Raw Input capture keeps working.";
+            return "A hidshim-compatible CLI helper is ready. Physical devices in the rules below are hidden from the listed processes only; Raw Input capture keeps working.";
         }
     }
 

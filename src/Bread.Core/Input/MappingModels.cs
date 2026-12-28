@@ -42,6 +42,13 @@ public readonly record struct TargetAction
     public uint ControlId { get; }
     public string? Label { get; }
 
+    /// <summary>
+    /// Optional layout-independent semantic id of the target control (for example
+    /// <c>Pad.FaceSouth</c>). Lets runtime execution and highlights follow the same physical
+    /// control across Xbox and DualSense layouts.
+    /// </summary>
+    public string? SemanticId { get; init; }
+
     public override string ToString() =>
         $"{Type}:{ControlId}" + (Label is { } l ? $" ({l})" : string.Empty);
 }
@@ -90,6 +97,7 @@ public sealed class InputMapping
 /// </summary>
 public sealed class MappingProfile
 {
+    private readonly object _profileSync = new();
     private readonly Dictionary<string, InputMapping> _mappings = new();
 
     public MappingProfile(
@@ -115,29 +123,62 @@ public sealed class MappingProfile
     public int SchemaVersion { get; set; }
     public string? SelectedPhysicalDeviceId { get; set; }
 
-    public IReadOnlyList<InputMapping> Mappings => _mappings.Values.ToList();
+    public IReadOnlyList<InputMapping> Mappings
+    {
+        get
+        {
+            lock (_profileSync)
+            {
+                return _mappings.Values.ToList();
+            }
+        }
+    }
 
     public void AddOrUpdate(InputMapping mapping)
     {
         ArgumentNullException.ThrowIfNull(mapping);
-        _mappings[mapping.MappingId] = mapping;
+        lock (_profileSync)
+        {
+            _mappings[mapping.MappingId] = mapping;
+        }
     }
 
-    public bool Remove(string mappingId) => _mappings.Remove(mappingId);
+    public bool Remove(string mappingId)
+    {
+        lock (_profileSync)
+        {
+            return _mappings.Remove(mappingId);
+        }
+    }
 
-    public InputMapping? Find(string mappingId) =>
-        _mappings.TryGetValue(mappingId, out var mapping) ? mapping : null;
+    public InputMapping? Find(string mappingId)
+    {
+        lock (_profileSync)
+        {
+            return _mappings.TryGetValue(mappingId, out var mapping) ? mapping : null;
+        }
+    }
 
-    public InputMapping? FindBySource(PhysicalInputId sourceInputId) =>
-        _mappings.Values.FirstOrDefault(m => m.SourceInputId.Equals(sourceInputId));
+    public InputMapping? FindBySource(PhysicalInputId sourceInputId)
+    {
+        lock (_profileSync)
+        {
+            return _mappings.Values.FirstOrDefault(m => m.SourceInputId.Equals(sourceInputId));
+        }
+    }
 
     /// <summary>Validates all mappings and returns any errors.</summary>
     public IReadOnlyList<string> Validate()
     {
         var errors = new List<string>();
+        IReadOnlyList<InputMapping> snapshot;
+        lock (_profileSync)
+        {
+            snapshot = _mappings.Values.ToList();
+        }
 
         // Check for duplicate source assignments (same physical input mapped twice)
-        var duplicateSources = _mappings.Values
+        var duplicateSources = snapshot
             .GroupBy(m => m.SourceInputId)
             .Where(g => g.Count() > 1)
             .ToList();
@@ -148,7 +189,7 @@ public sealed class MappingProfile
         }
 
         // Check for mappings referencing unknown layout controls
-        foreach (var mapping in _mappings.Values)
+        foreach (var mapping in snapshot)
         {
             if (mapping.TargetAction.ControlId == 0 && mapping.TargetAction.Type != TargetActionType.KeyboardKey)
             {
@@ -161,6 +202,9 @@ public sealed class MappingProfile
 
     public void Clear()
     {
-        _mappings.Clear();
+        lock (_profileSync)
+        {
+            _mappings.Clear();
+        }
     }
 }

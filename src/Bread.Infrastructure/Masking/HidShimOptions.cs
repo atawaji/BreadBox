@@ -6,8 +6,10 @@ namespace Bread.Infrastructure.Masking;
 public sealed class HidShimOptions
 {
     /// <summary>
-    /// Gets the path to the hidshim proxy executable. When omitted the service probes
-    /// <c>HIDSHIM_PATH</c>, the application directory and <c>PATH</c> for <c>hidshim.exe</c>.
+    /// Gets the path to the hidshim-compatible CLI helper executable. The public
+    /// <c>mattruggio/hidshim</c> proxy DLL is a different tool and is not compatible with this
+    /// protocol. When omitted the service probes <c>HIDSHIM_PATH</c>, the application
+    /// directory and <c>PATH</c> for <c>hidshim.exe</c>.
     /// </summary>
     public string? ExecutablePath { get; init; }
 
