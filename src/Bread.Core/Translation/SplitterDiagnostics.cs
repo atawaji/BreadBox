@@ -22,4 +22,7 @@ public sealed record SplitterDiagnostics(
     long QueueHighWaterMark = 0,
     long BackpressureDrops = 0,
     long MovementDrops = 0,
-    long ReconciledEvents = 0);
+    long ReconciledEvents = 0,
+    long CurrentQueuedEvents = 0,
+    int InputQueueCapacity = 0,
+    int MovementQueueCapacity = 0);

@@ -67,6 +67,10 @@
                 <ui:NavigationViewItem Content="Diagnostics"
                                        Icon="{ui:SymbolIcon Pulse24}"
                                        TargetPageType="{x:Type pages:DiagnosticsPage}" />
+                <ui:NavigationViewItem Content="Diagnostics Lab"
+                                       Icon="{ui:SymbolIcon Wrench24}"
+                                       TargetPageType="{x:Type pages:DiagnosticsLabPage}"
+                                       Visibility="{Binding IsDeveloperModeEnabled, Converter={StaticResource BoolToVisibility}}" />
                 <ui:NavigationViewItem Content="Visual Mapper"
                                        Icon="{ui:SymbolIcon Keyboard24}"
                                        TargetPageType="{x:Type pages:VisualMapperPage}" />

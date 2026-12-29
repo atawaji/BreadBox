@@ -52,6 +52,12 @@ public sealed class ProfilePreferences
 public sealed class DiagnosticsPreferences
 {
     public int RefreshIntervalMs { get; set; } = 1000;
+
+    /// <summary>
+    /// When enabled, reveals the Diagnostics Lab page and extended developer readouts.
+    /// Off by default so the normal navigation stays uncluttered.
+    /// </summary>
+    public bool DeveloperMode { get; set; }
 }
 
 /// <summary>Global hotkey enablement and per-action bindings (action name to gesture text).</summary>
@@ -132,6 +138,7 @@ public sealed class AppSettings
         Diagnostics = new DiagnosticsPreferences
         {
             RefreshIntervalMs = Diagnostics.RefreshIntervalMs,
+            DeveloperMode = Diagnostics.DeveloperMode,
         },
         Hotkeys = new HotkeyPreferences
         {

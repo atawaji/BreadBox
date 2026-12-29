@@ -62,6 +62,7 @@ public sealed class SettingsViewModel : ObservableObject
     private bool _automaticSwitchingEnabled = true;
     private string _pollIntervalSeconds = "2";
     private string _refreshIntervalMs = "1000";
+    private bool _developerMode;
     private bool _hotkeysEnabled = true;
     private string _statusMessage = "No unsaved changes.";
     private bool _isStatusError;
@@ -184,6 +185,16 @@ public sealed class SettingsViewModel : ObservableObject
         set => SetProperty(ref _refreshIntervalMs, value ?? string.Empty);
     }
 
+    /// <summary>
+    /// Reveals the Diagnostics Laboratory page and extended environment readouts. Off by
+    /// default so the normal navigation stays uncluttered.
+    /// </summary>
+    public bool DeveloperMode
+    {
+        get => _developerMode;
+        set => SetProperty(ref _developerMode, value);
+    }
+
     public bool HotkeysEnabled
     {
         get => _hotkeysEnabled;
@@ -279,6 +290,7 @@ public sealed class SettingsViewModel : ObservableObject
                     "Diagnostics refresh interval",
                     parseErrors,
                     1000),
+                DeveloperMode = DeveloperMode,
             },
             Hotkeys = new HotkeyPreferences
             {
@@ -364,6 +376,7 @@ public sealed class SettingsViewModel : ObservableObject
         AutomaticSwitchingEnabled = settings.Profiles.AutomaticSwitchingEnabled;
         PollIntervalSeconds = settings.Profiles.PollIntervalSeconds.ToString(CultureInfo.InvariantCulture);
         RefreshIntervalMs = settings.Diagnostics.RefreshIntervalMs.ToString(CultureInfo.InvariantCulture);
+        DeveloperMode = settings.Diagnostics.DeveloperMode;
         HotkeysEnabled = settings.Hotkeys.Enabled;
 
         foreach (var binding in Hotkeys)

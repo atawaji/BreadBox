@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Windows.Threading;
 using Bread.Application;
+using Bread.Application.Diagnostics;
 using Bread.Application.Logging;
 using Bread.Application.Settings;
 using Bread.Core.Common;
@@ -40,6 +41,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private bool _isInputRunning;
     private bool _isEmulationStarted;
     private bool _circularDiagnosticsEnabled;
+    private bool _isDeveloperModeEnabled;
     private bool _disposed;
 
     public MainViewModel(
@@ -74,6 +76,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             _host,
             startupRegistration ?? new RegistryStartupRegistration());
         Settings.Saved += OnSettingsSaved;
+        _isDeveloperModeEnabled = _settingsService.Current.Diagnostics.DeveloperMode;
+        LabService = new DiagnosticsLabService(host, logHub, appVersion: AboutViewModel.ResolveBuildVersion());
+        Lab = new DiagnosticsLabViewModel(LabService, _dispatch, () => _isDeveloperModeEnabled);
 
         // One shared editor instance keeps the Presets tab and the Visual Mapper tab editing
         // the exact same preset circular-motion/full-rotation settings.
@@ -170,6 +175,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>Dedicated persisted settings page view model.</summary>
     public SettingsViewModel Settings { get; }
+
+    /// <summary>Diagnostics laboratory service shared by the shell and the lab page.</summary>
+    public DiagnosticsLabService LabService { get; }
+
+    /// <summary>Diagnostics Laboratory view model (visible only when developer mode is on).</summary>
+    public DiagnosticsLabViewModel Lab { get; }
+
+    /// <summary>
+    /// True when the persisted Diagnostics.DeveloperMode setting is enabled. Controls the
+    /// Diagnostics Lab navigation entry so the normal UI stays uncluttered.
+    /// </summary>
+    public bool IsDeveloperModeEnabled => _isDeveloperModeEnabled;
 
     /// <summary>Current persisted settings snapshot, read by shell window behavior.</summary>
     public AppSettings CurrentSettings => _settingsService.Current;
@@ -482,6 +499,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             _diagnosticsTimer = null;
         }
 
+        Lab.Dispose();
+        LabService.Dispose();
         _host.StateChanged -= OnHostStateChanged;
         _host.PresetsChanged -= OnHostPresetsChanged;
         _host.ProfilesChanged -= OnHostProfilesChanged;
@@ -740,6 +759,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         if (_diagnosticsTimer is not null)
         {
             _diagnosticsTimer.Interval = TimeSpan.FromMilliseconds(_diagnosticsIntervalMs);
+        }
+
+        if (_isDeveloperModeEnabled != settings.Diagnostics.DeveloperMode)
+        {
+            _isDeveloperModeEnabled = settings.Diagnostics.DeveloperMode;
+            OnPropertyChanged(nameof(IsDeveloperModeEnabled));
         }
 
         OnPropertyChanged(nameof(DiagnosticsRefreshIntervalMs));
@@ -1103,6 +1128,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             _logger.LogWarning(exception, "Capturing diagnostics failed");
             return;
+        }
+
+        try
+        {
+            Lab.Update(LabService.Sample(_isDeveloperModeEnabled));
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(exception, "Sampling the diagnostics laboratory failed");
         }
 
         OnPropertyChanged(nameof(DiagnosticsUpdatedText));

@@ -238,6 +238,15 @@
                                  AutomationProperties.Name="Diagnostics refresh interval milliseconds"
                                      Text="{Binding Settings.RefreshIntervalMs, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                     </StackPanel>
+                    <CheckBox Margin="0,10,0,0"
+                              AutomationProperties.Name="Enable developer mode"
+                              Content="Enable developer mode"
+                              IsChecked="{Binding Settings.DeveloperMode, Mode=TwoWay}" />
+                    <ui:TextBlock Margin="0,4,0,0"
+                                  Appearance="Secondary"
+                                  FontSize="11.5"
+                                  TextWrapping="Wrap"
+                                  Text="Reveals the Diagnostics Lab page (live input monitor, pipeline viewers, graphs, macro/profile history, health monitors, compatibility report and diagnostics bundle export) and extended environment readouts. Off by default so the normal UI stays uncluttered." />
                 </StackPanel>
             </ui:Card>
 

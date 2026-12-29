@@ -351,6 +351,12 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
     /// <summary>Raised after macro runs start, pause, resume or stop.</summary>
     public event EventHandler<MacroRunChangedEventArgs>? MacroRunChanged;
 
+    /// <summary>
+    /// Raised after a manual or automatic game-profile change takes effect. Diagnostics use
+    /// this to build the profile-switching history; handlers run outside host locks.
+    /// </summary>
+    public event EventHandler<GameProfileSwitchedEventArgs>? GameProfileSwitched;
+
     /// <summary>Raised when macro recording starts, commits or is cancelled.</summary>
     public event EventHandler? MacroRecordingChanged;
 
@@ -370,6 +376,9 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
     public GameProfileStore GameProfiles { get; }
 
     public IInputManager InputManager { get; }
+
+    /// <summary>Physical controller input source, or null when the host was composed without one.</summary>
+    public IGamepadInputSource? GamepadInputSource => _gamepadSource;
 
     /// <summary>Gets the normalized live physical input store (keyboard and gamepad).</summary>
     public InputStateStore InputStateStore { get; }
@@ -2630,6 +2639,12 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
     {
         ThrowIfDisposed();
 
+        GameProfile? previousProfile;
+        lock (_sync)
+        {
+            previousProfile = _activeGameProfile;
+        }
+
         Preset? overridePreset = null;
         if (profile is not null)
         {
@@ -2677,6 +2692,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         OnPropertyChanged(nameof(ActiveGameProfile));
         OnPropertyChanged(nameof(LastProfileError));
         OnPropertyChanged(nameof(LastError));
+        RaiseGameProfileSwitched(null, previousProfile, profile, "manual");
         RaiseStateChanged();
     }
 
@@ -2722,6 +2738,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         var winners = ProfileResolver.ResolveAll(GameProfiles.Profiles, snapshot, slotNumbers);
 
         bool changed;
+        var previousPerSlot = new Dictionary<uint, GameProfile?>();
         lock (_sync)
         {
             changed = false;
@@ -2731,10 +2748,10 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                 var current = _slotGameProfiles.Count > 0
                     ? (_slotGameProfiles.TryGetValue(slotNumber, out var active) ? active : null)
                     : _activeGameProfile;
+                previousPerSlot[slotNumber] = current;
                 if (!ReferenceEquals(current, winner))
                 {
                     changed = true;
-                    break;
                 }
             }
         }
@@ -2809,7 +2826,41 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         OnPropertyChanged(nameof(ActiveGameProfile));
         OnPropertyChanged(nameof(LastProfileError));
         OnPropertyChanged(nameof(LastError));
+        foreach (var slotNumber in slotNumbers)
+        {
+            previousPerSlot.TryGetValue(slotNumber, out var previous);
+            winners.TryGetValue(slotNumber, out var current);
+            RaiseGameProfileSwitched(slotNumber, previous, current, "automatic");
+        }
+
         RaiseStateChanged();
+    }
+
+    private void RaiseGameProfileSwitched(uint? slotNumber, GameProfile? previous, GameProfile? current, string source)
+    {
+        var handler = GameProfileSwitched;
+        if (handler is null)
+        {
+            return;
+        }
+
+        var fromName = previous?.Name ?? string.Empty;
+        var toName = current?.Name ?? string.Empty;
+        if (string.Equals(fromName, toName, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        handler.Invoke(
+            this,
+            new GameProfileSwitchedEventArgs(
+                slotNumber,
+                fromName,
+                previous?.Name ?? "(none)",
+                toName,
+                current?.Name ?? "(none)",
+                source,
+                _timeProvider.GetTimestamp()));
     }
 
     private IReadOnlyList<RunningProcessInfo> GetRunningProcessSnapshot()

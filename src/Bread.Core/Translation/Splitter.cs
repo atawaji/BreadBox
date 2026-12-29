@@ -219,7 +219,10 @@ public sealed class Splitter : ObservableObject, IDisposable
                     QueueHighWaterMark: Interlocked.Read(ref _queueHighWaterMark),
                     BackpressureDrops: Interlocked.Read(ref _backpressureDrops),
                     MovementDrops: Interlocked.Read(ref _movementDrops),
-                    ReconciledEvents: Interlocked.Read(ref _reconciledEvents));
+                    ReconciledEvents: Interlocked.Read(ref _reconciledEvents),
+                    CurrentQueuedEvents: (_channel?.Reader.Count ?? 0) + (_movementChannel?.Reader.Count ?? 0),
+                    InputQueueCapacity: _options.InputQueueCapacity,
+                    MovementQueueCapacity: _options.MovementQueueCapacity);
             }
         }
     }
