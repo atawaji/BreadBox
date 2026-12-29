@@ -136,7 +136,7 @@ public sealed class MappingProfile
         string name,
         string keyboardLayoutId,
         string controllerVisualLayoutId,
-        int schemaVersion = 4,
+        int schemaVersion = MappingProfileStore.CurrentSchemaVersion,
         string? selectedPhysicalDeviceId = null)
     {
         ProfileId = profileId ?? throw new ArgumentNullException(nameof(profileId));
@@ -171,6 +171,24 @@ public sealed class MappingProfile
     /// which behave as base mappings only.
     /// </summary>
     public List<MappingContext> Contexts { get; set; } = new();
+
+    /// <summary>
+    /// Optional single-parent profile id. The parent chain is resolved root first, then the
+    /// child's groups and own mappings overlay it (schema 6, phase 5D composition).
+    /// </summary>
+    public string? ParentProfileId { get; set; }
+
+    /// <summary>
+    /// Reusable mapping group ids applied by this profile in list order before its own
+    /// mappings. A later group or own mapping with the same source overrides earlier ones.
+    /// </summary>
+    public List<string> MappingGroupIds { get; set; } = new();
+
+    /// <summary>
+    /// Optional reusable analogue configuration id. When absent the nearest ancestor's
+    /// referenced configuration applies, otherwise the profile's inline calibration is used.
+    /// </summary>
+    public string? AnalogConfigId { get; set; }
 
     /// <summary>
     /// Optional per-game mouse-to-stick overrides keyed by game profile name or process name.
@@ -343,7 +361,7 @@ public sealed class MappingProfile
 
         foreach (var mapping in snapshot)
         {
-            this.ValidateMapping(mapping, errors);
+            ValidateMapping(mapping, errors);
         }
 
         ValidateContexts(errors);
@@ -493,7 +511,7 @@ public sealed class MappingProfile
                     errors.Add($"Mapping context '{label}' assigns {mapping.SourceInputId} more than once.");
                 }
 
-                this.ValidateMapping(mapping, errors);
+                ValidateMapping(mapping, errors);
             }
         }
     }
@@ -514,7 +532,7 @@ public sealed class MappingProfile
         }
     }
 
-    private void ValidateMapping(InputMapping mapping, List<string> errors)
+    internal static void ValidateMapping(InputMapping mapping, List<string> errors)
     {
         var id = string.IsNullOrWhiteSpace(mapping.MappingId) ? "<unnamed>" : mapping.MappingId;
 

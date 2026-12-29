@@ -200,6 +200,15 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
             _selectedContextSourceKey = ContextSourceKeyOptions.FirstOrDefault();
         }
 
+        Composition = new MappingCompositionViewModel(
+            _host,
+            _setStatus,
+            () => _profile,
+            OnCompositionProfileEdited,
+            OnCompositionProfileSaved,
+            ContextSourceKeyOptions,
+            () => ContextTargetOptions.ToList());
+
         // Subscribe to live input
         _host.InputManager.InputActivity += OnInputActivity;
         _host.InputManager.InputDeviceChanged += OnInputDeviceChanged;
@@ -218,6 +227,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         RefreshAfterProfileMutation(rebuildLayoutRows: false);
         RebuildContexts();
         RefreshHostContextState();
+        Composition.RefreshFromHost();
         RefreshCircularPresets();
         _savedSignature = ComputeProfileSignature();
         _discardState = CaptureDiscardState();
@@ -977,6 +987,12 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
 
     public ObservableCollection<string> ContextDiagnostics => _contextDiagnostics;
 
+    /// <summary>
+    /// Reusable groups, analogue configurations, profile inheritance and composition file
+    /// exchange. Backed by the same host and active profile as the rest of the mapper.
+    /// </summary>
+    public MappingCompositionViewModel Composition { get; }
+
     public bool IsContextLayerActive => !_host.ActiveMappingContext.IsBaseContext;
 
     public string ActiveContextLabel
@@ -1658,6 +1674,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
             _discardState = CaptureDiscardState();
             RefreshTargetOptions();
             RefreshAfterProfileMutation(rebuildLayoutRows: false);
+            Composition.RefreshFromHost(rebuildLibraries: false);
             StatusMessage = $"Profile '{_profile.Name}' saved.";
             _setStatus($"Mapping profile '{_profile.Name}' saved.");
             if (presetSynced)
@@ -1774,14 +1791,20 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         IReadOnlyList<MappingContext> Contexts,
         MouseLayoutProfile MouseLayout,
         string KeyboardLayoutId,
-        string ControllerVisualLayoutId);
+        string ControllerVisualLayoutId,
+        string? ParentProfileId,
+        IReadOnlyList<string> MappingGroupIds,
+        string? AnalogConfigId);
 
     private ProfileDiscardState CaptureDiscardState() => new(
         _profile.Mappings,
         _profile.Contexts.Select(CloneContext).ToList(),
         _profile.MouseLayout.Clone(),
         _profile.KeyboardLayoutId,
-        _profile.ControllerVisualLayoutId);
+        _profile.ControllerVisualLayoutId,
+        _profile.ParentProfileId,
+        _profile.MappingGroupIds.ToList(),
+        _profile.AnalogConfigId);
 
     /// <summary>
     /// Restores the profile object to its last saved contents after the user confirmed a
@@ -1811,6 +1834,9 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         _profile.MouseLayout = saved.MouseLayout.Clone();
         _profile.KeyboardLayoutId = saved.KeyboardLayoutId;
         _profile.ControllerVisualLayoutId = saved.ControllerVisualLayoutId;
+        _profile.ParentProfileId = saved.ParentProfileId;
+        _profile.MappingGroupIds = saved.MappingGroupIds.ToList();
+        _profile.AnalogConfigId = saved.AnalogConfigId;
         ResetProfileState();
     }
 
@@ -1869,6 +1895,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         RefreshAfterProfileMutation(rebuildLayoutRows: false);
         RebuildContexts();
         RefreshHostContextState();
+        Composition.RefreshFromHost();
         OnPropertyChanged(nameof(SelectedKeyboardLayout));
         OnPropertyChanged(nameof(SelectedControllerLayout));
         OnPropertyChanged(nameof(CurrentKeyboardModelLabel));
@@ -1898,6 +1925,21 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
                 if (!_disposed)
                 {
                     RefreshHostContextState();
+                }
+            });
+            return;
+        }
+
+        if (e.PropertyName is nameof(BreadHost.MappingGroups)
+            or nameof(BreadHost.AnalogConfigs)
+            or nameof(BreadHost.ActiveMappingComposition))
+        {
+            RunOnUiThread(() =>
+            {
+                if (!_disposed)
+                {
+                    Composition.RefreshFromHost(rebuildLibraries:
+                        e.PropertyName is nameof(BreadHost.MappingGroups) or nameof(BreadHost.AnalogConfigs));
                 }
             });
             return;
@@ -2571,7 +2613,10 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         _profile.ControllerVisualLayoutId,
         _profile.MouseLayout.Clone(),
         _profile.Mappings.Select(CloneMapping).ToList(),
-        _profile.Contexts.Select(CloneContext).ToList());
+        _profile.Contexts.Select(CloneContext).ToList(),
+        _profile.ParentProfileId,
+        _profile.MappingGroupIds.ToList(),
+        _profile.AnalogConfigId);
 
     private static InputMapping CloneMapping(InputMapping mapping) => new(
         mapping.MappingId,
@@ -2646,6 +2691,9 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
 
         _profile.Contexts.Clear();
         _profile.Contexts.AddRange(snapshot.Contexts.Select(CloneContext));
+        _profile.ParentProfileId = snapshot.ParentProfileId;
+        _profile.MappingGroupIds = snapshot.MappingGroupIds.ToList();
+        _profile.AnalogConfigId = snapshot.AnalogConfigId;
 
         _selectedKeyboardLayout = _layoutRegistry.GetKeyboardLayout(snapshot.KeyboardLayoutId)
             ?? _layoutRegistry.GetKeyboardLayout(AnsiKeyboardLayout.LayoutId)!;
@@ -2664,6 +2712,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         RefreshAfterProfileMutation(rebuildLayoutRows: false);
         RebuildContexts();
         RefreshHostContextState();
+        Composition.RefreshFromHost();
         OnPropertyChanged(nameof(SelectedKeyboardLayout));
         OnPropertyChanged(nameof(SelectedControllerLayout));
         OnPropertyChanged(nameof(CurrentKeyboardModelLabel));
@@ -2730,11 +2779,17 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
                 mapping.Direction,
                 mapping.Enabled,
                 mapping.Priority)))));
+        var composition = new[]
+        {
+            $"parent:{_profile.ParentProfileId ?? string.Empty}",
+            $"groups:{string.Join(",", _profile.MappingGroupIds)}",
+            $"analog-config:{_profile.AnalogConfigId ?? string.Empty}",
+        };
         return string.Join("\n", new[]
         {
             $"layout:{_profile.KeyboardLayoutId}",
             $"controller:{_profile.ControllerVisualLayoutId}",
-        }.Concat(overrides).Concat(hidden).Concat(mappings).Concat(contexts));
+        }.Concat(overrides).Concat(hidden).Concat(mappings).Concat(contexts).Concat(composition));
     }
 
     private void MarkProfileChanged()
@@ -2796,6 +2851,26 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
             ?? ContextTargetOptions.FirstOrDefault();
         OnPropertyChanged(nameof(SelectedContextTargetOption));
         AddContextMappingCommand?.RaiseCanExecuteChanged();
+        if (Composition is not null)
+        {
+            Composition.RefreshFromHost(rebuildLibraries: false);
+        }
+    }
+
+    private void OnCompositionProfileEdited(string message)
+    {
+        RefreshConflicts();
+        OnPropertyChanged(nameof(HasUnsavedChanges));
+        OnPropertyChanged(nameof(MappingSummary));
+        StatusMessage = message;
+    }
+
+    private void OnCompositionProfileSaved()
+    {
+        _profile = _host.ActiveMappingProfile;
+        ResetProfileState();
+        _savedSignature = ComputeProfileSignature();
+        _discardState = CaptureDiscardState();
     }
 
     private void AddContext()
@@ -3735,7 +3810,10 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         string ControllerVisualLayoutId,
         MouseLayoutProfile MouseLayout,
         List<InputMapping> Mappings,
-        List<MappingContext> Contexts);
+        List<MappingContext> Contexts,
+        string? ParentProfileId,
+        List<string> MappingGroupIds,
+        string? AnalogConfigId);
 }
 
 /// <summary>One row in the per-profile mouse model correction table.</summary>

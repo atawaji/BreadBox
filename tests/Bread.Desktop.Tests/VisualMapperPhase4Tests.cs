@@ -379,7 +379,7 @@ public class VisualMapperPhase4Tests
         Assert.False(context.Status.Last.IsError);
 
         var json = File.ReadAllText(context.Options.MappingProfilesFilePath);
-        Assert.Contains("\"schemaVersion\": 4", json);
+        Assert.Contains($"\"schemaVersion\": {MappingProfileStore.CurrentSchemaVersion}", json);
         Assert.Contains("\"Mouse.Left\"", json);
         Assert.Contains("\"Pad.FaceSouth\"", json);
         Assert.Contains("\"partOverrides\"", json);

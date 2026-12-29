@@ -209,7 +209,7 @@ public class MappingContextPhase5CTests
         store.Save(new[] { profile });
 
         var json = File.ReadAllText(store.FilePath);
-        Assert.Contains("\"schemaVersion\": 5", json);
+        Assert.Contains($"\"schemaVersion\": {MappingProfileStore.CurrentSchemaVersion}", json);
         Assert.Contains("\"contexts\"", json);
         var loaded = Assert.Single(store.Load());
         var context = Assert.Single(loaded.Contexts);

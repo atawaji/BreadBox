@@ -42,7 +42,11 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
     private readonly AnalogControlRuntime _analogRuntime;
     private readonly MappingContextController _contextController;
     private readonly List<MappingProfile> _mappingProfiles;
+    private readonly List<MappingGroup> _mappingGroups;
+    private readonly List<AnalogConfigDefinition> _analogConfigs;
     private readonly Dictionary<uint, string> _slotMappingProfiles = new();
+    private MappingProfile _activeCompositionAuthored = null!;
+    private MappingCompositionResolution _activeCompositionResolution = null!;
     private readonly object _sync = new();
     private readonly object _mappingSync = new();
     private readonly object _mouseAccumSync = new();
@@ -143,6 +147,8 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         _mappingProfileStore = new MappingProfileStore(options.MappingProfilesFilePath);
         var mappingDocument = LoadMappingProfilesDocumentCore();
         _mappingProfiles = mappingDocument.Profiles.ToList();
+        _mappingGroups = mappingDocument.MappingGroups.ToList();
+        _analogConfigs = mappingDocument.AnalogConfigs.ToList();
         foreach (var pair in mappingDocument.SlotProfiles)
         {
             if (_mappingProfiles.Any(profile =>
@@ -163,11 +169,18 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         }
 
         var activeMapping = ResolveActiveProfileLocked();
-        _mappingExecutor = new MappingExecutor(activeMapping);
-        _analogRuntime = new AnalogControlRuntime(
+        _activeCompositionAuthored = activeMapping;
+        _activeCompositionResolution = MappingCompositionResolver.Resolve(
             activeMapping,
+            _mappingProfiles,
+            _mappingGroups,
+            _analogConfigs);
+        var runtimeMapping = SelectRuntimeProfile(activeMapping, _activeCompositionResolution);
+        _mappingExecutor = new MappingExecutor(runtimeMapping);
+        _analogRuntime = new AnalogControlRuntime(
+            runtimeMapping,
             backendId: _xinputBus is HidMaestroBus ? "hidmaestro" : null);
-        _contextController = new MappingContextController(activeMapping);
+        _contextController = new MappingContextController(runtimeMapping);
         _contextResolution = _contextController.Cancel();
         _contextSignature = BuildContextSignature(_contextResolution);
 
@@ -234,12 +247,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             _selectedSlot = firstSlot.SlotNumber;
         }
 
-        var resolvedActive = ResolveActiveProfileLocked();
-        if (!ReferenceEquals(resolvedActive, _mappingExecutor.Profile))
-        {
-            _mappingExecutor.SetProfile(resolvedActive);
-            _analogRuntime.SetProfile(resolvedActive);
-        }
+        RefreshActiveRuntimeProfileLocked(_mappingExecutor.Profile, slot: null, forceCompositionRefresh: true);
 
         ReloadProfilesCore();
         RefreshActiveGameProfile();
@@ -288,6 +296,63 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             lock (_mappingSync)
             {
                 return _mappingProfiles.ToList();
+            }
+        }
+    }
+
+    /// <summary>Gets clones of the reusable mapping groups available to profiles.</summary>
+    public IReadOnlyList<MappingGroup> MappingGroups
+    {
+        get
+        {
+            lock (_mappingSync)
+            {
+                return _mappingGroups.Select(MappingCompositionResolver.CloneGroup).ToList();
+            }
+        }
+    }
+
+    /// <summary>Gets clones of the reusable software analogue configurations.</summary>
+    public IReadOnlyList<AnalogConfigDefinition> AnalogConfigs
+    {
+        get
+        {
+            lock (_mappingSync)
+            {
+                return _analogConfigs.Select(MappingCompositionResolver.CloneAnalogConfig).ToList();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets whether the last mapping-profile load recovered from the <c>.bak</c> backup.
+    /// </summary>
+    public bool MappingProfilesRecoveredFromBackup => _mappingProfileStore.LastLoadRecoveredFromBackup;
+
+    /// <summary>
+    /// Gets the runtime mapping profile actually handed to the executor, context controller and
+    /// analogue runtime. This is the resolved composition unless the active composition has
+    /// errors, in which case runtime falls back to the authored profile.
+    /// </summary>
+    public MappingProfile ResolvedActiveMappingProfile
+    {
+        get
+        {
+            lock (_mappingSync)
+            {
+                return _mappingExecutor.Profile;
+            }
+        }
+    }
+
+    /// <summary>Gets the cached composition resolution for the active authored profile.</summary>
+    public MappingCompositionResolution ActiveMappingComposition
+    {
+        get
+        {
+            lock (_mappingSync)
+            {
+                return _activeCompositionResolution;
             }
         }
     }
@@ -383,8 +448,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             }
 
             _selectedSlot = slotNumber;
-            var newProfile = ResolveActiveProfileLocked();
-            ApplyActiveProfileChangeLocked(previousProfile, newProfile, slot);
+            RefreshActiveRuntimeProfileLocked(previousProfile, slot, forceCompositionRefresh: false);
             changed = true;
         }
 
@@ -398,6 +462,11 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
 
             OnPropertyChanged(nameof(SelectedSlot));
             OnPropertyChanged(nameof(ActiveMappingProfile));
+            OnPropertyChanged(nameof(ResolvedActiveMappingProfile));
+            OnPropertyChanged(nameof(ActiveMappingComposition));
+            OnPropertyChanged(nameof(ActiveMappingContext));
+            OnPropertyChanged(nameof(ActiveMappingContextId));
+            OnPropertyChanged(nameof(EffectiveMappings));
             OnPropertyChanged(nameof(SelectedPreset));
             RaiseStateChanged();
         }
@@ -447,7 +516,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                     ResetAnalogLocked(selectedSlot);
                 }
 
-                ApplyActiveProfileChangeLocked(previousProfile, profile, selectedSlot);
+                RefreshActiveRuntimeProfileLocked(previousProfile, selectedSlot, forceCompositionRefresh: false);
             }
         }
 
@@ -460,6 +529,11 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             }
 
             OnPropertyChanged(nameof(ActiveMappingProfile));
+            OnPropertyChanged(nameof(ResolvedActiveMappingProfile));
+            OnPropertyChanged(nameof(ActiveMappingComposition));
+            OnPropertyChanged(nameof(ActiveMappingContext));
+            OnPropertyChanged(nameof(ActiveMappingContextId));
+            OnPropertyChanged(nameof(EffectiveMappings));
             RaiseStateChanged();
         }
 
@@ -806,11 +880,12 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             {
                 var previousProfile = _mappingExecutor.Profile;
                 _selectedSlot = fallback.SlotNumber;
-                var newProfile = ResolveActiveProfileLocked();
-                ApplyActiveProfileChangeLocked(previousProfile, newProfile, fallback);
+                RefreshActiveRuntimeProfileLocked(previousProfile, fallback, forceCompositionRefresh: false);
                 PersistMappingDocument();
                 OnPropertyChanged(nameof(SelectedSlot));
                 OnPropertyChanged(nameof(ActiveMappingProfile));
+                OnPropertyChanged(nameof(ResolvedActiveMappingProfile));
+                OnPropertyChanged(nameof(ActiveMappingComposition));
                 OnPropertyChanged(nameof(SelectedPreset));
             }
         }
@@ -1094,8 +1169,14 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         }
 
         var profileSwapped = false;
+        var activeProfileChanged = false;
         lock (_mappingSync)
         {
+            var authoredBefore = ResolveActiveProfileLocked();
+            var touchesActiveProfile = string.Equals(
+                authoredBefore.ProfileId,
+                profile.ProfileId,
+                StringComparison.OrdinalIgnoreCase);
             var index = _mappingProfiles.FindIndex(existing =>
                 string.Equals(existing.ProfileId, profile.ProfileId, StringComparison.OrdinalIgnoreCase));
             if (index >= 0)
@@ -1107,33 +1188,346 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                 _mappingProfiles.Add(profile);
             }
 
-            _mappingProfileStore.SaveDocument(CreateMappingDocumentLocked());
-
-            var active = ResolveActiveProfileLocked();
-            if (!ReferenceEquals(active, _mappingExecutor.Profile))
-            {
-                var selectedSlot = FindSlot(_selectedSlot);
-                if (EmulationManager.IsEmulationStarted && selectedSlot is not null)
-                {
-                    _mappingExecutor.Reset(selectedSlot.Output, _keyboardOutput);
-                    ResetAnalogLocked(selectedSlot);
-                }
-
-                ApplyActiveProfileChangeLocked(_mappingExecutor.Profile, active, selectedSlot);
-                profileSwapped = true;
-            }
+            profileSwapped = CommitMappingCompositionLocked(forceCompositionRefresh: touchesActiveProfile);
+            activeProfileChanged = !ReferenceEquals(authoredBefore, ResolveActiveProfileLocked());
         }
 
-        if (profileSwapped)
+        if (profileSwapped && EmulationManager.IsEmulationStarted)
         {
-            if (EmulationManager.IsEmulationStarted)
+            ApplyMappings(InputStateStore.CreateSnapshot());
+        }
+
+        NotifyCompositionChanged(activeProfileChanged);
+    }
+
+    /// <summary>
+    /// Resolves a profile (the active authored profile by default) against the current
+    /// libraries and parent chain without mutating persisted state. Used for previews and
+    /// diagnostics in the Visual Mapper.
+    /// </summary>
+    public MappingCompositionResolution PreviewMappingComposition(MappingProfile? profile = null)
+    {
+        ThrowIfDisposed();
+        lock (_mappingSync)
+        {
+            var target = profile ?? ResolveActiveProfileLocked();
+            return MappingCompositionResolver.Resolve(target, _mappingProfiles, _mappingGroups, _analogConfigs);
+        }
+    }
+
+    /// <summary>
+    /// Validates and persists a reusable mapping group, replacing any group with the same id
+    /// and refreshing the active composition resolution.
+    /// </summary>
+    public void SaveMappingGroup(MappingGroup group)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(group);
+
+        var errors = MappingCompositionResolver.ValidateLibraries(new[] { group }, null);
+        if (errors.Count > 0)
+        {
+            throw new InvalidOperationException($"Mapping group is invalid: {string.Join("; ", errors)}");
+        }
+
+        bool runtimeChanged;
+        lock (_mappingSync)
+        {
+            var copy = MappingCompositionResolver.CloneGroup(group);
+            var index = _mappingGroups.FindIndex(existing =>
+                string.Equals(existing.Id, copy.Id, StringComparison.OrdinalIgnoreCase));
+            if (index >= 0)
+            {
+                _mappingGroups[index] = copy;
+            }
+            else
+            {
+                _mappingGroups.Add(copy);
+            }
+
+            runtimeChanged = CommitMappingCompositionLocked(forceCompositionRefresh: true);
+        }
+
+        if (runtimeChanged && EmulationManager.IsEmulationStarted)
+        {
+            ApplyMappings(InputStateStore.CreateSnapshot());
+        }
+
+        NotifyCompositionChanged();
+    }
+
+    /// <summary>Removes a reusable mapping group by id. Returns whether it existed.</summary>
+    public bool RemoveMappingGroup(string groupId)
+    {
+        ThrowIfDisposed();
+        ArgumentException.ThrowIfNullOrWhiteSpace(groupId);
+
+        bool runtimeChanged;
+        lock (_mappingSync)
+        {
+            var index = _mappingGroups.FindIndex(existing =>
+                string.Equals(existing.Id, groupId.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (index < 0)
+            {
+                return false;
+            }
+
+            _mappingGroups.RemoveAt(index);
+            runtimeChanged = CommitMappingCompositionLocked(forceCompositionRefresh: true);
+        }
+
+        if (runtimeChanged && EmulationManager.IsEmulationStarted)
+        {
+            ApplyMappings(InputStateStore.CreateSnapshot());
+        }
+
+        NotifyCompositionChanged();
+        return true;
+    }
+
+    /// <summary>
+    /// Validates and persists a reusable analogue configuration, replacing any configuration
+    /// with the same id and refreshing the active composition resolution.
+    /// </summary>
+    public void SaveAnalogConfig(AnalogConfigDefinition config)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(config);
+
+        var errors = MappingCompositionResolver.ValidateLibraries(null, new[] { config });
+        if (errors.Count > 0)
+        {
+            throw new InvalidOperationException($"Analogue configuration is invalid: {string.Join("; ", errors)}");
+        }
+
+        bool runtimeChanged;
+        lock (_mappingSync)
+        {
+            var copy = MappingCompositionResolver.CloneAnalogConfig(config);
+            var index = _analogConfigs.FindIndex(existing =>
+                string.Equals(existing.Id, copy.Id, StringComparison.OrdinalIgnoreCase));
+            if (index >= 0)
+            {
+                _analogConfigs[index] = copy;
+            }
+            else
+            {
+                _analogConfigs.Add(copy);
+            }
+
+            runtimeChanged = CommitMappingCompositionLocked(forceCompositionRefresh: true);
+        }
+
+        if (runtimeChanged && EmulationManager.IsEmulationStarted)
+        {
+            ApplyMappings(InputStateStore.CreateSnapshot());
+        }
+
+        NotifyCompositionChanged();
+    }
+
+    /// <summary>Removes a reusable analogue configuration by id. Returns whether it existed.</summary>
+    public bool RemoveAnalogConfig(string configId)
+    {
+        ThrowIfDisposed();
+        ArgumentException.ThrowIfNullOrWhiteSpace(configId);
+
+        bool runtimeChanged;
+        lock (_mappingSync)
+        {
+            var index = _analogConfigs.FindIndex(existing =>
+                string.Equals(existing.Id, configId.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (index < 0)
+            {
+                return false;
+            }
+
+            _analogConfigs.RemoveAt(index);
+            runtimeChanged = CommitMappingCompositionLocked(forceCompositionRefresh: true);
+        }
+
+        if (runtimeChanged && EmulationManager.IsEmulationStarted)
+        {
+            ApplyMappings(InputStateStore.CreateSnapshot());
+        }
+
+        NotifyCompositionChanged();
+        return true;
+    }
+
+    /// <summary>
+    /// Copies the current mapping profiles file to its <c>.bak</c> backup path.
+    /// </summary>
+    public bool BackupMappingProfiles()
+    {
+        ThrowIfDisposed();
+        return _mappingProfileStore.TryCreateBackup();
+    }
+
+    /// <summary>
+    /// Writes the current mapping profiles, groups, analogue configurations and slot state
+    /// to <paramref name="path"/> in the versioned composition exchange format.
+    /// </summary>
+    public void ExportMappingCompositionFile(string path)
+    {
+        ThrowIfDisposed();
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        lock (_mappingSync)
+        {
+            MappingCompositionExchange.ExportFile(CreateMappingDocumentLocked(), path);
+        }
+    }
+
+    /// <summary>
+    /// Imports and compares a composition exchange file (or legacy mapping profiles JSON)
+    /// against the current document without mutating state.
+    /// </summary>
+    public MappingComparisonResult CompareMappingCompositionFile(string path)
+    {
+        ThrowIfDisposed();
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        var imported = MappingCompositionExchange.ImportFile(path);
+        MappingProfileStoreDocument current;
+        lock (_mappingSync)
+        {
+            current = CreateMappingDocumentLocked();
+        }
+
+        return MappingCompositionExchange.Compare(
+            current,
+            imported.ToDocument(),
+            "current",
+            Path.GetFileName(path));
+    }
+
+    /// <summary>
+    /// Validates and merges an exported composition document (or legacy mapping profiles
+    /// document) into the host by id, applies its slot state where the slot exists, persists
+    /// the merged document and re-resolves the active runtime profile.
+    /// </summary>
+    public MappingCompositionExchangeResult ImportMappingCompositionFile(string path)
+    {
+        ThrowIfDisposed();
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        var imported = MappingCompositionExchange.ImportFile(path);
+
+        var libraryErrors = MappingCompositionResolver.ValidateLibraries(
+            imported.MappingGroups,
+            imported.AnalogConfigs);
+        if (libraryErrors.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"Imported composition libraries are invalid: {string.Join("; ", libraryErrors)}");
+        }
+
+        var profileErrors = new List<string>();
+        var seenProfileIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var profile in imported.Profiles)
+        {
+            if (string.IsNullOrWhiteSpace(profile.ProfileId))
+            {
+                profileErrors.Add("An imported mapping profile has an empty id.");
+            }
+            else if (!seenProfileIds.Add(profile.ProfileId.Trim()))
+            {
+                profileErrors.Add($"Duplicate imported mapping profile id '{profile.ProfileId}'.");
+            }
+
+            profileErrors.AddRange(profile.Validate().Select(error => $"Profile '{profile.ProfileId}': {error}"));
+        }
+
+        if (profileErrors.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"Imported mapping profiles are invalid: {string.Join("; ", profileErrors)}");
+        }
+
+        bool runtimeChanged;
+        lock (_mappingSync)
+        {
+            foreach (var pair in imported.SlotProfiles)
+            {
+                if (!seenProfileIds.Contains(pair.Value)
+                    && !_mappingProfiles.Any(existing =>
+                        string.Equals(existing.ProfileId, pair.Value, StringComparison.OrdinalIgnoreCase)))
+                {
+                    throw new InvalidOperationException(
+                        $"Imported slot {pair.Key} references unknown mapping profile '{pair.Value}'.");
+                }
+            }
+
+            foreach (var group in imported.MappingGroups)
+            {
+                var copy = MappingCompositionResolver.CloneGroup(group);
+                var index = _mappingGroups.FindIndex(existing =>
+                    string.Equals(existing.Id, copy.Id, StringComparison.OrdinalIgnoreCase));
+                if (index >= 0)
+                {
+                    _mappingGroups[index] = copy;
+                }
+                else
+                {
+                    _mappingGroups.Add(copy);
+                }
+            }
+
+            foreach (var config in imported.AnalogConfigs)
+            {
+                var copy = MappingCompositionResolver.CloneAnalogConfig(config);
+                var index = _analogConfigs.FindIndex(existing =>
+                    string.Equals(existing.Id, copy.Id, StringComparison.OrdinalIgnoreCase));
+                if (index >= 0)
+                {
+                    _analogConfigs[index] = copy;
+                }
+                else
+                {
+                    _analogConfigs.Add(copy);
+                }
+            }
+
+            foreach (var profile in imported.Profiles)
+            {
+                var index = _mappingProfiles.FindIndex(existing =>
+                    string.Equals(existing.ProfileId, profile.ProfileId, StringComparison.OrdinalIgnoreCase));
+                if (index >= 0)
+                {
+                    _mappingProfiles[index] = profile;
+                }
+                else
+                {
+                    _mappingProfiles.Add(profile);
+                }
+            }
+
+            if (imported.SelectedSlot is uint selectedSlot && FindSlot(selectedSlot) is not null)
+            {
+                _selectedSlot = selectedSlot;
+            }
+
+            foreach (var pair in imported.SlotProfiles)
+            {
+                if (FindSlot(pair.Key) is not null)
+                {
+                    _slotMappingProfiles[pair.Key] = pair.Value;
+                }
+            }
+
+            runtimeChanged = CommitMappingCompositionLocked(forceCompositionRefresh: true);
+        }
+
+        if (EmulationManager.IsEmulationStarted)
+        {
+            if (runtimeChanged)
             {
                 ApplyMappings(InputStateStore.CreateSnapshot());
             }
-
-            OnPropertyChanged(nameof(ActiveMappingProfile));
-            RaiseStateChanged();
         }
+
+        NotifyCompositionChanged(activeProfileChanged: true);
+        OnPropertyChanged(nameof(SelectedSlot));
+        OnPropertyChanged(nameof(SelectedPreset));
+        return imported;
     }
 
     /// <summary>
@@ -1729,9 +2123,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                 {
                     var previousProfile = _mappingExecutor.Profile;
                     _selectedSlot = fallback.SlotNumber;
-                    var newProfile = ResolveActiveProfileLocked();
-                    profileSwapped = !ReferenceEquals(previousProfile, newProfile);
-                    ApplyActiveProfileChangeLocked(previousProfile, newProfile, fallback);
+                    profileSwapped = RefreshActiveRuntimeProfileLocked(previousProfile, fallback, forceCompositionRefresh: false);
                     selectedChanged = true;
                 }
 
@@ -1745,14 +2137,18 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             {
                 OnPropertyChanged(nameof(SelectedSlot));
                 OnPropertyChanged(nameof(ActiveMappingProfile));
+                OnPropertyChanged(nameof(ResolvedActiveMappingProfile));
+                OnPropertyChanged(nameof(ActiveMappingComposition));
                 OnPropertyChanged(nameof(SelectedPreset));
             }
 
             if (profileSwapped)
             {
                 // Slots just appeared; nothing is emulating yet in the Reset path, so no output
-                // release is required beyond the runtime reset performed by ApplyActiveProfileChangeLocked.
+                // release is required beyond the runtime reset performed by RefreshActiveRuntimeProfileLocked.
                 OnPropertyChanged(nameof(ActiveMappingProfile));
+                OnPropertyChanged(nameof(ResolvedActiveMappingProfile));
+                OnPropertyChanged(nameof(ActiveMappingComposition));
             }
 
             RaiseStateChanged();
@@ -2390,18 +2786,37 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         return ResolveDefaultProfileLocked();
     }
 
-    private void ApplyActiveProfileChangeLocked(
-        MappingProfile previousProfile,
-        MappingProfile newProfile,
-        IEmulationSlot? slot)
+    /// <summary>
+    /// Recomputes the active composition when the authored profile reference changed or when
+    /// composition inputs were mutated in place, then swaps the runtime profile if needed.
+    /// Runtime falls back to the authored profile whenever resolution reported errors.
+    /// Returns whether the runtime profile reference changed.
+    /// </summary>
+    private bool RefreshActiveRuntimeProfileLocked(
+        MappingProfile previousRuntimeProfile,
+        IEmulationSlot? slot,
+        bool forceCompositionRefresh)
     {
-        if (!ReferenceEquals(previousProfile, newProfile))
+        var authored = ResolveActiveProfileLocked();
+        if (forceCompositionRefresh || !ReferenceEquals(authored, _activeCompositionAuthored))
         {
-            _mappingExecutor.SetProfile(newProfile);
-            _contextController.SetProfile(newProfile);
+            _activeCompositionAuthored = authored;
+            _activeCompositionResolution = MappingCompositionResolver.Resolve(
+                authored,
+                _mappingProfiles,
+                _mappingGroups,
+                _analogConfigs);
+        }
+
+        var runtimeProfile = SelectRuntimeProfile(authored, _activeCompositionResolution);
+        var runtimeChanged = !ReferenceEquals(previousRuntimeProfile, runtimeProfile);
+        if (runtimeChanged)
+        {
+            _mappingExecutor.SetProfile(runtimeProfile);
+            _contextController.SetProfile(runtimeProfile);
             _contextResolution = _contextController.Cancel();
             _contextSignature = BuildContextSignature(_contextResolution);
-            _analogRuntime.SetProfile(newProfile);
+            _analogRuntime.SetProfile(runtimeProfile);
             _analogRuntime.SetGameKey(_activeGameProfile?.Name);
         }
 
@@ -2409,6 +2824,66 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         {
             SyncCircularProfileLocked(slot);
         }
+
+        return runtimeChanged;
+    }
+
+    /// <summary>
+    /// Chooses the runtime profile: composition errors fail closed to the authored profile;
+    /// a profile with no parent, groups or analogue config keeps using the authored instance
+    /// so live in-memory editor mutations keep their legacy behaviour; composed profiles run
+    /// the resolved clone.
+    /// </summary>
+    private static MappingProfile SelectRuntimeProfile(
+        MappingProfile authored,
+        MappingCompositionResolution resolution)
+    {
+        if (resolution.HasErrors)
+        {
+            return authored;
+        }
+
+        var hasComposition = !string.IsNullOrWhiteSpace(authored.ParentProfileId)
+            || authored.MappingGroupIds is { Count: > 0 }
+            || !string.IsNullOrWhiteSpace(authored.AnalogConfigId);
+        return hasComposition ? resolution.ResolvedProfile : authored;
+    }
+
+    /// <summary>
+    /// Persists the current mapping document and refreshes the active runtime profile. Call
+    /// under <see cref="_mappingSync"/>. Resets the selected slot's live outputs when the
+    /// runtime profile changed while emulation is running.
+    /// </summary>
+    private bool CommitMappingCompositionLocked(bool forceCompositionRefresh)
+    {
+        _mappingProfileStore.SaveDocument(CreateMappingDocumentLocked());
+        var previousRuntime = _mappingExecutor.Profile;
+        var slot = FindSlot(_selectedSlot);
+        var runtimeChanged = RefreshActiveRuntimeProfileLocked(previousRuntime, slot, forceCompositionRefresh);
+        if (runtimeChanged && EmulationManager.IsEmulationStarted && slot is not null)
+        {
+            _mappingExecutor.Reset(slot.Output, _keyboardOutput);
+            ResetAnalogLocked(slot);
+        }
+
+        return runtimeChanged;
+    }
+
+    private void NotifyCompositionChanged(bool activeProfileChanged = false)
+    {
+        if (activeProfileChanged)
+        {
+            OnPropertyChanged(nameof(ActiveMappingProfile));
+        }
+
+        OnPropertyChanged(nameof(ResolvedActiveMappingProfile));
+        OnPropertyChanged(nameof(ActiveMappingComposition));
+        OnPropertyChanged(nameof(MappingGroups));
+        OnPropertyChanged(nameof(AnalogConfigs));
+        OnPropertyChanged(nameof(ActiveMappingContext));
+        OnPropertyChanged(nameof(ActiveMappingContextId));
+        OnPropertyChanged(nameof(EffectiveMappings));
+        RaiseStateChanged();
     }
 
     private MappingProfileStoreDocument CreateMappingDocumentLocked() => new()
@@ -2416,6 +2891,8 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         SchemaVersion = MappingProfileStore.CurrentSchemaVersion,
         SelectedSlot = _selectedSlot,
         SlotProfiles = new Dictionary<uint, string>(_slotMappingProfiles),
+        MappingGroups = _mappingGroups.Select(MappingCompositionResolver.CloneGroup).ToList(),
+        AnalogConfigs = _analogConfigs.Select(MappingCompositionResolver.CloneAnalogConfig).ToList(),
         Profiles = _mappingProfiles.ToList(),
     };
 

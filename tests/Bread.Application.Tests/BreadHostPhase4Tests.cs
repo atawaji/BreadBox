@@ -80,7 +80,7 @@ public class BreadHostPhase4Tests
         }
 
         var json = File.ReadAllText(options.MappingProfilesFilePath);
-        Assert.Contains("\"schemaVersion\": 4", json);
+        Assert.Contains($"\"schemaVersion\": {MappingProfileStore.CurrentSchemaVersion}", json);
         Assert.Contains("\"selectedSlot\": 2", json);
         Assert.Contains("\"secondary\"", json);
 

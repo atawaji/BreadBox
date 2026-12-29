@@ -954,6 +954,331 @@
                         </Grid>
                     </StackPanel>
                 </Border>
+
+                <!-- Profile composition: reusable mapping groups and software analogue configs,
+                     single-parent inheritance, ordered group assignment, resolved preview and
+                     file exchange with automatic backup. Library edits save immediately through
+                     the host repository; profile references save with the profile. -->
+                <Border Margin="0,10,0,0"
+                        Padding="14"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8">
+                    <StackPanel>
+                        <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Profile composition" />
+                        <ui:TextBlock Margin="0,2,0,0"
+                                      Appearance="Secondary"
+                                      FontSize="12"
+                                      TextWrapping="Wrap"
+                                      Text="Reusable mapping groups and software analogue configurations, single-parent inheritance and file exchange. Composition resolves root ancestor first; each profile applies listed groups in order and then its own mappings, where a later enabled mapping with the same source overrides and a disabled child mapping blocks the inherited source. Errors reported below leave runtime on the authored profile." />
+
+                        <!-- Reusable mapping groups -->
+                        <ui:TextBlock Margin="0,14,0,0" FontSize="14" FontWeight="SemiBold" Text="Mapping groups" />
+                        <Grid Margin="0,6,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="250" />
+                                <ColumnDefinition Width="14" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Library" />
+                                <ListBox Margin="0,4,0,0"
+                                         Height="210"
+                                         ItemsSource="{Binding Composition.Groups}"
+                                         SelectedItem="{Binding Composition.SelectedGroup, Mode=TwoWay}"
+                                         SelectionMode="Single"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Margin="0,4">
+                                                <ui:TextBlock FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Text="{Binding DisplayName}" />
+                                                <ui:TextBlock Margin="0,1,0,0" Appearance="Secondary" FontSize="11" Text="{Binding Id}" />
+                                                <ui:TextBlock Margin="0,1,0,0" Appearance="Secondary" FontSize="11" Text="{Binding Summary}" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                                <Grid Margin="0,6,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="6" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="6" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0" Text="{Binding Composition.NewGroupName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Name for the next draft group." />
+                                    <ui:Button Grid.Column="2" Content="New group" Command="{Binding Composition.NewGroupCommand}" />
+                                    <ui:Button Grid.Column="4" Appearance="Secondary" Content="Remove" Command="{Binding Composition.RemoveGroupCommand}" />
+                                </Grid>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <ui:TextBlock Style="{StaticResource FieldLabel}" Text="{Binding Composition.GroupEditorTitle}" />
+                                <StackPanel Margin="0,4,0,0" Visibility="{Binding Composition.HasSelectedGroup, Converter={StaticResource BoolToVisibility}}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Group name" />
+                                            <TextBox Margin="0,2,0,0" Text="{Binding Composition.SelectedGroup.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+                                        <ui:Button Grid.Column="2" VerticalAlignment="Bottom" Content="Save group" Command="{Binding Composition.SaveGroupCommand}" ToolTip="Persist this group to the library and refresh the active composition." />
+                                        <ui:Button Grid.Column="4" VerticalAlignment="Bottom" Appearance="Secondary" Content="Assign to profile" Command="{Binding Composition.AssignGroupCommand}" ToolTip="Include this group in the active profile. Save the profile to persist." />
+                                    </Grid>
+                                    <ui:TextBlock Margin="0,8,0,0" Style="{StaticResource FieldLabel}" Text="Group mappings (same source replaces inside the group)" />
+                                    <ListBox Margin="0,4,0,0"
+                                             MaxHeight="140"
+                                             ItemsSource="{Binding Composition.SelectedGroup.Mappings}"
+                                             BorderThickness="0"
+                                             Background="Transparent"
+                                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid Margin="0,3">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0">
+                                                        <ui:TextBlock FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Text="{Binding SourceLabel}" />
+                                                        <ui:TextBlock Margin="0,1,0,0" Appearance="Secondary" FontSize="11.5" TextTrimming="CharacterEllipsis" Text="{Binding TargetLabel}" />
+                                                    </StackPanel>
+                                                    <CheckBox Grid.Column="1" Margin="8,0" VerticalAlignment="Center" IsChecked="{Binding Enabled, Mode=TwoWay}" ToolTip="Disabled group mappings block earlier layers for this source." />
+                                                    <ui:Button Grid.Column="2" Appearance="Secondary" Content="Remove" Command="{Binding RemoveCommand}" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                    <Grid Margin="0,8,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <ComboBox Grid.Column="0"
+                                                  ItemsSource="{Binding Composition.SourceKeyOptions}"
+                                                  SelectedItem="{Binding Composition.NewGroupSourceKey, Mode=TwoWay}"
+                                                  ToolTip="Keyboard key source for the group mapping." />
+                                        <ComboBox Grid.Column="2"
+                                                  ItemsSource="{Binding Composition.NewGroupTargetOptions}"
+                                                  DisplayMemberPath="Label"
+                                                  SelectedItem="{Binding Composition.NewGroupTargetOption, Mode=TwoWay}"
+                                                  ToolTip="Controller control driven by the group mapping." />
+                                        <ui:Button Grid.Column="4" Content="Add mapping" Command="{Binding Composition.AddGroupMappingCommand}" />
+                                    </Grid>
+                                </StackPanel>
+                                <ui:TextBlock Margin="0,12,0,0" Appearance="Secondary" FontSize="11.5" TextWrapping="Wrap" Text="{Binding Composition.SelectedGroup.StatusLabel}" Visibility="{Binding Composition.HasSelectedGroup, Converter={StaticResource BoolToVisibility}}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- Assigned groups and profile selectors -->
+                        <ui:TextBlock Margin="0,14,0,0" FontSize="14" FontWeight="SemiBold" Text="Active profile composition" />
+                        <Grid Margin="0,6,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="14" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Assigned groups (applied top to bottom before own mappings)" />
+                                <ui:TextBlock Margin="0,2,0,0" Appearance="Secondary" FontSize="11.5" Text="{Binding Composition.AssignedGroupsSummary}" />
+                                <ItemsControl Margin="0,4,0,0" ItemsSource="{Binding Composition.AssignedGroups}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Margin="0,0,0,4" Padding="8" CornerRadius="4" Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <ui:TextBlock Grid.Column="0" VerticalAlignment="Center" FontSize="12" TextTrimming="CharacterEllipsis" Text="{Binding Summary}" />
+                                                    <ui:Button Grid.Column="1" Margin="4,0" Appearance="Secondary" Content="Up" Command="{Binding MoveUpCommand}" />
+                                                    <ui:Button Grid.Column="2" Margin="4,0" Appearance="Secondary" Content="Down" Command="{Binding MoveDownCommand}" />
+                                                    <ui:Button Grid.Column="3" Appearance="Secondary" Content="Remove" Command="{Binding RemoveCommand}" />
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Parent profile (single-parent inheritance)" />
+                                <ComboBox Margin="0,2,0,0"
+                                          ItemsSource="{Binding Composition.ParentOptions}"
+                                          DisplayMemberPath="DisplayName"
+                                          SelectedItem="{Binding Composition.SelectedParent, Mode=TwoWay}" />
+                                <ui:TextBlock Margin="0,10,0,0" Style="{StaticResource FieldLabel}" Text="Reusable analogue configuration (inherited from nearest ancestor when unset)" />
+                                <ComboBox Margin="0,2,0,0"
+                                          ItemsSource="{Binding Composition.AnalogConfigOptions}"
+                                          DisplayMemberPath="DisplayName"
+                                          SelectedItem="{Binding Composition.SelectedAnalogConfigOption, Mode=TwoWay}" />
+                                <ui:TextBlock Margin="0,6,0,0" Appearance="Secondary" FontSize="11.5" TextWrapping="Wrap" Text="Group, parent and analogue selection above belong to the active profile; save the profile to persist them. Library group and analogue edits save immediately." />
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- Reusable analogue configurations -->
+                        <ui:TextBlock Margin="0,14,0,0" FontSize="14" FontWeight="SemiBold" Text="Analogue configurations" />
+                        <Grid Margin="0,6,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="250" />
+                                <ColumnDefinition Width="14" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <ListBox Height="150"
+                                         ItemsSource="{Binding Composition.AnalogConfigs}"
+                                         SelectedItem="{Binding Composition.SelectedAnalogConfig, Mode=TwoWay}"
+                                         SelectionMode="Single"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Margin="0,4">
+                                                <ui:TextBlock FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Text="{Binding DisplayName}" />
+                                                <ui:TextBlock Margin="0,1,0,0" Appearance="Secondary" FontSize="11" Text="{Binding Id}" />
+                                                <ui:TextBlock Margin="0,1,0,0" Appearance="Secondary" FontSize="11" Text="{Binding Summary}" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                                <Grid Margin="0,6,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="6" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0" Text="{Binding Composition.NewAnalogConfigName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Name for the next draft analogue configuration." />
+                                    <ui:Button Grid.Column="2" Content="New config" Command="{Binding Composition.NewAnalogConfigCommand}" />
+                                </Grid>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <ui:TextBlock Style="{StaticResource FieldLabel}" Text="{Binding Composition.AnalogEditorTitle}" />
+                                <StackPanel Margin="0,4,0,0" Visibility="{Binding Composition.HasSelectedAnalogConfig, Converter={StaticResource BoolToVisibility}}">
+                                    <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Configuration name" />
+                                    <TextBox Margin="0,2,0,0" Text="{Binding Composition.SelectedAnalogConfig.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                    <Grid Margin="0,8,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Left stick radial deadzone" />
+                                            <TextBox Margin="0,2,0,0" Text="{Binding Composition.SelectedAnalogConfig.LeftDeadzoneText, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Left stick radial anti-deadzone" />
+                                            <TextBox Margin="0,2,0,0" Text="{Binding Composition.SelectedAnalogConfig.LeftAntiDeadzoneText, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="4">
+                                            <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Left trigger threshold" />
+                                            <TextBox Margin="0,2,0,0" Text="{Binding Composition.SelectedAnalogConfig.LeftTriggerThresholdText, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <Grid Margin="0,8,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Right stick radial deadzone" />
+                                            <TextBox Margin="0,2,0,0" Text="{Binding Composition.SelectedAnalogConfig.RightDeadzoneText, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Right stick radial anti-deadzone" />
+                                            <TextBox Margin="0,2,0,0" Text="{Binding Composition.SelectedAnalogConfig.RightAntiDeadzoneText, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="4">
+                                            <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Right trigger threshold" />
+                                            <TextBox Margin="0,2,0,0" Text="{Binding Composition.SelectedAnalogConfig.RightTriggerThresholdText, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <StackPanel Margin="0,8,0,0" Orientation="Horizontal">
+                                        <ui:Button Margin="0,0,6,0" Content="Save config" Command="{Binding Composition.SaveAnalogConfigCommand}" />
+                                        <ui:Button Margin="0,0,6,0" Appearance="Secondary" Content="Capture from active profile" Command="{Binding Composition.CaptureAnalogConfigCommand}" ToolTip="Copies the active profile's inline software calibration into this draft." />
+                                        <ui:Button Appearance="Secondary" Content="Remove" Command="{Binding Composition.RemoveAnalogConfigCommand}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- Resolved preview and diagnostics -->
+                        <ui:TextBlock Margin="0,14,0,0" FontSize="14" FontWeight="SemiBold" Text="Resolved composition preview" />
+                        <ui:TextBlock Margin="0,2,0,0" FontSize="12" TextWrapping="Wrap" Text="{Binding Composition.PreviewSummary}" />
+                        <Grid Margin="0,4,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="14" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Inheritance chain" />
+                                <ui:TextBlock Margin="0,2,0,0" FontSize="11.5" TextWrapping="Wrap" Text="{Binding Composition.ResolvedChainText}" />
+                                <ui:TextBlock Margin="0,8,0,0" Style="{StaticResource FieldLabel}" Text="Resolved mappings" />
+                                <ScrollViewer Margin="0,4,0,0" MaxHeight="130" VerticalScrollBarVisibility="Auto">
+                                    <ItemsControl ItemsSource="{Binding Composition.PreviewMappings}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <ui:TextBlock Margin="0,0,0,3" FontSize="11.5" TextWrapping="Wrap" Text="{Binding}" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Applied analogue calibration" />
+                                <ui:TextBlock Margin="0,2,0,0" FontSize="11.5" TextWrapping="Wrap" Text="{Binding Composition.ResolvedAnalogText}" />
+                                <ui:TextBlock Margin="0,8,0,0" Style="{StaticResource FieldLabel}" Text="Diagnostics (errors fall back runtime to authored profile)" />
+                                <ScrollViewer Margin="0,4,0,0" MaxHeight="130" VerticalScrollBarVisibility="Auto">
+                                    <ItemsControl ItemsSource="{Binding Composition.PreviewDiagnostics}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <ui:TextBlock Margin="0,0,0,3" FontSize="11.5" TextWrapping="Wrap" Foreground="{DynamicResource SystemFillColorCautionBrush}" Text="{Binding}" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                                <ui:TextBlock Appearance="Secondary" FontSize="11.5" Text="No composition diagnostics." Visibility="{Binding Composition.HasPreviewDiagnostics, Converter={StaticResource InverseBoolToVisibility}}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- File exchange and backup -->
+                        <ui:TextBlock Margin="0,14,0,0" FontSize="14" FontWeight="SemiBold" Text="Composition file exchange" />
+                        <Grid Margin="0,4,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="6" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="6" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="6" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox Grid.Column="0" Text="{Binding Composition.CompositionFilePath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Path of the versioned composition exchange JSON file. Legacy mapping_profiles.json documents can also be imported." />
+                            <ui:Button Grid.Column="2" Content="Export" Command="{Binding Composition.ExportCompositionCommand}" ToolTip="Write profiles, groups, analogue configs and slot state." />
+                            <ui:Button Grid.Column="4" Content="Compare" Command="{Binding Composition.CompareCompositionCommand}" ToolTip="List differences between the current document and the file without changing state." />
+                            <ui:Button Grid.Column="6" Appearance="Secondary" Content="Import" Command="{Binding Composition.ImportCompositionCommand}" ToolTip="Validate and merge a composition file or legacy mapping document, apply slot state and persist." />
+                            <ui:Button Grid.Column="8" Appearance="Secondary" Content="Backup profiles" Command="{Binding Composition.BackupMappingProfilesCommand}" ToolTip="Copy mapping_profiles.json to its .bak backup path." />
+                        </Grid>
+                        <ui:TextBlock Margin="0,6,0,0" Appearance="Secondary" FontSize="11.5" TextWrapping="Wrap" Text="{Binding Composition.StatusMessage}" />
+                    </StackPanel>
+                </Border>
             </StackPanel>
         </ScrollViewer>
     </Grid>

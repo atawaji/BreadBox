@@ -21,11 +21,18 @@ public sealed class MappingProfileStoreDocument
 
     /// <summary>Maps a virtual controller slot number (1-4) to a <see cref="MappingProfile.ProfileId"/>.</summary>
     public Dictionary<uint, string> SlotProfiles { get; set; } = new();
+
+    /// <summary>Reusable mapping groups available to profiles through <see cref="MappingProfile.MappingGroupIds"/>.</summary>
+    public List<MappingGroup> MappingGroups { get; set; } = new();
+
+    /// <summary>Reusable analogue configurations available to profiles through <see cref="MappingProfile.AnalogConfigId"/>.</summary>
+    public List<AnalogConfigDefinition> AnalogConfigs { get; set; } = new();
 }
 
 /// <summary>
 /// Persists visual <see cref="MappingProfile"/> definitions as a human-readable JSON file
-/// in the Bread data directory.
+/// in the Bread data directory. Saves are atomic and keep the previous file as a
+/// <c>.bak</c> backup; a corrupt main file is recovered from a valid backup on load.
 /// </summary>
 public sealed class MappingProfileStore
 {
@@ -35,11 +42,13 @@ public sealed class MappingProfileStore
     /// Current persisted mapping schema. Version 2 added per-mapping priority; version 3
     /// added analogue calibration, response curves, source arbitration and mouse-to-stick
     /// configuration; version 4 added the selected editing slot, per-slot profile assignment
-    /// and the mouse model layout correction layer; version 5 adds mapping contexts (layers)
-    /// with modifier, toggle and documented application-state activation. Older files migrate
-    /// on load with safe defaults (no contexts).
+    /// and the mouse model layout correction layer; version 5 added mapping contexts (layers)
+    /// with modifier, toggle and documented application-state activation; version 6 adds
+    /// reusable mapping groups, reusable analogue configurations and per-profile parent,
+    /// group and analogue configuration references. Older files migrate on load with safe
+    /// defaults (no contexts, no libraries, no inheritance).
     /// </summary>
-    public const int CurrentSchemaVersion = 5;
+    public const int CurrentSchemaVersion = 6;
 
     private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
 
@@ -51,24 +60,55 @@ public sealed class MappingProfileStore
 
     public string FilePath { get; }
 
+    /// <summary>Gets the backup path used by <see cref="SaveDocument"/> and recovery.</summary>
+    public static string GetBackupPath(string path) => path + ".bak";
+
+    /// <summary>Gets whether the last <see cref="LoadDocument"/> recovered from the backup file.</summary>
+    public bool LastLoadRecoveredFromBackup { get; private set; }
+
     /// <summary>
     /// Loads all profiles from <see cref="FilePath"/>. A missing file yields an empty list.
     /// </summary>
     public IReadOnlyList<MappingProfile> Load() => LoadDocument().Profiles;
 
     /// <summary>
-    /// Loads the full document (profiles, selected slot and slot assignments). A missing file
-    /// yields an empty document at the current schema version.
+    /// Loads the full document (profiles, selected slot, slot assignments and composition
+    /// libraries). A missing file yields an empty document at the current schema version.
+    /// A corrupt main file is recovered from a valid <c>.bak</c> backup.
     /// </summary>
     public MappingProfileStoreDocument LoadDocument()
     {
+        LastLoadRecoveredFromBackup = false;
         if (!File.Exists(FilePath))
         {
             return new MappingProfileStoreDocument();
         }
 
-        var json = File.ReadAllText(FilePath);
-        return FromJsonDocument(json);
+        try
+        {
+            return ParseStoredDocument(File.ReadAllText(FilePath));
+        }
+        catch (Exception mainError) when (mainError is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+        {
+            var backupPath = GetBackupPath(FilePath);
+            if (!File.Exists(backupPath))
+            {
+                throw;
+            }
+
+            try
+            {
+                var recovered = ParseStoredDocument(File.ReadAllText(backupPath));
+                LastLoadRecoveredFromBackup = true;
+                return recovered;
+            }
+            catch (Exception backupError) when (backupError is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+            {
+                throw new InvalidOperationException(
+                    $"Mapping profiles file is unreadable and the backup is invalid: {mainError.Message}",
+                    new AggregateException(mainError, backupError));
+            }
+        }
     }
 
     /// <summary>
@@ -85,22 +125,121 @@ public sealed class MappingProfileStore
     }
 
     /// <summary>
-    /// Saves the full document to <see cref="FilePath"/> using an atomic temp-file replace.
+    /// Saves the full document to <see cref="FilePath"/> using an atomic temp-file replace and
+    /// keeps the previous file as a <c>.bak</c> backup.
     /// </summary>
     public void SaveDocument(MappingProfileStoreDocument document)
     {
         ArgumentNullException.ThrowIfNull(document);
 
-        var directory = Path.GetDirectoryName(Path.GetFullPath(FilePath));
+        var fullPath = Path.GetFullPath(FilePath);
+        var directory = Path.GetDirectoryName(fullPath);
         if (!string.IsNullOrEmpty(directory))
         {
             Directory.CreateDirectory(directory);
         }
 
         var json = ToJson(document);
-        var tempPath = FilePath + ".tmp";
-        File.WriteAllText(tempPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        File.Move(tempPath, FilePath, overwrite: true);
+        if (File.Exists(fullPath))
+        {
+            TryCreateBackupCore(fullPath, GetBackupPath(fullPath));
+        }
+
+        var tempPath = fullPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)))
+            {
+                writer.Write(json);
+                writer.Flush();
+                stream.Flush(flushToDisk: true);
+            }
+
+            File.Move(tempPath, fullPath, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+            {
+                File.Delete(tempPath);
+            }
+        }
+    }
+
+    /// <summary>Copies the current main file to the <c>.bak</c> backup path when it exists.</summary>
+    public bool TryCreateBackup() => TryCreateBackupCore(FilePath, GetBackupPath(FilePath));
+
+    /// <summary>Attempts to parse the backup as a recovery document.</summary>
+    public bool TryLoadBackup(out MappingProfileStoreDocument? document)
+    {
+        document = null;
+        var backupPath = GetBackupPath(FilePath);
+        if (!File.Exists(backupPath))
+        {
+            return false;
+        }
+
+        try
+        {
+            document = ParseStoredDocument(File.ReadAllText(backupPath));
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+        {
+            document = null;
+            return false;
+        }
+    }
+
+    private bool TryCreateBackupCore(string sourcePath, string backupPath)
+    {
+        if (!File.Exists(sourcePath))
+        {
+            return false;
+        }
+
+        var backupDirectory = Path.GetDirectoryName(Path.GetFullPath(backupPath));
+        if (!string.IsNullOrEmpty(backupDirectory))
+        {
+            Directory.CreateDirectory(backupDirectory);
+        }
+
+        var tempPath = backupPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.Copy(sourcePath, tempPath, overwrite: true);
+            File.Move(tempPath, backupPath, overwrite: true);
+            return true;
+        }
+        catch (IOException)
+        {
+            if (File.Exists(tempPath))
+            {
+                File.Delete(tempPath);
+            }
+
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            if (File.Exists(tempPath))
+            {
+                File.Delete(tempPath);
+            }
+
+            return false;
+        }
+    }
+
+    private static MappingProfileStoreDocument ParseStoredDocument(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            throw new InvalidDataException("Mapping profile file is empty.");
+        }
+
+        return FromJsonDocument(json);
     }
 
     public static string ToJson(IEnumerable<MappingProfile> profiles)
@@ -122,6 +261,12 @@ public sealed class MappingProfileStore
             SelectedSlot = document.SelectedSlot,
             SlotProfiles = document.SlotProfiles is { Count: > 0 }
                 ? document.SlotProfiles.ToDictionary(pair => pair.Key, pair => pair.Value)
+                : null,
+            MappingGroups = document.MappingGroups is { Count: > 0 }
+                ? document.MappingGroups.Select(MappingGroupDto.FromModel).ToList()
+                : null,
+            AnalogConfigs = document.AnalogConfigs is { Count: > 0 }
+                ? document.AnalogConfigs.Select(AnalogConfigDto.FromModel).ToList()
                 : null,
             Profiles = document.Profiles.Select(MappingProfileDto.FromModel).ToList(),
         };
@@ -149,7 +294,10 @@ public sealed class MappingProfileStore
                 "Update Bread or restore a backup of the file.");
         }
 
-        var profiles = dto.Profiles.Select(profile => profile.ToModel(documentSchema)).ToList();
+        var profiles = (dto.Profiles ?? new List<MappingProfileDto>())
+            .Where(profile => profile is not null)
+            .Select(profile => profile.ToModel(documentSchema))
+            .ToList();
         var document = new MappingProfileStoreDocument
         {
             SchemaVersion = CurrentSchemaVersion,
@@ -175,10 +323,35 @@ public sealed class MappingProfileStore
             }
         }
 
+        if (documentSchema >= 6)
+        {
+            if (dto.MappingGroups is not null)
+            {
+                foreach (var group in dto.MappingGroups)
+                {
+                    if (group is not null)
+                    {
+                        document.MappingGroups.Add(group.ToModel(documentSchema));
+                    }
+                }
+            }
+
+            if (dto.AnalogConfigs is not null)
+            {
+                foreach (var config in dto.AnalogConfigs)
+                {
+                    if (config is not null)
+                    {
+                        document.AnalogConfigs.Add(config.ToModel());
+                    }
+                }
+            }
+        }
+
         return document;
     }
 
-    private static JsonSerializerOptions CreateJsonOptions()
+    internal static JsonSerializerOptions CreateJsonOptions()
     {
         var options = new JsonSerializerOptions
         {
@@ -201,10 +374,64 @@ public sealed class MappingProfileStore
 
         public Dictionary<uint, string>? SlotProfiles { get; set; }
 
+        public List<MappingGroupDto>? MappingGroups { get; set; }
+
+        public List<AnalogConfigDto>? AnalogConfigs { get; set; }
+
         public List<MappingProfileDto> Profiles { get; set; } = new();
     }
 
-    private sealed class MappingProfileDto
+    internal sealed class MappingGroupDto
+    {
+        public string Id { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public List<InputMappingDto>? Mappings { get; set; }
+
+        public static MappingGroupDto FromModel(MappingGroup group) => new()
+        {
+            Id = group.Id,
+            Name = group.Name,
+            Mappings = group.Mappings is { Count: > 0 }
+                ? group.Mappings.Where(mapping => mapping is not null).Select(InputMappingDto.FromModel).ToList()
+                : null,
+        };
+
+        public MappingGroup ToModel(int documentSchema)
+        {
+            var migrateFromLegacy = documentSchema < CurrentSchemaVersion;
+            return new MappingGroup
+            {
+                Id = Id ?? string.Empty,
+                Name = Name ?? string.Empty,
+                Mappings = Mappings?.Where(mapping => mapping is not null)
+                    .Select(mapping => mapping.ToModel(migrateFromLegacy))
+                    .ToList() ?? new List<InputMapping>(),
+            };
+        }
+    }
+
+    internal sealed class AnalogConfigDto
+    {
+        public string Id { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public AnalogCalibrationProfileDto? Calibration { get; set; }
+
+        public static AnalogConfigDto FromModel(AnalogConfigDefinition config) => new()
+        {
+            Id = config.Id,
+            Name = config.Name,
+            Calibration = AnalogCalibrationProfileDto.FromModel(config.Calibration ?? new AnalogCalibrationProfile()),
+        };
+
+        public AnalogConfigDefinition ToModel() => new()
+        {
+            Id = Id ?? string.Empty,
+            Name = Name ?? string.Empty,
+            Calibration = Calibration?.ToModel() ?? new AnalogCalibrationProfile(),
+        };
+    }
+
+    internal sealed class MappingProfileDto
     {
         public string ProfileId { get; set; } = "default";
         public string Name { get; set; } = "Default Profile";
@@ -222,6 +449,9 @@ public sealed class MappingProfileStore
         public Dictionary<string, AnalogCalibrationProfileDto>? BackendAnalogCalibrations { get; set; }
         public MouseLayoutDto? MouseLayout { get; set; }
         public List<MappingContextDto>? Contexts { get; set; }
+        public string? ParentProfileId { get; set; }
+        public List<string>? MappingGroupIds { get; set; }
+        public string? AnalogConfigId { get; set; }
 
         public static MappingProfileDto FromModel(MappingProfile profile)
         {
@@ -249,6 +479,11 @@ public sealed class MappingProfileStore
                 Contexts = profile.Contexts is { Count: > 0 }
                     ? profile.Contexts.Select(MappingContextDto.FromModel).ToList()
                     : null,
+                ParentProfileId = string.IsNullOrWhiteSpace(profile.ParentProfileId) ? null : profile.ParentProfileId,
+                MappingGroupIds = profile.MappingGroupIds is { Count: > 0 }
+                    ? profile.MappingGroupIds.Where(id => id is not null).ToList()
+                    : null,
+                AnalogConfigId = string.IsNullOrWhiteSpace(profile.AnalogConfigId) ? null : profile.AnalogConfigId,
             };
         }
 
@@ -312,11 +547,19 @@ public sealed class MappingProfileStore
                 }
             }
 
+            // Version 6 composition references; absent in older files means no inheritance or libraries.
+            if (documentSchema >= 6)
+            {
+                profile.ParentProfileId = string.IsNullOrWhiteSpace(ParentProfileId) ? null : ParentProfileId;
+                profile.MappingGroupIds = MappingGroupIds?.Where(id => id is not null).ToList() ?? new List<string>();
+                profile.AnalogConfigId = string.IsNullOrWhiteSpace(AnalogConfigId) ? null : AnalogConfigId;
+            }
+
             return profile;
         }
     }
 
-    private sealed class MappingContextDto
+    internal sealed class MappingContextDto
     {
         public string Id { get; set; } = string.Empty;
         public string Name { get; set; } = string.Empty;
@@ -352,7 +595,7 @@ public sealed class MappingProfileStore
         };
     }
 
-    private sealed class InputMappingDto
+    internal sealed class InputMappingDto
     {
         public string MappingId { get; set; } = string.Empty;
         public MappingDirection Direction { get; set; }
