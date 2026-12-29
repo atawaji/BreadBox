@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Bread.Core.Analog;
+using Bread.Core.Domain;
 
 /// <summary>
 /// The persisted mapping document: every mapping profile plus the editing-target state that
@@ -33,11 +34,12 @@ public sealed class MappingProfileStore
     /// <summary>
     /// Current persisted mapping schema. Version 2 added per-mapping priority; version 3
     /// added analogue calibration, response curves, source arbitration and mouse-to-stick
-    /// configuration; version 4 adds the selected editing slot, per-slot profile assignment
-    /// and the mouse model layout correction layer. Older files migrate on load with safe
-    /// defaults.
+    /// configuration; version 4 added the selected editing slot, per-slot profile assignment
+    /// and the mouse model layout correction layer; version 5 adds mapping contexts (layers)
+    /// with modifier, toggle and documented application-state activation. Older files migrate
+    /// on load with safe defaults (no contexts).
     /// </summary>
-    public const int CurrentSchemaVersion = 4;
+    public const int CurrentSchemaVersion = 5;
 
     private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
 
@@ -219,6 +221,7 @@ public sealed class MappingProfileStore
         public Dictionary<string, MouseStickOptionsDto>? GameMouseStickProfiles { get; set; }
         public Dictionary<string, AnalogCalibrationProfileDto>? BackendAnalogCalibrations { get; set; }
         public MouseLayoutDto? MouseLayout { get; set; }
+        public List<MappingContextDto>? Contexts { get; set; }
 
         public static MappingProfileDto FromModel(MappingProfile profile)
         {
@@ -243,6 +246,9 @@ public sealed class MappingProfileStore
                     ? null
                     : backendCalibrations.ToDictionary(pair => pair.Key, pair => AnalogCalibrationProfileDto.FromModel(pair.Value)),
                 MouseLayout = MouseLayoutDto.FromModel(profile.MouseLayout),
+                Contexts = profile.Contexts is { Count: > 0 }
+                    ? profile.Contexts.Select(MappingContextDto.FromModel).ToList()
+                    : null,
             };
         }
 
@@ -294,8 +300,56 @@ public sealed class MappingProfileStore
             // Version 4 mouse layout correction layer; absent in older files means defaults.
             profile.MouseLayout = MouseLayout?.ToModel() ?? new MouseLayoutProfile();
 
+            // Version 5 mapping contexts; absent in older files means base mappings only.
+            if (Contexts is not null)
+            {
+                foreach (var context in Contexts)
+                {
+                    if (context is not null)
+                    {
+                        profile.Contexts.Add(context.ToModel());
+                    }
+                }
+            }
+
             return profile;
         }
+    }
+
+    private sealed class MappingContextDto
+    {
+        public string Id { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public int Priority { get; set; }
+        public bool Enabled { get; set; } = true;
+        public MappingContextActivationKind Activation { get; set; } = MappingContextActivationKind.ModifiersHeld;
+        public List<InputKey>? Modifiers { get; set; }
+        public MappingApplicationStates RequiredStates { get; set; } = MappingApplicationStates.EmulationRunning;
+        public List<InputMappingDto>? Mappings { get; set; }
+
+        public static MappingContextDto FromModel(MappingContext context) => new()
+        {
+            Id = context.Id,
+            Name = context.Name,
+            Priority = context.Priority,
+            Enabled = context.Enabled,
+            Activation = context.Activation,
+            Modifiers = context.Modifiers.Count == 0 ? null : context.Modifiers.ToList(),
+            RequiredStates = context.RequiredStates,
+            Mappings = context.Mappings.Count == 0 ? null : context.Mappings.Select(InputMappingDto.FromModel).ToList(),
+        };
+
+        public MappingContext ToModel() => new()
+        {
+            Id = Id ?? string.Empty,
+            Name = Name ?? string.Empty,
+            Priority = Priority,
+            Enabled = Enabled,
+            Activation = Activation,
+            Modifiers = Modifiers?.ToList() ?? new List<InputKey>(),
+            RequiredStates = RequiredStates,
+            Mappings = Mappings?.Select(mapping => mapping.ToModel(false)).ToList() ?? new List<InputMapping>(),
+        };
     }
 
     private sealed class InputMappingDto

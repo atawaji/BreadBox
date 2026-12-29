@@ -40,6 +40,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
     private readonly MappingProfileStore _mappingProfileStore;
     private readonly MappingExecutor _mappingExecutor;
     private readonly AnalogControlRuntime _analogRuntime;
+    private readonly MappingContextController _contextController;
     private readonly List<MappingProfile> _mappingProfiles;
     private readonly Dictionary<uint, string> _slotMappingProfiles = new();
     private readonly object _sync = new();
@@ -54,6 +55,9 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
     private Preset? _activeProfilePreset;
     private ITimer? _profileTimer;
     private ITimer? _analogTimer;
+    private MappingContextResolution _contextResolution = MappingContextResolution.CreateBase(Array.Empty<InputMapping>());
+    private string _contextSignature = string.Empty;
+    private bool _isApplicationFocused = true;
     private string? _lastPresetError;
     private string? _lastProfileError;
     private bool _disposed;
@@ -163,6 +167,9 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         _analogRuntime = new AnalogControlRuntime(
             activeMapping,
             backendId: _xinputBus is HidMaestroBus ? "hidmaestro" : null);
+        _contextController = new MappingContextController(activeMapping);
+        _contextResolution = _contextController.Cancel();
+        _contextSignature = BuildContextSignature(_contextResolution);
 
         _inputManager = new InputManager(monitor, loggerFactory?.CreateLogger<InputManager>());
         InputManager = _inputManager;
@@ -461,6 +468,120 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
 
     /// <summary>Gets the runtime executor that applies the active mapping profile.</summary>
     public MappingExecutor MappingExecutor => _mappingExecutor;
+
+    /// <summary>Gets the latest resolved mapping context for the active profile.</summary>
+    public MappingContextResolution ActiveMappingContext
+    {
+        get
+        {
+            lock (_mappingSync)
+            {
+                return _contextResolution;
+            }
+        }
+    }
+
+    /// <summary>Gets the id of the active mapping context (<c>base</c> when no layer is active).</summary>
+    public string ActiveMappingContextId => ActiveMappingContext.ActiveContextId;
+
+    /// <summary>Gets the effective mappings for the active context (base or layered).</summary>
+    public IReadOnlyList<InputMapping> EffectiveMappings => ActiveMappingContext.EffectiveMappings;
+
+    /// <summary>Gets whether the desktop window currently has focus.</summary>
+    public bool IsApplicationFocused
+    {
+        get
+        {
+            lock (_mappingSync)
+            {
+                return _isApplicationFocused;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Updates the documented focus state. Losing focus clears toggle contexts and restores the
+    /// base context immediately so no layer stays latched while the app is in the background.
+    /// </summary>
+    public void SetApplicationFocused(bool focused)
+    {
+        ThrowIfDisposed();
+        bool changed;
+        lock (_mappingSync)
+        {
+            changed = _isApplicationFocused != focused;
+            _isApplicationFocused = focused;
+            if (!focused)
+            {
+                changed |= ApplyContextResolutionLocked(_contextController.Cancel());
+            }
+        }
+
+        if (changed)
+        {
+            if (!focused && EmulationManager.IsEmulationStarted)
+            {
+                ApplyMappings(InputStateStore.CreateSnapshot());
+            }
+
+            OnPropertyChanged(nameof(IsApplicationFocused));
+            OnPropertyChanged(nameof(ActiveMappingContext));
+            OnPropertyChanged(nameof(ActiveMappingContextId));
+            OnPropertyChanged(nameof(EffectiveMappings));
+        }
+    }
+
+    /// <summary>
+    /// Explicitly cancels the active mapping context (clears toggles) and restores the base
+    /// mappings. Releases stale outputs on the next evaluation while emulation is running.
+    /// </summary>
+    public void CancelMappingContext()
+    {
+        ThrowIfDisposed();
+        bool changed;
+        lock (_mappingSync)
+        {
+            changed = ApplyContextResolutionLocked(_contextController.Cancel());
+        }
+
+        if (changed)
+        {
+            if (EmulationManager.IsEmulationStarted)
+            {
+                ApplyMappings(InputStateStore.CreateSnapshot());
+            }
+
+            NotifyContextChanged();
+        }
+    }
+
+    private bool ApplyContextResolutionLocked(MappingContextResolution resolution)
+    {
+        var signature = BuildContextSignature(resolution);
+        if (string.Equals(signature, _contextSignature, StringComparison.Ordinal))
+        {
+            _contextResolution = resolution;
+            return false;
+        }
+
+        _contextResolution = resolution;
+        _contextSignature = signature;
+        _mappingExecutor.ApplyContext(resolution);
+        return true;
+    }
+
+    private static string BuildContextSignature(MappingContextResolution resolution) =>
+        string.Join("|", resolution.ActiveContextIds)
+        + ":"
+        + string.Join(",", resolution.EffectiveMappings.Select(mapping => mapping.MappingId));
+
+    private void NotifyContextChanged()
+    {
+        OnPropertyChanged(nameof(ActiveMappingContext));
+        OnPropertyChanged(nameof(ActiveMappingContextId));
+        OnPropertyChanged(nameof(EffectiveMappings));
+        RaiseStateChanged();
+    }
 
     /// <summary>
     /// Gets the single analogue pipeline for the mapped controller slot. It arbitrates
@@ -1064,6 +1185,8 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         if (EmulationManager.IsEmulationStarted)
         {
             CancelAnalogAndCenter();
+            // Game-profile state is a documented context activation input; re-evaluate now.
+            ApplyMappings(InputStateStore.CreateSnapshot());
         }
 
         OnPropertyChanged(nameof(ActiveGameProfile));
@@ -1194,6 +1317,8 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         if (EmulationManager.IsEmulationStarted)
         {
             CancelAnalogAndCenter();
+            // Game-profile state is a documented context activation input; re-evaluate now.
+            ApplyMappings(InputStateStore.CreateSnapshot());
         }
 
         OnPropertyChanged(nameof(ActiveGameProfile));
@@ -1721,6 +1846,8 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                     }
 
                     ResetAnalogLocked(slot);
+                    _contextResolution = _contextController.Cancel();
+                    _contextSignature = BuildContextSignature(_contextResolution);
                 }
             }
             catch (Exception exception)
@@ -1730,6 +1857,10 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         }
 
         OnPropertyChanged(nameof(IsEmulationStarted));
+        if (!EmulationManager.IsEmulationStarted)
+        {
+            NotifyContextChanged();
+        }
         RaiseStateChanged();
     }
 
@@ -2143,6 +2274,25 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                     _lastAnalogTimestamp);
                 timestamp = FlushPendingMouseLocked(timestamp);
                 SyncCircularProfileLocked(slot);
+                var heldKeys = ExtractHeldKeys(snapshot);
+                var states = MappingApplicationStates.None;
+                if (EmulationManager.IsEmulationStarted)
+                {
+                    states |= MappingApplicationStates.EmulationRunning;
+                }
+
+                if (InputManager.IsRunning)
+                {
+                    states |= MappingApplicationStates.CaptureRunning;
+                }
+
+                if (_activeGameProfile is not null)
+                {
+                    states |= MappingApplicationStates.GameProfileActive;
+                }
+
+                var resolution = _contextController.Update(heldKeys, states, _isApplicationFocused);
+                var contextChanged = ApplyContextResolutionLocked(resolution);
                 var slotSnapshot = FilterSnapshotForSlot(slot, snapshot);
                 _mappingExecutor.Apply(
                     slotSnapshot,
@@ -2153,12 +2303,55 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                     fullRotationSink: _analogRuntime,
                     timestampTicks: timestamp);
                 PublishAnalogLocked(slot, timestamp);
+                if (contextChanged)
+                {
+                    NotifyContextChanged();
+                }
             }
         }
         catch (Exception exception)
         {
             _logger?.LogDebug(exception, "Applying visual mapping failed");
         }
+    }
+
+    private static HashSet<InputKey> ExtractHeldKeys(InputSnapshot snapshot)
+    {
+        var held = new HashSet<InputKey>();
+        foreach (var pair in snapshot.KeyboardState)
+        {
+            if (!pair.Value.IsPressed)
+            {
+                continue;
+            }
+
+            if (TryParseKeySemantic(pair.Key.SemanticId, out var semanticKey))
+            {
+                held.Add(semanticKey);
+            }
+            else if (pair.Key.NativeCode is >= 1 and <= ushort.MaxValue)
+            {
+                var native = (InputKey)(ushort)pair.Key.NativeCode;
+                if (Enum.IsDefined(native))
+                {
+                    held.Add(native);
+                }
+            }
+        }
+
+        return held;
+    }
+
+    private static bool TryParseKeySemantic(string? semanticId, out InputKey key)
+    {
+        key = InputKey.None;
+        const string prefix = "Key.";
+        if (string.IsNullOrEmpty(semanticId) || !semanticId.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return Enum.TryParse(semanticId[prefix.Length..], ignoreCase: true, out key) && key != InputKey.None;
     }
 
     private MappingProfileStoreDocument LoadMappingProfilesDocumentCore()
@@ -2205,6 +2398,9 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         if (!ReferenceEquals(previousProfile, newProfile))
         {
             _mappingExecutor.SetProfile(newProfile);
+            _contextController.SetProfile(newProfile);
+            _contextResolution = _contextController.Cancel();
+            _contextSignature = BuildContextSignature(_contextResolution);
             _analogRuntime.SetProfile(newProfile);
             _analogRuntime.SetGameKey(_activeGameProfile?.Name);
         }
@@ -2247,6 +2443,11 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         {
             OnPropertyChanged(nameof(IsInputRunning));
             RaiseStateChanged();
+            if (EmulationManager.IsEmulationStarted && !_disposed)
+            {
+                // Capture state is a documented context activation input; re-evaluate now.
+                ApplyMappings(InputStateStore.CreateSnapshot());
+            }
         }
         else if (e.PropertyName is nameof(IInputManager.Keyboards) or nameof(IInputManager.Mice))
         {

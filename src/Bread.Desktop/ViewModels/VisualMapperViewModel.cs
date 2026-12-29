@@ -123,6 +123,14 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
     private BindingRowViewModel? _selectedBindingRow;
     private bool _suppressBindingSelection;
 
+    // Mapping contexts (layers inside the active profile)
+    private readonly ObservableCollection<MappingContextRowViewModel> _contexts = new();
+    private readonly ObservableCollection<string> _effectiveMappingRows = new();
+    private readonly ObservableCollection<string> _contextDiagnostics = new();
+    private MappingContextRowViewModel? _selectedContext;
+    private InputKey? _selectedContextSourceKey;
+    private ContextTargetOption? _selectedContextTargetOption;
+
     public VisualMapperViewModel(
         BreadHost host,
         StatusReporter setStatus,
@@ -182,6 +190,15 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         PasteBindingsCommand = new RelayCommand(PasteBindings, () => _clipboard.Count > 0);
         ResetMouseLayoutCommand = new RelayCommand(ResetMouseLayout);
         SelectBindingRowCommand = new RelayCommand<BindingRowViewModel>(row => SelectBindingRow(row));
+        AddContextCommand = new RelayCommand(AddContext);
+        RemoveContextCommand = new RelayCommand(RemoveSelectedContext, () => _selectedContext is not null);
+        AddContextMappingCommand = new RelayCommand(AddContextMapping, CanAddContextMapping);
+        CancelContextCommand = new RelayCommand(CancelActiveContext);
+        _selectedContextSourceKey = ContextSourceKeyOptions.FirstOrDefault(key => key == InputKey.A);
+        if (_selectedContextSourceKey is null || _selectedContextSourceKey == InputKey.None)
+        {
+            _selectedContextSourceKey = ContextSourceKeyOptions.FirstOrDefault();
+        }
 
         // Subscribe to live input
         _host.InputManager.InputActivity += OnInputActivity;
@@ -199,6 +216,8 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         BuildMouseLayoutRows();
         RefreshTargetOptions();
         RefreshAfterProfileMutation(rebuildLayoutRows: false);
+        RebuildContexts();
+        RefreshHostContextState();
         RefreshCircularPresets();
         _savedSignature = ComputeProfileSignature();
         _discardState = CaptureDiscardState();
@@ -903,6 +922,90 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
 
     public bool CanPaste => _clipboard.Count > 0;
 
+    // Mapping contexts
+    public ObservableCollection<MappingContextRowViewModel> Contexts => _contexts;
+
+    public MappingContextRowViewModel? SelectedContext
+    {
+        get => _selectedContext;
+        set
+        {
+            if (SetProperty(ref _selectedContext, value))
+            {
+                RaiseContextCommandStates();
+            }
+        }
+    }
+
+    public IReadOnlyList<InputKey> ContextSourceKeyOptions { get; } =
+        Enum.GetValues<InputKey>().Where(key => key != InputKey.None && Enum.IsDefined(key)).Distinct().ToList();
+
+    public IReadOnlyList<ContextActivationOption> ContextActivationOptions { get; } = new[]
+    {
+        new ContextActivationOption("Hold modifiers", MappingContextActivationKind.ModifiersHeld),
+        new ContextActivationOption("Toggle on chord", MappingContextActivationKind.Toggle),
+        new ContextActivationOption("Application state", MappingContextActivationKind.ApplicationState),
+    };
+
+    public ObservableCollection<ContextTargetOption> ContextTargetOptions { get; } = new();
+
+    public InputKey? SelectedContextSourceKey
+    {
+        get => _selectedContextSourceKey;
+        set
+        {
+            if (SetProperty(ref _selectedContextSourceKey, value))
+            {
+                AddContextMappingCommand?.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public ContextTargetOption? SelectedContextTargetOption
+    {
+        get => _selectedContextTargetOption;
+        set
+        {
+            if (SetProperty(ref _selectedContextTargetOption, value))
+            {
+                AddContextMappingCommand?.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public ObservableCollection<string> EffectiveMappingRows => _effectiveMappingRows;
+
+    public ObservableCollection<string> ContextDiagnostics => _contextDiagnostics;
+
+    public bool IsContextLayerActive => !_host.ActiveMappingContext.IsBaseContext;
+
+    public string ActiveContextLabel
+    {
+        get
+        {
+            var resolution = _host.ActiveMappingContext;
+            return resolution.IsBaseContext
+                ? "Base"
+                : $"{resolution.ActiveContextName} ({string.Join(" + ", resolution.ActiveContextIds)})";
+        }
+    }
+
+    public string EffectiveMappingSummary => _host.EffectiveMappings.Count switch
+    {
+        0 => "0 effective mappings",
+        1 => "1 effective mapping",
+        var count => $"{count} effective mappings",
+    };
+
+    public string ContextsSummary => _contexts.Count switch
+    {
+        0 => "No contexts",
+        1 => "1 context",
+        var count => $"{count} contexts",
+    };
+
+    public bool HasContextDiagnostics => _contextDiagnostics.Count > 0;
+
     // Commands
     public RelayCommand<InputKey> SelectKeyCommand { get; }
     public RelayCommand<string> SelectControlCommand { get; }
@@ -925,6 +1028,10 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
     public RelayCommand PasteBindingsCommand { get; }
     public RelayCommand ResetMouseLayoutCommand { get; }
     public RelayCommand<BindingRowViewModel> SelectBindingRowCommand { get; }
+    public RelayCommand AddContextCommand { get; }
+    public RelayCommand RemoveContextCommand { get; }
+    public RelayCommand AddContextMappingCommand { get; }
+    public RelayCommand CancelContextCommand { get; }
 
     // Layout selection
     public void SelectKeyboardLayout(KeyboardLayoutDefinition layout)
@@ -1664,12 +1771,14 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
 
     private sealed record ProfileDiscardState(
         IReadOnlyList<InputMapping> Mappings,
+        IReadOnlyList<MappingContext> Contexts,
         MouseLayoutProfile MouseLayout,
         string KeyboardLayoutId,
         string ControllerVisualLayoutId);
 
     private ProfileDiscardState CaptureDiscardState() => new(
         _profile.Mappings,
+        _profile.Contexts.Select(CloneContext).ToList(),
         _profile.MouseLayout.Clone(),
         _profile.KeyboardLayoutId,
         _profile.ControllerVisualLayoutId);
@@ -1695,6 +1804,9 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         {
             _profile.AddOrUpdate(mapping);
         }
+
+        _profile.Contexts.Clear();
+        _profile.Contexts.AddRange(saved.Contexts.Select(CloneContext));
 
         _profile.MouseLayout = saved.MouseLayout.Clone();
         _profile.KeyboardLayoutId = saved.KeyboardLayoutId;
@@ -1755,6 +1867,8 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         _discardState = CaptureDiscardState();
         RefreshTargetOptions();
         RefreshAfterProfileMutation(rebuildLayoutRows: false);
+        RebuildContexts();
+        RefreshHostContextState();
         OnPropertyChanged(nameof(SelectedKeyboardLayout));
         OnPropertyChanged(nameof(SelectedControllerLayout));
         OnPropertyChanged(nameof(CurrentKeyboardModelLabel));
@@ -1772,6 +1886,20 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
     {
         if (_disposed)
         {
+            return;
+        }
+
+        if (e.PropertyName is nameof(BreadHost.ActiveMappingContext)
+            or nameof(BreadHost.EffectiveMappings)
+            or nameof(BreadHost.ActiveMappingContextId))
+        {
+            RunOnUiThread(() =>
+            {
+                if (!_disposed)
+                {
+                    RefreshHostContextState();
+                }
+            });
             return;
         }
 
@@ -2442,7 +2570,8 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         _profile.KeyboardLayoutId,
         _profile.ControllerVisualLayoutId,
         _profile.MouseLayout.Clone(),
-        _profile.Mappings.Select(CloneMapping).ToList());
+        _profile.Mappings.Select(CloneMapping).ToList(),
+        _profile.Contexts.Select(CloneContext).ToList());
 
     private static InputMapping CloneMapping(InputMapping mapping) => new(
         mapping.MappingId,
@@ -2515,6 +2644,9 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
             _profile.AddOrUpdate(CloneMapping(mapping));
         }
 
+        _profile.Contexts.Clear();
+        _profile.Contexts.AddRange(snapshot.Contexts.Select(CloneContext));
+
         _selectedKeyboardLayout = _layoutRegistry.GetKeyboardLayout(snapshot.KeyboardLayoutId)
             ?? _layoutRegistry.GetKeyboardLayout(AnsiKeyboardLayout.LayoutId)!;
         _selectedControllerLayout = _layoutRegistry.GetControllerLayout(snapshot.ControllerVisualLayoutId)
@@ -2530,6 +2662,8 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         BuildMouseLayoutRows();
         MouseLayoutRevision++;
         RefreshAfterProfileMutation(rebuildLayoutRows: false);
+        RebuildContexts();
+        RefreshHostContextState();
         OnPropertyChanged(nameof(SelectedKeyboardLayout));
         OnPropertyChanged(nameof(SelectedControllerLayout));
         OnPropertyChanged(nameof(CurrentKeyboardModelLabel));
@@ -2572,11 +2706,35 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         var hidden = _profile.MouseLayout.HiddenControls
             .Select(id => $"h:{id.ToLowerInvariant()}")
             .OrderBy(text => text, StringComparer.Ordinal);
+        var contexts = _profile.Contexts.Select(context => string.Join(
+            "|",
+            "ctx",
+            context.Id,
+            context.Name,
+            context.Priority,
+            context.Enabled,
+            context.Activation,
+            context.RequiredStates,
+            string.Join(",", context.Modifiers),
+            string.Join(";", context.Mappings.Select(mapping => string.Join(
+                "|",
+                mapping.MappingId,
+                mapping.SourceInputId.DeviceId,
+                mapping.SourceInputId.InputKind,
+                mapping.SourceInputId.NativeCode,
+                mapping.SourceInputId.SemanticId ?? string.Empty,
+                mapping.TargetAction.Type,
+                mapping.TargetAction.ControlId,
+                mapping.TargetAction.Label ?? string.Empty,
+                mapping.TargetAction.SemanticId ?? string.Empty,
+                mapping.Direction,
+                mapping.Enabled,
+                mapping.Priority)))));
         return string.Join("\n", new[]
         {
             $"layout:{_profile.KeyboardLayoutId}",
             $"controller:{_profile.ControllerVisualLayoutId}",
-        }.Concat(overrides).Concat(hidden).Concat(mappings));
+        }.Concat(overrides).Concat(hidden).Concat(mappings).Concat(contexts));
     }
 
     private void MarkProfileChanged()
@@ -2584,6 +2742,214 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasUnsavedChanges));
         OnPropertyChanged(nameof(MappingSummary));
     }
+
+    // Mapping contexts
+    private void RebuildContexts()
+    {
+        var selectedId = _selectedContext?.Id;
+        _contexts.Clear();
+        foreach (var context in _profile.Contexts)
+        {
+            _contexts.Add(new MappingContextRowViewModel(this, context));
+        }
+
+        _selectedContext = selectedId is null
+            ? _contexts.FirstOrDefault()
+            : _contexts.FirstOrDefault(row => string.Equals(row.Id, selectedId, StringComparison.OrdinalIgnoreCase)) ?? _contexts.FirstOrDefault();
+        OnPropertyChanged(nameof(SelectedContext));
+        OnPropertyChanged(nameof(ContextsSummary));
+        RaiseContextCommandStates();
+    }
+
+    private void RebuildContextTargetOptions()
+    {
+        var previousLabel = _selectedContextTargetOption?.Label;
+        ContextTargetOptions.Clear();
+        foreach (var state in _controlsById.Values)
+        {
+            var definition = state.Definition;
+            if (definition.ControlType == ControllerControlType.Stick)
+            {
+                foreach (var axis in new[] { definition.GetAxisControl(false), definition.GetAxisControl(true) })
+                {
+                    if (axis is null)
+                    {
+                        continue;
+                    }
+
+                    var code = ComputeControlCode(axis.ControlId);
+                    var action = new TargetAction(TargetActionType.VirtualGamepadAxis, code, axis.DisplayLabel)
+                    {
+                        SemanticId = axis.SemanticId,
+                    };
+                    ContextTargetOptions.Add(new ContextTargetOption(axis.DisplayLabel, action));
+                }
+
+                continue;
+            }
+
+            var (_, buttonAction) = BuildControllerTarget(definition);
+            ContextTargetOptions.Add(new ContextTargetOption(definition.DisplayLabel, buttonAction));
+        }
+
+        _selectedContextTargetOption = ContextTargetOptions.FirstOrDefault(option => option.Label == previousLabel)
+            ?? ContextTargetOptions.FirstOrDefault();
+        OnPropertyChanged(nameof(SelectedContextTargetOption));
+        AddContextMappingCommand?.RaiseCanExecuteChanged();
+    }
+
+    private void AddContext()
+    {
+        var before = CaptureSnapshot();
+        var existingIds = new HashSet<string>(_profile.Contexts.Select(context => context.Id), StringComparer.OrdinalIgnoreCase);
+        var index = 1;
+        string id;
+        do
+        {
+            id = $"context-{index++}";
+        }
+        while (existingIds.Contains(id));
+
+        var context = new MappingContext
+        {
+            Id = id,
+            Name = $"Context {_profile.Contexts.Count + 1}",
+            Priority = 10,
+            Activation = MappingContextActivationKind.ModifiersHeld,
+            Modifiers = { InputKey.LeftAlt },
+        };
+        _profile.Contexts.Add(context);
+        RecordUndo(before);
+        RebuildContexts();
+        SelectedContext = _contexts.FirstOrDefault(row => ReferenceEquals(row.Context, context));
+        NotifyContextEdited();
+        StatusMessage = $"Added mapping context '{context.Name}'.";
+    }
+
+    private void RemoveSelectedContext()
+    {
+        if (_selectedContext is null)
+        {
+            return;
+        }
+
+        var before = CaptureSnapshot();
+        var context = _selectedContext.Context;
+        _profile.Contexts.Remove(context);
+        RecordUndo(before);
+        RebuildContexts();
+        NotifyContextEdited();
+        StatusMessage = $"Removed mapping context '{context.Name}'.";
+    }
+
+    private bool CanAddContextMapping() =>
+        _selectedContext is not null && _selectedContextSourceKey is not null && _selectedContextTargetOption is not null;
+
+    private void AddContextMapping()
+    {
+        if (_selectedContext is null || _selectedContextSourceKey is not { } key || _selectedContextTargetOption is null)
+        {
+            return;
+        }
+
+        var context = _selectedContext.Context;
+        var source = new PhysicalInputId("keyboard", InputKind.Key, (int)key, $"Key.{key}");
+        var existingIndex = context.Mappings.FindIndex(mapping => mapping.SourceInputId.Equals(source));
+        var mappingId = existingIndex >= 0 ? context.Mappings[existingIndex].MappingId : Guid.NewGuid().ToString("N");
+        var mapping = new InputMapping(
+            mappingId,
+            source,
+            _selectedContextTargetOption.Action,
+            MappingDirection.KeyboardToGamepad,
+            enabled: true,
+            priority: context.Priority);
+
+        var before = CaptureSnapshot();
+        if (existingIndex >= 0)
+        {
+            context.Mappings[existingIndex] = mapping;
+        }
+        else
+        {
+            context.Mappings.Add(mapping);
+        }
+
+        RecordUndo(before);
+        _selectedContext.RefreshMappings();
+        NotifyContextEdited();
+        StatusMessage = $"Context '{_selectedContext.DisplayName}': mapped {key} -> {_selectedContextTargetOption.Label}.";
+    }
+
+    internal void RemoveContextMapping(MappingContext context, InputMapping mapping)
+    {
+        var before = CaptureSnapshot();
+        if (!context.Mappings.Remove(mapping))
+        {
+            return;
+        }
+
+        RecordUndo(before);
+        _contexts.FirstOrDefault(row => ReferenceEquals(row.Context, context))?.RefreshMappings();
+        NotifyContextEdited();
+    }
+
+    /// <summary>Called by context rows after any field or mapping edit.</summary>
+    internal void NotifyContextEdited()
+    {
+        RefreshConflicts();
+        OnPropertyChanged(nameof(HasUnsavedChanges));
+        OnPropertyChanged(nameof(MappingSummary));
+        OnPropertyChanged(nameof(ContextsSummary));
+        RaiseContextCommandStates();
+    }
+
+    private void CancelActiveContext()
+    {
+        _host.CancelMappingContext();
+        RefreshHostContextState();
+        StatusMessage = "Mapping context cancelled; base mappings restored.";
+    }
+
+    private void RaiseContextCommandStates()
+    {
+        RemoveContextCommand?.RaiseCanExecuteChanged();
+        AddContextMappingCommand?.RaiseCanExecuteChanged();
+        OnPropertyChanged(nameof(ContextsSummary));
+    }
+
+    private void RefreshHostContextState()
+    {
+        var resolution = _host.ActiveMappingContext;
+        _effectiveMappingRows.Clear();
+        foreach (var mapping in resolution.EffectiveMappings)
+        {
+            _effectiveMappingRows.Add($"{SourceLabelForMapping(mapping)} -> {TargetLabelForMapping(mapping)}");
+        }
+
+        _contextDiagnostics.Clear();
+        foreach (var diagnostic in resolution.Diagnostics)
+        {
+            _contextDiagnostics.Add(diagnostic);
+        }
+
+        OnPropertyChanged(nameof(ActiveContextLabel));
+        OnPropertyChanged(nameof(IsContextLayerActive));
+        OnPropertyChanged(nameof(EffectiveMappingSummary));
+        OnPropertyChanged(nameof(HasContextDiagnostics));
+        CancelContextCommand?.RaiseCanExecuteChanged();
+    }
+
+    private static MappingContext CloneContext(MappingContext context) => new()
+    {
+        Id = context.Id,
+        Name = context.Name,
+        Priority = context.Priority,
+        Enabled = context.Enabled,
+        Activation = context.Activation,
+        Modifiers = context.Modifiers.ToList(),
+        RequiredStates = context.RequiredStates,
+        Mappings = context.Mappings.Select(CloneMapping).ToList(),
+    };
 
     private void RefreshAfterProfileMutation(bool rebuildLayoutRows)
     {
@@ -3306,6 +3672,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         }
 
         UpdateMappingHighlights();
+        RebuildContextTargetOptions();
     }
 
     private void RebuildVisibleMouseControls()
@@ -3367,7 +3734,8 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         string KeyboardLayoutId,
         string ControllerVisualLayoutId,
         MouseLayoutProfile MouseLayout,
-        List<InputMapping> Mappings);
+        List<InputMapping> Mappings,
+        List<MappingContext> Contexts);
 }
 
 /// <summary>One row in the per-profile mouse model correction table.</summary>

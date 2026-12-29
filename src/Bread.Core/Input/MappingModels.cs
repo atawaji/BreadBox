@@ -167,6 +167,12 @@ public sealed class MappingProfile
     public MouseLayoutProfile MouseLayout { get; set; } = new();
 
     /// <summary>
+    /// Context layers that temporarily add or override base mappings. Empty for legacy profiles,
+    /// which behave as base mappings only.
+    /// </summary>
+    public List<MappingContext> Contexts { get; set; } = new();
+
+    /// <summary>
     /// Optional per-game mouse-to-stick overrides keyed by game profile name or process name.
     /// </summary>
     public Dictionary<string, MouseStickOptions> GameMouseStickProfiles { get; } =
@@ -340,6 +346,8 @@ public sealed class MappingProfile
             this.ValidateMapping(mapping, errors);
         }
 
+        ValidateContexts(errors);
+
         if (AnalogCalibration is null)
         {
             errors.Add("Analog calibration configuration is missing.");
@@ -419,6 +427,75 @@ public sealed class MappingProfile
         }
 
         return errors;
+    }
+
+    private void ValidateContexts(List<string> errors)
+    {
+        var contextIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var context in Contexts)
+        {
+            if (context is null)
+            {
+                errors.Add("A mapping context entry is missing.");
+                continue;
+            }
+
+            var label = string.IsNullOrWhiteSpace(context.Name) ? context.Id : context.Name;
+            if (string.IsNullOrWhiteSpace(context.Id))
+            {
+                errors.Add($"Mapping context '{label}' must have an id.");
+            }
+            else if (!contextIds.Add(context.Id.Trim()))
+            {
+                errors.Add($"Duplicate mapping context id '{context.Id}'.");
+            }
+
+            if (string.IsNullOrWhiteSpace(context.Name))
+            {
+                errors.Add($"Mapping context '{context.Id}' must have a name.");
+            }
+
+            if (context.Priority is < 0 or > 100)
+            {
+                errors.Add($"Mapping context '{label}' has priority {context.Priority}; expected a value between 0 and 100.");
+            }
+
+            if (context.Activation is MappingContextActivationKind.ModifiersHeld or MappingContextActivationKind.Toggle
+                && context.Modifiers.Count == 0)
+            {
+                errors.Add($"Mapping context '{label}' must list at least one modifier key.");
+            }
+
+            if (context.Modifiers.Distinct().Count() != context.Modifiers.Count)
+            {
+                errors.Add($"Mapping context '{label}' has duplicate modifier keys.");
+            }
+
+            foreach (var modifier in context.Modifiers)
+            {
+                if (modifier == InputKey.None || !Enum.IsDefined(modifier))
+                {
+                    errors.Add($"Mapping context '{label}' has invalid modifier key '{modifier}'.");
+                }
+            }
+
+            if (context.Activation == MappingContextActivationKind.ApplicationState
+                && context.RequiredStates == MappingApplicationStates.None)
+            {
+                errors.Add($"Mapping context '{label}' must select at least one application state.");
+            }
+
+            var sources = new HashSet<PhysicalInputId>();
+            foreach (var mapping in context.Mappings)
+            {
+                if (!sources.Add(mapping.SourceInputId))
+                {
+                    errors.Add($"Mapping context '{label}' assigns {mapping.SourceInputId} more than once.");
+                }
+
+                this.ValidateMapping(mapping, errors);
+            }
+        }
     }
 
     private void CheckDuplicateSources(IReadOnlyList<InputMapping> snapshot, List<string> errors)

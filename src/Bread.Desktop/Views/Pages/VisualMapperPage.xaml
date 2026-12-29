@@ -684,6 +684,276 @@
                         </Border>
                     </StackPanel>
                 </Grid>
+
+                <!-- Mapping contexts: profile layers activated by held modifiers, toggle chords or
+                     documented host states. Edits write straight into the active profile and are
+                     saved with it; the live readout shows the host-resolved context and effective
+                     mappings, which restore base on cancel, focus loss or deactivation. -->
+                <Border Margin="0,10,0,0"
+                        Padding="14"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Mapping contexts" />
+                                <ui:TextBlock Margin="0,2,0,0"
+                                              Appearance="Secondary"
+                                              FontSize="12"
+                                              TextWrapping="Wrap"
+                                              Text="Layers inside the active profile, activated by held modifiers, a toggle chord or documented host states (emulation running, capture running, game profile active). The highest-priority active context wins per source; focus loss, cancellation or disabling restores the base mappings. Contexts are saved with the profile." />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <ui:Button Margin="0,0,6,0"
+                                           Content="Add context"
+                                           Command="{Binding AddContextCommand}" />
+                                <ui:Button Appearance="Secondary"
+                                           Content="Remove context"
+                                           Command="{Binding RemoveContextCommand}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Grid Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="250" />
+                                <ColumnDefinition Width="14" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="14" />
+                                <ColumnDefinition Width="290" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Context list -->
+                            <StackPanel Grid.Column="0">
+                                <ui:TextBlock Style="{StaticResource FieldLabel}" Text="{Binding ContextsSummary}" />
+                                <ListBox Margin="0,4,0,0"
+                                         Height="310"
+                                         ItemsSource="{Binding Contexts}"
+                                         SelectedItem="{Binding SelectedContext, Mode=TwoWay}"
+                                         SelectionMode="Single"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Margin="0,4">
+                                                <ui:TextBlock FontSize="12.5"
+                                                              FontWeight="SemiBold"
+                                                              TextTrimming="CharacterEllipsis"
+                                                              Text="{Binding DisplayName}" />
+                                                <ui:TextBlock Margin="0,1,0,0"
+                                                              Appearance="Secondary"
+                                                              FontSize="11"
+                                                              TextWrapping="Wrap"
+                                                              Text="{Binding Summary}" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </StackPanel>
+
+                            <!-- Selected context editor -->
+                            <StackPanel Grid.Column="2" DataContext="{Binding SelectedContext}">
+                                <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Selected context" />
+                                <Grid Margin="0,4,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Name" />
+                                        <TextBox Margin="0,2,0,0"
+                                                 Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 ToolTip="Context name shown in the live active-context readout." />
+                                    </StackPanel>
+                                    <CheckBox Grid.Column="2"
+                                              VerticalAlignment="Bottom"
+                                              Margin="0,0,0,4"
+                                              Content="Enabled"
+                                              IsChecked="{Binding Enabled, Mode=TwoWay}"
+                                              ToolTip="Disabled contexts never activate." />
+                                </Grid>
+
+                                <Grid Margin="0,8,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Activation" />
+                                        <ComboBox Margin="0,2,0,0"
+                                                  HorizontalAlignment="Stretch"
+                                                  ItemsSource="{Binding DataContext.ContextActivationOptions, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                  DisplayMemberPath="Label"
+                                                  SelectedIndex="{Binding ActivationIndex, Mode=TwoWay}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Priority (0-100, higher wins)" />
+                                        <TextBox Margin="0,2,0,0"
+                                                 Text="{Binding Priority, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                                 ToolTip="Higher priority wins when two active contexts map the same source; ties keep declaration order." />
+                                    </StackPanel>
+                                </Grid>
+
+                                <StackPanel Margin="0,8,0,0"
+                                            Visibility="{Binding UsesModifiers, Converter={StaticResource BoolToVisibility}}">
+                                    <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Modifier keys (comma separated, e.g. LeftShift, LeftControl)" />
+                                    <TextBox Margin="0,2,0,0"
+                                             Text="{Binding ModifiersText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             ToolTip="Key names from the input key list. Hold mode activates while all listed keys are held; toggle mode flips on each chord press." />
+                                    <ui:TextBlock Margin="0,2,0,0"
+                                                  FontSize="11.5"
+                                                  TextWrapping="Wrap"
+                                                  Foreground="{DynamicResource SystemFillColorCautionBrush}"
+                                                  Text="{Binding ModifiersError}" />
+                                </StackPanel>
+
+                                <StackPanel Margin="0,8,0,0"
+                                            Visibility="{Binding UsesApplicationStates, Converter={StaticResource BoolToVisibility}}">
+                                    <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Required host states (all must hold)" />
+                                    <WrapPanel Margin="0,4,0,0">
+                                        <CheckBox Margin="0,0,12,0"
+                                                  Content="Emulation running"
+                                                  IsChecked="{Binding RequireEmulationRunning, Mode=TwoWay}" />
+                                        <CheckBox Margin="0,0,12,0"
+                                                  Content="Capture running"
+                                                  IsChecked="{Binding RequireCaptureRunning, Mode=TwoWay}" />
+                                        <CheckBox Content="Game profile active"
+                                                  IsChecked="{Binding RequireGameProfileActive, Mode=TwoWay}" />
+                                    </WrapPanel>
+                                </StackPanel>
+
+                                <ui:TextBlock Margin="0,10,0,0"
+                                              Style="{StaticResource FieldLabel}"
+                                              Text="Context mappings (same source overrides base; a disabled row blocks the inherited mapping)" />
+                                <ListBox Margin="0,4,0,0"
+                                         MaxHeight="170"
+                                         ItemsSource="{Binding Mappings}"
+                                         BorderThickness="0"
+                                         Background="Transparent"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,3">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0">
+                                                    <ui:TextBlock FontSize="12.5"
+                                                                  FontWeight="SemiBold"
+                                                                  TextTrimming="CharacterEllipsis"
+                                                                  Text="{Binding SourceLabel}" />
+                                                    <ui:TextBlock Margin="0,1,0,0"
+                                                                  Appearance="Secondary"
+                                                                  FontSize="11.5"
+                                                                  TextTrimming="CharacterEllipsis"
+                                                                  Text="{Binding TargetLabel}" />
+                                                </StackPanel>
+                                                <CheckBox Grid.Column="1"
+                                                          VerticalAlignment="Center"
+                                                          Margin="8,0"
+                                                          IsChecked="{Binding Enabled, Mode=TwoWay}"
+                                                          ToolTip="Disabled mapping blocks the inherited mapping for this source while the context is active." />
+                                                <ui:Button Grid.Column="2"
+                                                           Appearance="Secondary"
+                                                           Content="Remove"
+                                                           Command="{Binding RemoveCommand}" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+
+                                <Grid Margin="0,8,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox Grid.Column="0"
+                                              ItemsSource="{Binding DataContext.ContextSourceKeyOptions, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                              SelectedItem="{Binding DataContext.SelectedContextSourceKey, RelativeSource={RelativeSource AncestorType=UserControl}, Mode=TwoWay}"
+                                              ToolTip="Keyboard key used as the source inside the selected context." />
+                                    <ComboBox Grid.Column="2"
+                                              ItemsSource="{Binding DataContext.ContextTargetOptions, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                              DisplayMemberPath="Label"
+                                              SelectedItem="{Binding DataContext.SelectedContextTargetOption, RelativeSource={RelativeSource AncestorType=UserControl}, Mode=TwoWay}"
+                                              ToolTip="Controller control driven by the context mapping." />
+                                    <ui:Button Grid.Column="4"
+                                               Content="Add mapping"
+                                               Command="{Binding DataContext.AddContextMappingCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                                </Grid>
+                            </StackPanel>
+
+                            <!-- Live host-resolved context and effective mappings -->
+                            <StackPanel Grid.Column="4">
+                                <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Live context" />
+                                <Border Margin="0,4,0,0"
+                                        Padding="10"
+                                        CornerRadius="6"
+                                        Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}">
+                                    <StackPanel>
+                                        <ui:TextBlock FontSize="12.5"
+                                                      FontWeight="SemiBold"
+                                                      TextWrapping="Wrap"
+                                                      Text="{Binding ActiveContextLabel}" />
+                                        <ui:TextBlock Margin="0,2,0,0"
+                                                      Appearance="Secondary"
+                                                      FontSize="11.5"
+                                                      Text="{Binding EffectiveMappingSummary}" />
+                                        <ui:Button Margin="0,8,0,0"
+                                                   Appearance="Secondary"
+                                                   Content="Cancel active context"
+                                                   Command="{Binding CancelContextCommand}"
+                                                   ToolTip="Clears toggles and restores base mappings immediately." />
+                                    </StackPanel>
+                                </Border>
+
+                                <ui:TextBlock Margin="0,10,0,0" Style="{StaticResource FieldLabel}" Text="Effective mappings" />
+                                <ScrollViewer Margin="0,4,0,0"
+                                              MaxHeight="170"
+                                              VerticalScrollBarVisibility="Auto">
+                                    <ItemsControl ItemsSource="{Binding EffectiveMappingRows}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <ui:TextBlock Margin="0,0,0,3"
+                                                              FontSize="11.5"
+                                                              TextWrapping="Wrap"
+                                                              Text="{Binding}" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+
+                                <ui:TextBlock Margin="0,10,0,0" Style="{StaticResource FieldLabel}" Text="Resolution diagnostics" />
+                                <ItemsControl Margin="0,4,0,0" ItemsSource="{Binding ContextDiagnostics}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <ui:TextBlock Margin="0,0,0,3"
+                                                          FontSize="11.5"
+                                                          TextWrapping="Wrap"
+                                                          Foreground="{DynamicResource SystemFillColorCautionBrush}"
+                                                          Text="{Binding}" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <ui:TextBlock Appearance="Secondary"
+                                              FontSize="11.5"
+                                              TextWrapping="Wrap"
+                                              Text="No context diagnostics."
+                                              Visibility="{Binding HasContextDiagnostics, Converter={StaticResource InverseBoolToVisibility}}" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Border>
             </StackPanel>
         </ScrollViewer>
     </Grid>

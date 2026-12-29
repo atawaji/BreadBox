@@ -53,6 +53,8 @@ public sealed class MappingExecutionResult
 public sealed class MappingExecutor
 {
     private MappingProfile _profile;
+    private IReadOnlyList<InputMapping>? _contextMappings;
+    private string _activeContextId = MappingContextResolution.BaseContextId;
     private readonly object _sync = new();
     private readonly Dictionary<IVirtualGamepad, ControllerOutputService> _implicitOutputs =
         new(ReferenceEqualityComparer.Instance);
@@ -90,6 +92,58 @@ public sealed class MappingExecutor
         lock (_sync)
         {
             _profile = profile;
+            _contextMappings = null;
+            _activeContextId = MappingContextResolution.BaseContextId;
+            _activeRotations.Clear();
+        }
+    }
+
+    /// <summary>Gets the active mapping context id (or <c>base</c>).</summary>
+    public string ActiveContextId
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _activeContextId;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Applies a resolved context layer. The mapping set replaces the base mappings for the
+    /// next evaluation; the output diff releases any button, trigger, axis, key or rotation
+    /// that the new context no longer produces, so switching contexts cannot leave stale
+    /// controller state behind. Rejects duplicate sources to keep controller state unambiguous.
+    /// </summary>
+    public void ApplyContext(MappingContextResolution resolution)
+    {
+        ArgumentNullException.ThrowIfNull(resolution);
+        lock (_sync)
+        {
+            var seen = new HashSet<InputMappingSource>();
+            foreach (var mapping in resolution.EffectiveMappings)
+            {
+                if (!seen.Add(new InputMappingSource(mapping.SourceInputId)))
+                {
+                    throw new InvalidOperationException(
+                        $"Context resolution for '{resolution.ActiveContextId}' contains duplicate source {mapping.SourceInputId}.");
+                }
+            }
+
+            _activeContextId = resolution.ActiveContextId;
+            _contextMappings = resolution.IsBaseContext ? null : resolution.EffectiveMappings.ToList();
+            _activeRotations.Clear();
+        }
+    }
+
+    /// <summary>Restores the profile's base mapping set as the evaluated context.</summary>
+    public void RestoreBaseContext()
+    {
+        lock (_sync)
+        {
+            _activeContextId = MappingContextResolution.BaseContextId;
+            _contextMappings = null;
             _activeRotations.Clear();
         }
     }
@@ -202,6 +256,8 @@ public sealed class MappingExecutor
             }
 
             ClearActiveState();
+            _contextMappings = null;
+            _activeContextId = MappingContextResolution.BaseContextId;
         }
     }
 
@@ -221,6 +277,8 @@ public sealed class MappingExecutor
             }
 
             ClearActiveState();
+            _contextMappings = null;
+            _activeContextId = MappingContextResolution.BaseContextId;
         }
     }
 
@@ -228,8 +286,9 @@ public sealed class MappingExecutor
     {
         var evaluation = new Evaluation();
         var timestamp = timestampTicks;
+        var mappings = _contextMappings ?? _profile.Mappings;
 
-        foreach (var mapping in _profile.Mappings)
+        foreach (var mapping in mappings)
         {
             if (!mapping.Enabled)
             {
@@ -743,6 +802,23 @@ public sealed class MappingExecutor
             Math.Round(clamped * (clamped < 0 ? -short.MinValue : short.MaxValue)),
             short.MinValue,
             short.MaxValue);
+    }
+
+    private readonly record struct InputMappingSource(PhysicalInputId Source)
+    {
+        public bool Equals(InputMappingSource other) =>
+            string.Equals(Source.DeviceId, other.Source.DeviceId, StringComparison.OrdinalIgnoreCase)
+            && Source.InputKind == other.Source.InputKind
+            && Source.NativeCode == other.Source.NativeCode
+            && Source.SubIndex == other.Source.SubIndex
+            && string.Equals(Source.SemanticId ?? string.Empty, other.Source.SemanticId ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        public override int GetHashCode() => HashCode.Combine(
+            (Source.DeviceId ?? string.Empty).ToLowerInvariant(),
+            Source.InputKind,
+            Source.NativeCode,
+            (Source.SemanticId ?? string.Empty).ToLowerInvariant(),
+            Source.SubIndex);
     }
 
     private sealed class Evaluation

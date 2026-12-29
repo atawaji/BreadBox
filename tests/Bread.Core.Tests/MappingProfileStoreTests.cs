@@ -49,7 +49,7 @@ public class MappingProfileStoreTests
         Assert.True(File.Exists(filePath));
         Assert.False(File.Exists(filePath + ".tmp"));
         var json = File.ReadAllText(filePath);
-        Assert.Contains("\"schemaVersion\": 4", json);
+        Assert.Contains("\"schemaVersion\": 5", json);
         Assert.Contains("\"profileId\": \"test-profile\"", json);
         Assert.Contains("\"keyboardLayoutId\": \"iso-105\"", json);
         Assert.Contains("\"controllerVisualLayoutId\": \"dualsense\"", json);
@@ -246,13 +246,13 @@ public class MappingProfileStoreTests
     {
         const string futureJson = """
             {
-              "schemaVersion": 5,
+              "schemaVersion": 6,
               "profiles": []
             }
             """;
 
         var exception = Assert.Throws<InvalidDataException>(() => MappingProfileStore.FromJson(futureJson));
-        Assert.Contains("schema version 5", exception.Message);
+        Assert.Contains("schema version 6", exception.Message);
     }
 
     [Fact]
@@ -378,13 +378,13 @@ public class MappingProfileStoreTests
 
         store.Save(new[] { profile });
         var json = File.ReadAllText(store.FilePath);
-        Assert.Contains("\"schemaVersion\": 4", json);
+        Assert.Contains("\"schemaVersion\": 5", json);
         Assert.Contains("\"targetAxisInversion\": true", json);
         Assert.Contains("\"gameMouseStickProfiles\"", json);
         Assert.Contains("\"backendAnalogCalibrations\"", json);
 
         var loaded = Assert.Single(store.Load());
-        Assert.Equal(4, loaded.SchemaVersion);
+        Assert.Equal(5, loaded.SchemaVersion);
         Assert.Empty(loaded.Validate());
 
         var mapping = Assert.Single(loaded.Mappings);
@@ -496,7 +496,7 @@ public class MappingProfileStoreTests
 
         var profile = Assert.Single(MappingProfileStore.FromJson(v2Json));
         Assert.Equal(MappingProfileStore.CurrentSchemaVersion, profile.SchemaVersion);
-        Assert.Equal(4, profile.SchemaVersion);
+        Assert.Equal(5, profile.SchemaVersion);
         Assert.Equal(15, profile.Find("m-button")!.Priority);
         Assert.Equal("Pad.FaceSouth", profile.Find("m-button")!.TargetAction.SemanticId);
         Assert.False(profile.Find("m-button")!.TargetAction.AxisInversion);
@@ -666,13 +666,13 @@ public class MappingProfileStoreTests
 
         store.SaveDocument(document);
         var json = File.ReadAllText(store.FilePath);
-        Assert.Contains("\"schemaVersion\": 4", json);
+        Assert.Contains("\"schemaVersion\": 5", json);
         Assert.Contains("\"selectedSlot\": 3", json);
         Assert.Contains("\"slotProfiles\"", json);
         Assert.Contains("\"mouseLayout\"", json);
 
         var loaded = store.LoadDocument();
-        Assert.Equal(4, loaded.SchemaVersion);
+        Assert.Equal(5, loaded.SchemaVersion);
         Assert.Equal(3u, loaded.SelectedSlot);
         Assert.Equal("test-profile", loaded.SlotProfiles[1]);
         Assert.Equal("secondary", loaded.SlotProfiles[3]);
@@ -708,7 +708,7 @@ public class MappingProfileStoreTests
         Assert.Null(document.SelectedSlot);
         Assert.Empty(document.SlotProfiles);
         var profile = Assert.Single(document.Profiles);
-        Assert.Equal(4, profile.SchemaVersion);
+        Assert.Equal(5, profile.SchemaVersion);
         Assert.Empty(profile.MouseLayout.PartOverrides);
         Assert.Empty(profile.MouseLayout.HiddenControls);
     }
