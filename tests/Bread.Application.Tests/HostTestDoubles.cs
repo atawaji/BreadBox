@@ -490,6 +490,7 @@ internal sealed class HostFixture : IDisposable
             PresetsFilePath = Temp.File("splitter_presets.xml"),
             GameProfilesFilePath = Temp.File("game_profiles.yaml"),
             MappingProfilesFilePath = Temp.File("mapping_profiles.json"),
+            TrajectoriesFilePath = Temp.File("trajectories.json"),
             GameProfilePollInterval = TimeSpan.FromSeconds(2),
             EmulationManagerOptions = new EmulationManagerOptions
             {

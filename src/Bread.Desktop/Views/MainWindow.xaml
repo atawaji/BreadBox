@@ -67,6 +67,9 @@
                 <ui:NavigationViewItem Content="Analog Lab"
                                        Icon="{ui:SymbolIcon Options24}"
                                        TargetPageType="{x:Type pages:AnalogLabPage}" />
+                <ui:NavigationViewItem Content="Trajectories"
+                                       Icon="{ui:SymbolIcon ArrowRouting24}"
+                                       TargetPageType="{x:Type pages:TrajectoryEditorPage}" />
                 <ui:NavigationViewItem Content="About"
                                        Icon="{ui:SymbolIcon Info24}"
                                        TargetPageType="{x:Type pages:AboutPage}" />

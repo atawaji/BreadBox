@@ -24,6 +24,7 @@ public class BreadHostTests
             PresetsFilePath = fixture.Temp.File("splitter_presets.xml"),
             GameProfilesFilePath = fixture.Temp.File("game_profiles.yaml"),
             MappingProfilesFilePath = fixture.Temp.File("mapping_profiles.json"),
+            TrajectoriesFilePath = fixture.Temp.File("trajectories.json"),
             SplitterOptions = splitter ?? new SplitterOptions(),
             EmulationManagerOptions = new EmulationManagerOptions
             {
@@ -126,6 +127,15 @@ public class BreadHostTests
             MappingProfilesFilePath = "  "
         };
         Assert.Throws<ArgumentException>(() => new BreadHost(blankMappingProfiles, fixture.Monitor, fixture.Bus, fixture.CreateGamepad));
+
+        var blankTrajectories = new BreadHostOptions
+        {
+            PresetsFilePath = options.PresetsFilePath,
+            GameProfilesFilePath = options.GameProfilesFilePath,
+            MappingProfilesFilePath = options.MappingProfilesFilePath,
+            TrajectoriesFilePath = "  "
+        };
+        Assert.Throws<ArgumentException>(() => new BreadHost(blankTrajectories, fixture.Monitor, fixture.Bus, fixture.CreateGamepad));
 
         // Nothing was created or started by the failed constructions.
         Assert.Empty(fixture.Gamepads);
@@ -622,6 +632,8 @@ public class BreadHostTests
         {
             PresetsFilePath = jsonOptions.PresetsFilePath,
             GameProfilesFilePath = jsonFixture.Temp.File("game_profiles.json"),
+            MappingProfilesFilePath = jsonOptions.MappingProfilesFilePath,
+            TrajectoriesFilePath = jsonOptions.TrajectoriesFilePath,
             GameProfilePollInterval = TimeSpan.Zero
         };
         new GameProfileStore(new[] { new GameProfile { Name = "Json Game", PresetName = "default", Processes = { "jsongame" } } })

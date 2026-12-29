@@ -1,5 +1,6 @@
 namespace Bread.Application;
 
+using Bread.Core.Analog;
 using Bread.Core.Emulation;
 using Bread.Core.Input;
 using Bread.Core.Preset;
@@ -29,6 +30,9 @@ public sealed class BreadHostOptions
 
     /// <summary>Gets the visual mapping profiles JSON file path.</summary>
     public string MappingProfilesFilePath { get; init; } = Path.Combine(DefaultDataDirectory, MappingProfileStore.FileName);
+
+    /// <summary>Gets the analogue trajectory library JSON file path.</summary>
+    public string TrajectoriesFilePath { get; init; } = Path.Combine(DefaultDataDirectory, TrajectoryLibraryStore.FileName);
 
     /// <summary>Gets a value indicating whether the hidshim-style masking service is composed.</summary>
     public bool EnableHidMasking { get; init; } = true;

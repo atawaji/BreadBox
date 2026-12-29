@@ -44,6 +44,9 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
     private readonly List<MappingProfile> _mappingProfiles;
     private readonly List<MappingGroup> _mappingGroups;
     private readonly List<AnalogConfigDefinition> _analogConfigs;
+    private readonly TrajectoryLibraryStore _trajectoryStore;
+    private readonly List<AnalogTrajectoryDefinition> _trajectories;
+    private readonly TrajectoryPlaybackController _trajectoryPlayback = new();
     private readonly Dictionary<uint, string> _slotMappingProfiles = new();
     private MappingProfile _activeCompositionAuthored = null!;
     private MappingCompositionResolution _activeCompositionResolution = null!;
@@ -119,6 +122,11 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             throw new ArgumentException("A mapping profiles file path is required.", nameof(options));
         }
 
+        if (string.IsNullOrWhiteSpace(options.TrajectoriesFilePath))
+        {
+            throw new ArgumentException("A trajectories file path is required.", nameof(options));
+        }
+
         if (gamepadFactory is null)
         {
             gamepadFactory = xinputBus is HidMaestroBus bus
@@ -157,6 +165,10 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                 _slotMappingProfiles[pair.Key] = pair.Value;
             }
         }
+
+        _trajectoryStore = new TrajectoryLibraryStore(options.TrajectoriesFilePath);
+        var trajectoryDocument = LoadTrajectoryDocumentCore();
+        _trajectories = trajectoryDocument.Trajectories.ToList();
 
         _selectedSlot = mappingDocument.SelectedSlot is >= 1 and <= 4 ? mappingDocument.SelectedSlot.Value : 1;
         if (_mappingProfiles.Count == 0)
@@ -265,6 +277,12 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
     /// <summary>Raised when the persisted presets file could not be parsed.</summary>
     public event EventHandler<PresetLoadFailedEventArgs>? PresetLoadFailed;
 
+    /// <summary>Raised after the persisted trajectory library was saved or changed.</summary>
+    public event EventHandler? TrajectoriesChanged;
+
+    /// <summary>Raised after trajectory playback starts or stops on a stick.</summary>
+    public event EventHandler<TrajectoryPlaybackChangedEventArgs>? TrajectoryPlaybackChanged;
+
     /// <summary>
     /// Raised for every relative mouse movement reported by the capture layer, before the
     /// emulation/device/slot filters and regardless of whether emulation is running. The
@@ -328,6 +346,206 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
     /// Gets whether the last mapping-profile load recovered from the <c>.bak</c> backup.
     /// </summary>
     public bool MappingProfilesRecoveredFromBackup => _mappingProfileStore.LastLoadRecoveredFromBackup;
+
+    /// <summary>Gets the persistence store for the analogue trajectory library.</summary>
+    public TrajectoryLibraryStore TrajectoryStore => _trajectoryStore;
+
+    /// <summary>Gets clones of every saved trajectory in library order.</summary>
+    public IReadOnlyList<AnalogTrajectoryDefinition> Trajectories
+    {
+        get
+        {
+            lock (_mappingSync)
+            {
+                return _trajectories.Select(trajectory => trajectory.Clone()).ToList();
+            }
+        }
+    }
+
+    /// <summary>Gets whether the last trajectory load recovered from the <c>.bak</c> backup.</summary>
+    public bool TrajectoriesRecoveredFromBackup => _trajectoryStore.LastLoadRecoveredFromBackup;
+
+    /// <summary>Gets the trajectories currently playing on either stick.</summary>
+    public IReadOnlyList<ActiveTrajectoryState> ActiveTrajectories
+    {
+        get
+        {
+            lock (_mappingSync)
+            {
+                return _trajectoryPlayback.ActiveStates;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Validates and persists a trajectory (replacing an existing entry with the same id).
+    /// Any active playback of the same id is stopped first.
+    /// </summary>
+    public bool TrySaveTrajectory(AnalogTrajectoryDefinition definition, out string error)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(definition);
+        var errors = definition.Validate();
+        if (errors.Count > 0)
+        {
+            error = string.Join(" ", errors);
+            return false;
+        }
+
+        var copy = definition.Clone();
+        copy.Id = copy.Id.Trim();
+        copy.Name = copy.Name.Trim();
+        copy.ProfileId = string.IsNullOrWhiteSpace(copy.ProfileId) ? null : copy.ProfileId.Trim();
+        List<TrajectoryPlaybackEvent> playbackEvents;
+        lock (_mappingSync)
+        {
+            var candidate = _trajectories.Select(trajectory => trajectory.Clone()).ToList();
+            var index = candidate.FindIndex(existing =>
+                string.Equals(existing.Id, copy.Id, StringComparison.OrdinalIgnoreCase));
+            if (index >= 0)
+            {
+                candidate[index] = copy;
+            }
+            else
+            {
+                candidate.Add(copy);
+            }
+
+            try
+            {
+                _trajectoryStore.SaveDocument(new TrajectoryLibraryDocument { Trajectories = candidate });
+            }
+            catch (Exception exception)
+            {
+                _logger?.LogWarning(exception, "Saving trajectory library to {File} failed", _trajectoryStore.FilePath);
+                error = $"The trajectory library could not be saved: {exception.Message}";
+                return false;
+            }
+
+            _trajectories.Clear();
+            _trajectories.AddRange(candidate);
+            playbackEvents = CancelActiveTrajectoriesForDefinitionLocked(copy.Id, TrajectoryStopReason.Replaced);
+        }
+
+        error = string.Empty;
+        TrajectoriesChanged?.Invoke(this, EventArgs.Empty);
+        RaiseTrajectoryPlaybackChangedIfAny(playbackEvents);
+        OnPropertyChanged(nameof(Trajectories));
+        RaiseStateChanged();
+        return true;
+    }
+
+    /// <summary>Deletes a saved trajectory by id. Any active playback of that id stops first.</summary>
+    public bool TryDeleteTrajectory(string id, out string error)
+    {
+        ThrowIfDisposed();
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        List<TrajectoryPlaybackEvent> playbackEvents;
+        lock (_mappingSync)
+        {
+            var candidate = _trajectories.Where(trajectory =>
+                !string.Equals(trajectory.Id, id.Trim(), StringComparison.OrdinalIgnoreCase))
+                .Select(trajectory => trajectory.Clone())
+                .ToList();
+            if (candidate.Count == _trajectories.Count)
+            {
+                error = $"Trajectory '{id}' was not found.";
+                return false;
+            }
+
+            try
+            {
+                _trajectoryStore.SaveDocument(new TrajectoryLibraryDocument { Trajectories = candidate });
+            }
+            catch (Exception exception)
+            {
+                _logger?.LogWarning(exception, "Saving trajectory library to {File} failed", _trajectoryStore.FilePath);
+                error = $"The trajectory library could not be saved: {exception.Message}";
+                return false;
+            }
+
+            _trajectories.Clear();
+            _trajectories.AddRange(candidate);
+            playbackEvents = CancelActiveTrajectoriesForDefinitionLocked(id.Trim(), TrajectoryStopReason.Cancelled);
+        }
+
+        error = string.Empty;
+        TrajectoriesChanged?.Invoke(this, EventArgs.Empty);
+        RaiseTrajectoryPlaybackChangedIfAny(playbackEvents);
+        OnPropertyChanged(nameof(Trajectories));
+        RaiseStateChanged();
+        return true;
+    }
+
+    /// <summary>
+    /// Starts a trajectory immediately on its stick as a manual playback (Press semantics).
+    /// Emulation must already be running; the trajectory replaces any active one on that stick.
+    /// </summary>
+    public bool TryPlayTrajectory(AnalogTrajectoryDefinition definition, out string error)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(definition);
+        var validation = definition.Validate();
+        if (validation.Count > 0)
+        {
+            error = string.Join(" ", validation);
+            return false;
+        }
+
+        List<TrajectoryPlaybackEvent> playbackEvents;
+        lock (_mappingSync)
+        {
+            if (!EmulationManager.IsEmulationStarted)
+            {
+                error = "Start emulation before playing a trajectory.";
+                return false;
+            }
+
+            var slot = GetSelectedSlot();
+            if (slot is null)
+            {
+                error = "No controller slot is available for trajectory playback.";
+                return false;
+            }
+
+            var timestamp = Math.Max(_timeProvider.GetTimestamp(), _lastAnalogTimestamp);
+            playbackEvents = _trajectoryPlayback.Start(definition, timestamp).ToList();
+            ApplyTrajectoryEventsLocked(playbackEvents, timestamp);
+            PublishAnalogLocked(slot, timestamp);
+        }
+
+        error = string.Empty;
+        RaiseTrajectoryPlaybackChangedIfAny(playbackEvents);
+        return true;
+    }
+
+    /// <summary>
+    /// Cancels active trajectory playback on one stick or both sticks. Returns whether any
+    /// playback was stopped and refreshes the virtual controller output immediately.
+    /// </summary>
+    public bool CancelActiveTrajectory(AnalogStickId? stick = null)
+    {
+        ThrowIfDisposed();
+        List<TrajectoryPlaybackEvent> playbackEvents;
+        lock (_mappingSync)
+        {
+            var timestamp = Math.Max(_timeProvider.GetTimestamp(), _lastAnalogTimestamp);
+            playbackEvents = _trajectoryPlayback.Cancel(stick, TrajectoryStopReason.Cancelled, timestamp).ToList();
+            if (playbackEvents.Count == 0)
+            {
+                return false;
+            }
+
+            ApplyTrajectoryEventsLocked(playbackEvents, timestamp);
+            if (EmulationManager.IsEmulationStarted && GetSelectedSlot() is { } slot)
+            {
+                PublishAnalogLocked(slot, timestamp);
+            }
+        }
+
+        RaiseTrajectoryPlaybackChangedIfAny(playbackEvents);
+        return true;
+    }
 
     /// <summary>
     /// Gets the runtime mapping profile actually handed to the executor, context controller and
@@ -2437,7 +2655,17 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                         var eventTimestamp = e.Timestamp > 0 ? e.Timestamp : _timeProvider.GetTimestamp();
                         var timestamp = Math.Max(eventTimestamp, _lastAnalogTimestamp);
                         _analogRuntime.SetPhysicalKeyState(e.Key, e.IsDown, timestamp);
+                        var playbackEvents = new List<TrajectoryPlaybackEvent>();
+                        playbackEvents.AddRange(_trajectoryPlayback.Update(timestamp));
+                        playbackEvents.AddRange(
+                            _trajectoryPlayback.HandleKey(GetProfileTrajectoriesLocked(), e.Key, e.IsDown, timestamp));
+                        if (playbackEvents.Count > 0)
+                        {
+                            ApplyTrajectoryEventsLocked(playbackEvents, timestamp);
+                        }
+
                         PublishAnalogLocked(slot, timestamp);
+                        RaiseTrajectoryPlaybackChangedIfAnyLocked(playbackEvents);
                     }
                 }
             }
@@ -2589,12 +2817,15 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             _pendingMouseKey = null;
         }
 
+        var playbackEvents = _trajectoryPlayback.Cancel(null, TrajectoryStopReason.Reset, _lastAnalogTimestamp);
         _analogRuntime.Reset();
         _lastAnalogTimestamp = 0;
         if (slot is not null)
         {
             _analogRuntime.Publish(slot.Output, _analogRuntime.LastFrame);
         }
+
+        RaiseTrajectoryPlaybackChangedIfAnyLocked(playbackEvents);
     }
 
     private IEmulationSlot? GetSelectedSlot() =>
@@ -2748,6 +2979,120 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         }
 
         return Enum.TryParse(semanticId[prefix.Length..], ignoreCase: true, out key) && key != InputKey.None;
+    }
+
+    private TrajectoryLibraryDocument LoadTrajectoryDocumentCore()
+    {
+        try
+        {
+            return _trajectoryStore.LoadDocument();
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogWarning(
+                exception,
+                "Reading trajectory library from {File} failed; using an empty library",
+                _trajectoryStore.FilePath);
+            return new TrajectoryLibraryDocument();
+        }
+    }
+
+    private IReadOnlyList<AnalogTrajectoryDefinition> GetProfileTrajectoriesLocked()
+    {
+        var profileId = ResolveActiveProfileLocked().ProfileId;
+        return _trajectories
+            .Where(trajectory => string.IsNullOrWhiteSpace(trajectory.ProfileId)
+                || string.Equals(trajectory.ProfileId.Trim(), profileId, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+    }
+
+    private void ApplyTrajectoryEventsLocked(IReadOnlyList<TrajectoryPlaybackEvent> events, long timestamp)
+    {
+        foreach (var playbackEvent in events)
+        {
+            try
+            {
+                if (playbackEvent.Kind == TrajectoryPlaybackEventKind.Started)
+                {
+                    var points = playbackEvent.Definition.BuildPlaybackPoints();
+                    _analogRuntime.Engine.Execute(
+                        new PlayTrajectoryCommand(
+                            playbackEvent.Stick,
+                            points,
+                            playbackEvent.Definition.Loop),
+                        timestamp);
+                }
+                else
+                {
+                    _analogRuntime.Engine.Execute(
+                        new CancelAnalogSourceCommand(playbackEvent.Stick),
+                        timestamp);
+                }
+            }
+            catch (Exception exception)
+            {
+                _logger?.LogDebug(
+                    exception,
+                    "Applying a trajectory playback transition for {Trajectory} failed",
+                    playbackEvent.Definition.Name);
+            }
+        }
+    }
+
+    private List<TrajectoryPlaybackEvent> CancelActiveTrajectoriesForDefinitionLocked(
+        string definitionId,
+        TrajectoryStopReason reason)
+    {
+        var sticks = _trajectoryPlayback.ActiveStates
+            .Where(state => string.Equals(state.DefinitionId, definitionId, StringComparison.OrdinalIgnoreCase))
+            .Select(state => (AnalogStickId?)state.Stick)
+            .ToList();
+        var events = new List<TrajectoryPlaybackEvent>();
+        if (sticks.Count == 0)
+        {
+            return events;
+        }
+
+        var timestamp = Math.Max(_timeProvider.GetTimestamp(), _lastAnalogTimestamp);
+        foreach (var stick in sticks)
+        {
+            events.AddRange(_trajectoryPlayback.Cancel(stick, reason, timestamp));
+        }
+
+        if (events.Count > 0)
+        {
+            ApplyTrajectoryEventsLocked(events, timestamp);
+            if (EmulationManager.IsEmulationStarted && GetSelectedSlot() is { } slot)
+            {
+                PublishAnalogLocked(slot, timestamp);
+            }
+        }
+
+        return events;
+    }
+
+    private void RaiseTrajectoryPlaybackChangedIfAnyLocked(IReadOnlyList<TrajectoryPlaybackEvent> events)
+    {
+        if (events.Count == 0)
+        {
+            return;
+        }
+
+        TrajectoryPlaybackChanged?.Invoke(
+            this,
+            new TrajectoryPlaybackChangedEventArgs(events.ToList(), _trajectoryPlayback.ActiveStates));
+    }
+
+    private void RaiseTrajectoryPlaybackChangedIfAny(IReadOnlyList<TrajectoryPlaybackEvent> events)
+    {
+        if (events.Count == 0)
+        {
+            return;
+        }
+
+        TrajectoryPlaybackChanged?.Invoke(
+            this,
+            new TrajectoryPlaybackChangedEventArgs(events.ToList(), ActiveTrajectories));
     }
 
     private MappingProfileStoreDocument LoadMappingProfilesDocumentCore()
@@ -2987,7 +3332,14 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
 
                 var timestamp = Math.Max(_timeProvider.GetTimestamp(), _lastAnalogTimestamp);
                 timestamp = FlushPendingMouseLocked(timestamp);
+                var playbackEvents = _trajectoryPlayback.Update(timestamp);
+                if (playbackEvents.Count > 0)
+                {
+                    ApplyTrajectoryEventsLocked(playbackEvents, timestamp);
+                }
+
                 PublishAnalogLocked(slot, timestamp);
+                RaiseTrajectoryPlaybackChangedIfAnyLocked(playbackEvents);
             }
         }
         catch (Exception exception)
