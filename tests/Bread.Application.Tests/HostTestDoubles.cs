@@ -65,9 +65,12 @@ internal sealed class FakeInputMonitor : IInputMonitor
         return null;
     }
 
-    public void RaiseInput(InputDevice device, InputKey key, bool isDown)
+    public void RaiseInput(InputDevice device, InputKey key, bool isDown, long? timestampTicks = null)
     {
-        InputActivity?.Invoke(this, new InputEventArgs(device, key, isDown, false));
+        InputActivity?.Invoke(this, new InputEventArgs(device, key, isDown, false)
+        {
+            Timestamp = timestampTicks ?? global::System.Diagnostics.Stopwatch.GetTimestamp(),
+        });
     }
 
     public void RaiseDeviceChanged(InputDevice device, bool isRemoved)
@@ -491,6 +494,7 @@ internal sealed class HostFixture : IDisposable
             GameProfilesFilePath = Temp.File("game_profiles.yaml"),
             MappingProfilesFilePath = Temp.File("mapping_profiles.json"),
             TrajectoriesFilePath = Temp.File("trajectories.json"),
+            MacrosFilePath = Temp.File("macros.json"),
             GameProfilePollInterval = TimeSpan.FromSeconds(2),
             EmulationManagerOptions = new EmulationManagerOptions
             {

@@ -3,6 +3,7 @@ namespace Bread.Application;
 using Bread.Core.Analog;
 using Bread.Core.Emulation;
 using Bread.Core.Input;
+using Bread.Core.Macros;
 using Bread.Core.Preset;
 using Bread.Core.Services;
 using Bread.Core.Translation;
@@ -33,6 +34,12 @@ public sealed class BreadHostOptions
 
     /// <summary>Gets the analogue trajectory library JSON file path.</summary>
     public string TrajectoriesFilePath { get; init; } = Path.Combine(DefaultDataDirectory, TrajectoryLibraryStore.FileName);
+
+    /// <summary>Gets the macro studio library JSON file path.</summary>
+    public string MacrosFilePath { get; init; } = Path.Combine(DefaultDataDirectory, MacroLibraryStore.FileName);
+
+    /// <summary>Gets how many macros may run at the same time (1-8).</summary>
+    public int MaxConcurrentMacros { get; init; } = 2;
 
     /// <summary>Gets a value indicating whether the hidshim-style masking service is composed.</summary>
     public bool EnableHidMasking { get; init; } = true;

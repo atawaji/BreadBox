@@ -9,6 +9,7 @@ using Bread.Core.Diagnostics;
 using Bread.Core.Domain;
 using Bread.Core.Emulation;
 using Bread.Core.Input;
+using Bread.Core.Macros;
 using Bread.Core.Masking;
 using Bread.Core.Preset;
 using Bread.Core.Profiles;
@@ -49,6 +50,12 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
     private readonly List<AnalogTrajectoryDefinition> _trajectories;
     private readonly TrajectoryPlaybackController _trajectoryPlayback = new();
     private readonly MotionTimelineRecorder _timeline = new();
+    private readonly MacroLibraryStore _macroStore;
+    private readonly List<MacroDefinition> _macros;
+    private readonly MacroScheduler _macroScheduler;
+    private readonly MacroRecorder _macroRecorder = new();
+    private InputSnapshot? _lastMappingSnapshot;
+    private int _lastAppliedMacroOverlayVersion;
     private readonly Dictionary<uint, string> _slotMappingProfiles = new();
     private const double TimelineAnalogEpsilon = 0.002;
     private string _timelineLastActivatedSignature = string.Empty;
@@ -138,6 +145,18 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             throw new ArgumentException("A trajectories file path is required.", nameof(options));
         }
 
+        if (string.IsNullOrWhiteSpace(options.MacrosFilePath))
+        {
+            throw new ArgumentException("A macros file path is required.", nameof(options));
+        }
+
+        if (options.MaxConcurrentMacros is < MacroScheduler.MinConcurrentLimit or > MacroScheduler.MaxConcurrentLimit)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(options),
+                $"MaxConcurrentMacros must be between {MacroScheduler.MinConcurrentLimit} and {MacroScheduler.MaxConcurrentLimit}.");
+        }
+
         if (gamepadFactory is null)
         {
             gamepadFactory = xinputBus is HidMaestroBus bus
@@ -180,6 +199,11 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         _trajectoryStore = new TrajectoryLibraryStore(options.TrajectoriesFilePath);
         var trajectoryDocument = LoadTrajectoryDocumentCore();
         _trajectories = trajectoryDocument.Trajectories.ToList();
+
+        _macroStore = new MacroLibraryStore(options.MacrosFilePath);
+        var macroDocument = LoadMacroDocumentCore();
+        _macros = macroDocument.Macros.ToList();
+        _macroScheduler = new MacroScheduler(options.MaxConcurrentMacros);
 
         _selectedSlot = mappingDocument.SelectedSlot is >= 1 and <= 4 ? mappingDocument.SelectedSlot.Value : 1;
         if (_mappingProfiles.Count == 0)
@@ -293,6 +317,15 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
 
     /// <summary>Raised after trajectory playback starts or stops on a stick.</summary>
     public event EventHandler<TrajectoryPlaybackChangedEventArgs>? TrajectoryPlaybackChanged;
+
+    /// <summary>Raised after the persisted macro library was saved, deleted or imported.</summary>
+    public event EventHandler? MacrosChanged;
+
+    /// <summary>Raised after macro runs start, pause, resume or stop.</summary>
+    public event EventHandler<MacroRunChangedEventArgs>? MacroRunChanged;
+
+    /// <summary>Raised when macro recording starts, commits or is cancelled.</summary>
+    public event EventHandler? MacroRecordingChanged;
 
     /// <summary>
     /// Raised for every relative mouse movement reported by the capture layer, before the
@@ -673,7 +706,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             if (EmulationManager.IsEmulationStarted && previousSlot is not null)
             {
                 _mappingExecutor.Reset(previousSlot.Output, _keyboardOutput);
-                ResetAnalogLocked(previousSlot);
+                ResetAnalogLocked(previousSlot, MacroStopReason.ScopeChanged);
             }
 
             _selectedSlot = slotNumber;
@@ -742,7 +775,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                 if (EmulationManager.IsEmulationStarted && selectedSlot is not null)
                 {
                     _mappingExecutor.Reset(selectedSlot.Output, _keyboardOutput);
-                    ResetAnalogLocked(selectedSlot);
+                    ResetAnalogLocked(selectedSlot, MacroStopReason.ScopeChanged);
                 }
 
                 RefreshActiveRuntimeProfileLocked(previousProfile, selectedSlot, forceCompositionRefresh: false);
@@ -2085,6 +2118,489 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         }
     }
 
+    /// <summary>Gets the persistence store for the macro studio library.</summary>
+    public MacroLibraryStore MacroStore => _macroStore;
+
+    /// <summary>Gets clones of every saved macro in library order.</summary>
+    public IReadOnlyList<MacroDefinition> Macros
+    {
+        get
+        {
+            lock (_mappingSync)
+            {
+                return _macros.Select(macro => macro.Clone()).ToList();
+            }
+        }
+    }
+
+    /// <summary>Gets whether the last macro library load recovered from the <c>.bak</c> backup.</summary>
+    public bool MacrosRecoveredFromBackup => _macroStore.LastLoadRecoveredFromBackup;
+
+    /// <summary>Gets the configured limit on simultaneously running macros.</summary>
+    public int MaxConcurrentMacros => _macroScheduler.MaxConcurrent;
+
+    /// <summary>Gets the macros currently owned by the scheduler.</summary>
+    public IReadOnlyList<ActiveMacroState> ActiveMacros
+    {
+        get
+        {
+            lock (_mappingSync)
+            {
+                return _macroScheduler.ActiveStates;
+            }
+        }
+    }
+
+    /// <summary>Gets whether an opt-in macro recording is currently capturing physical input.</summary>
+    public bool IsMacroRecording => _macroRecorder.IsRecording;
+
+    /// <summary>Gets the number of events dropped during the active recording because a limit was reached.</summary>
+    public int MacroRecordingDroppedEvents => _macroRecorder.DroppedEvents;
+
+    /// <summary>Gets the elapsed milliseconds of the active recording, or zero when idle.</summary>
+    public double MacroRecordingElapsedMs => _macroRecorder.ElapsedMs;
+
+    /// <summary>Gets the number of discrete steps captured so far in the active recording.</summary>
+    public int MacroRecordingStepCount => _macroRecorder.RecordedStepCount;
+
+    /// <summary>Gets the dropped-event count of the most recently completed recording.</summary>
+    public int LastMacroRecordingDroppedEvents => _macroRecorder.LastDroppedEvents;
+
+    /// <summary>
+    /// Validates and persists a macro (replacing an existing entry with the same id). Any active
+    /// run of the same id is cancelled first.
+    /// </summary>
+    public bool TrySaveMacro(MacroDefinition definition, out string error)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(definition);
+        var errors = definition.Validate();
+        if (errors.Count > 0)
+        {
+            error = string.Join(" ", errors);
+            return false;
+        }
+
+        var copy = definition.Clone();
+        copy.Id = copy.Id.Trim();
+        copy.Name = copy.Name.Trim();
+        copy.ProfileId = string.IsNullOrWhiteSpace(copy.ProfileId) ? null : copy.ProfileId.Trim();
+        List<MacroSchedulerEvent> runEvents;
+        lock (_mappingSync)
+        {
+            var candidate = _macros.Select(macro => macro.Clone()).ToList();
+            var index = candidate.FindIndex(existing =>
+                string.Equals(existing.Id, copy.Id, StringComparison.OrdinalIgnoreCase));
+            if (index >= 0)
+            {
+                candidate[index] = copy;
+            }
+            else
+            {
+                candidate.Add(copy);
+            }
+
+            try
+            {
+                _macroStore.SaveDocument(new MacroLibraryDocument { Macros = candidate });
+            }
+            catch (Exception exception)
+            {
+                _logger?.LogWarning(exception, "Saving macro library to {File} failed", _macroStore.FilePath);
+                error = $"The macro library could not be saved: {exception.Message}";
+                return false;
+            }
+
+            _macros.Clear();
+            _macros.AddRange(candidate);
+            runEvents = CancelMacrosByIdsLocked(new[] { copy.Id }, MacroStopReason.Replaced);
+        }
+
+        error = string.Empty;
+        MacrosChanged?.Invoke(this, EventArgs.Empty);
+        RaiseMacroRunChangedIfAny(runEvents);
+        OnPropertyChanged(nameof(Macros));
+        RaiseStateChanged();
+        return true;
+    }
+
+    /// <summary>Deletes a saved macro by id. Any active run of that macro is cancelled first.</summary>
+    public bool TryDeleteMacro(string id, out string error)
+    {
+        ThrowIfDisposed();
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            error = "A macro id is required.";
+            return false;
+        }
+
+        List<MacroSchedulerEvent> runEvents;
+        lock (_mappingSync)
+        {
+            var trimmed = id.Trim();
+            var candidate = _macros.Where(macro =>
+                    !string.Equals(macro.Id, trimmed, StringComparison.OrdinalIgnoreCase))
+                .Select(macro => macro.Clone())
+                .ToList();
+            if (candidate.Count == _macros.Count)
+            {
+                error = $"Macro '{id}' was not found.";
+                return false;
+            }
+
+            try
+            {
+                _macroStore.SaveDocument(new MacroLibraryDocument { Macros = candidate });
+            }
+            catch (Exception exception)
+            {
+                _logger?.LogWarning(exception, "Saving macro library to {File} failed", _macroStore.FilePath);
+                error = $"The macro library could not be saved: {exception.Message}";
+                return false;
+            }
+
+            _macros.Clear();
+            _macros.AddRange(candidate);
+            runEvents = CancelMacroByIdLocked(trimmed, MacroStopReason.Cancelled);
+        }
+
+        error = string.Empty;
+        MacrosChanged?.Invoke(this, EventArgs.Empty);
+        RaiseMacroRunChangedIfAny(runEvents);
+        OnPropertyChanged(nameof(Macros));
+        RaiseStateChanged();
+        return true;
+    }
+
+    /// <summary>Serialises the current macro library as JSON.</summary>
+    public bool TryExportMacros(out string json, out string error)
+    {
+        ThrowIfDisposed();
+        try
+        {
+            List<MacroDefinition> clones;
+            lock (_mappingSync)
+            {
+                clones = _macros.Select(macro => macro.Clone()).ToList();
+            }
+
+            json = MacroLibraryStore.ToJson(new MacroLibraryDocument { Macros = clones });
+            error = string.Empty;
+            return true;
+        }
+        catch (Exception exception)
+        {
+            json = string.Empty;
+            _logger?.LogWarning(exception, "Exporting the macro library failed");
+            error = $"The macro library could not be exported: {exception.Message}";
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Imports a macro library JSON document. With <paramref name="replaceExisting"/> the
+    /// current library is replaced; otherwise imported macros are upserted by id. Active runs
+    /// of replaced macros (or all runs on replace) are cancelled. The library is only updated
+    /// after the imported document validates and saves cleanly.
+    /// </summary>
+    public bool TryImportMacros(string json, bool replaceExisting, out int imported, out string error)
+    {
+        ThrowIfDisposed();
+        imported = 0;
+        MacroLibraryDocument document;
+        try
+        {
+            document = MacroLibraryStore.FromJsonDocument(json);
+        }
+        catch (Exception exception)
+        {
+            error = $"The macro library could not be imported: {exception.Message}";
+            return false;
+        }
+
+        var incoming = document.Macros
+            .Select(macro =>
+            {
+                var copy = macro.Clone();
+                copy.Id = copy.Id.Trim();
+                copy.Name = copy.Name.Trim();
+                copy.ProfileId = string.IsNullOrWhiteSpace(copy.ProfileId) ? null : copy.ProfileId.Trim();
+                return copy;
+            })
+            .ToList();
+
+        List<MacroSchedulerEvent> runEvents;
+        lock (_mappingSync)
+        {
+            List<MacroDefinition> candidate;
+            bool replaceAll;
+            if (replaceExisting)
+            {
+                candidate = incoming.Select(macro => macro.Clone()).ToList();
+                replaceAll = true;
+            }
+            else
+            {
+                candidate = _macros.Select(macro => macro.Clone()).ToList();
+                foreach (var macro in incoming)
+                {
+                    var index = candidate.FindIndex(existing =>
+                        string.Equals(existing.Id, macro.Id, StringComparison.OrdinalIgnoreCase));
+                    if (index >= 0)
+                    {
+                        candidate[index] = macro.Clone();
+                    }
+                    else
+                    {
+                        candidate.Add(macro.Clone());
+                    }
+                }
+
+                replaceAll = false;
+            }
+
+            try
+            {
+                _macroStore.SaveDocument(new MacroLibraryDocument { Macros = candidate });
+            }
+            catch (Exception exception)
+            {
+                _logger?.LogWarning(exception, "Saving macro library to {File} failed", _macroStore.FilePath);
+                error = $"The macro library could not be saved: {exception.Message}";
+                return false;
+            }
+
+            _macros.Clear();
+            _macros.AddRange(candidate);
+            runEvents = replaceAll
+                ? CancelAllMacrosLocked(MacroStopReason.Replaced)
+                : CancelMacrosByIdsLocked(incoming.Select(macro => macro.Id), MacroStopReason.Replaced);
+        }
+
+        imported = incoming.Count;
+        error = string.Empty;
+        MacrosChanged?.Invoke(this, EventArgs.Empty);
+        RaiseMacroRunChangedIfAny(runEvents);
+        OnPropertyChanged(nameof(Macros));
+        RaiseStateChanged();
+        return true;
+    }
+
+    /// <summary>
+    /// Starts a saved macro manually (one-shot Press semantics). Emulation must be running and
+    /// the macro must be valid and bound to the current profile and slot scope.
+    /// </summary>
+    public bool TryStartMacro(string id, out string error)
+    {
+        ThrowIfDisposed();
+        List<MacroSchedulerEvent> runEvents;
+        lock (_mappingSync)
+        {
+            if (!EmulationManager.IsEmulationStarted)
+            {
+                error = "Start emulation before running a macro.";
+                return false;
+            }
+
+            if (_macroRecorder.IsRecording)
+            {
+                error = "Stop recording before running a macro.";
+                return false;
+            }
+
+            var macro = _macros.FirstOrDefault(existing =>
+                string.Equals(existing.Id, id?.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (macro is null)
+            {
+                error = $"Macro '{id}' was not found.";
+                return false;
+            }
+
+            var validation = macro.Validate();
+            if (validation.Count > 0)
+            {
+                error = string.Join(" ", validation);
+                return false;
+            }
+
+            var profileId = ResolveActiveProfileLocked().ProfileId;
+            if (!IsMacroInScopeLocked(macro, profileId, _selectedSlot))
+            {
+                error = $"Macro '{macro.Name}' is not bound to the current profile or slot.";
+                return false;
+            }
+
+            var timestamp = Math.Max(_timeProvider.GetTimestamp(), _lastAnalogTimestamp);
+            runEvents = _macroScheduler.StartManual(macro, timestamp, out error).ToList();
+            if (error.Length > 0)
+            {
+                return false;
+            }
+
+            ApplyMappingsLocked(_lastMappingSnapshot ?? InputStateStore.CreateSnapshot(), timestamp);
+        }
+
+        RaiseMacroRunChangedIfAny(runEvents);
+        return true;
+    }
+
+    /// <summary>Pauses a running macro; its held inputs are released until it resumes.</summary>
+    public bool TryPauseMacro(string id, out string error)
+    {
+        ThrowIfDisposed();
+        List<MacroSchedulerEvent> runEvents;
+        lock (_mappingSync)
+        {
+            var state = FindActiveMacroLocked(id);
+            if (state is null)
+            {
+                error = $"Macro '{id}' is not running.";
+                return false;
+            }
+
+            if (state.IsPaused)
+            {
+                error = $"Macro '{state.Name}' is already paused.";
+                return false;
+            }
+
+            var timestamp = Math.Max(_timeProvider.GetTimestamp(), _lastAnalogTimestamp);
+            runEvents = _macroScheduler.Pause(state.MacroId, timestamp).ToList();
+            if (runEvents.Count > 0 && EmulationManager.IsEmulationStarted)
+            {
+                ApplyMappingsLocked(_lastMappingSnapshot ?? InputStateStore.CreateSnapshot(), timestamp);
+            }
+        }
+
+        error = string.Empty;
+        RaiseMacroRunChangedIfAny(runEvents);
+        return true;
+    }
+
+    /// <summary>Resumes a paused macro from the start of its current step.</summary>
+    public bool TryResumeMacro(string id, out string error)
+    {
+        ThrowIfDisposed();
+        List<MacroSchedulerEvent> runEvents;
+        lock (_mappingSync)
+        {
+            var state = FindActiveMacroLocked(id);
+            if (state is null)
+            {
+                error = $"Macro '{id}' is not running.";
+                return false;
+            }
+
+            if (!state.IsPaused)
+            {
+                error = $"Macro '{state.Name}' is not paused.";
+                return false;
+            }
+
+            var timestamp = Math.Max(_timeProvider.GetTimestamp(), _lastAnalogTimestamp);
+            runEvents = _macroScheduler.Resume(state.MacroId, timestamp).ToList();
+            if (runEvents.Count > 0)
+            {
+                ApplyMappingsLocked(_lastMappingSnapshot ?? InputStateStore.CreateSnapshot(), timestamp);
+            }
+        }
+
+        error = string.Empty;
+        RaiseMacroRunChangedIfAny(runEvents);
+        return true;
+    }
+
+    /// <summary>Cancels one running macro, or every running macro when id is null.</summary>
+    public bool CancelActiveMacro(string? macroId = null)
+    {
+        ThrowIfDisposed();
+        List<MacroSchedulerEvent> runEvents;
+        lock (_mappingSync)
+        {
+            var timestamp = Math.Max(_timeProvider.GetTimestamp(), _lastAnalogTimestamp);
+            runEvents = _macroScheduler.Cancel(macroId, MacroStopReason.Cancelled, timestamp).ToList();
+            if (runEvents.Count > 0 && EmulationManager.IsEmulationStarted)
+            {
+                ApplyMappingsLocked(_lastMappingSnapshot ?? InputStateStore.CreateSnapshot(), timestamp);
+            }
+        }
+
+        RaiseMacroRunChangedIfAny(runEvents);
+        return runEvents.Any(item => item.Kind == MacroSchedulerEventKind.Stopped);
+    }
+
+    /// <summary>
+    /// Starts an opt-in macro recording of physical keyboard, mouse button and mouse movement
+    /// input for the selected slot. Recording is only allowed while emulation is stopped.
+    /// </summary>
+    public bool TryStartMacroRecording(out string error)
+    {
+        ThrowIfDisposed();
+        lock (_mappingSync)
+        {
+            if (EmulationManager.IsEmulationStarted)
+            {
+                error = "Stop emulation before recording a macro.";
+                return false;
+            }
+
+            if (_macroRecorder.IsRecording)
+            {
+                error = "Macro recording is already active.";
+                return false;
+            }
+
+            if (!_macroRecorder.Start(_timeProvider.GetTimestamp()))
+            {
+                error = "Macro recording could not be started.";
+                return false;
+            }
+        }
+
+        error = string.Empty;
+        MacroRecordingChanged?.Invoke(this, EventArgs.Empty);
+        RaiseStateChanged();
+        return true;
+    }
+
+    /// <summary>
+    /// Stops the active recording and returns the captured draft macro without saving it.
+    /// Returns null when no recording is active or no input was captured.
+    /// </summary>
+    public MacroDefinition? StopMacroRecording()
+    {
+        ThrowIfDisposed();
+        var wasRecording = _macroRecorder.IsRecording;
+        MacroDefinition? definition;
+        lock (_mappingSync)
+        {
+            definition = _macroRecorder.Stop(_timeProvider.GetTimestamp());
+        }
+
+        if (wasRecording)
+        {
+            MacroRecordingChanged?.Invoke(this, EventArgs.Empty);
+            RaiseStateChanged();
+        }
+
+        return definition;
+    }
+
+    /// <summary>Abandons the active recording without producing a draft macro.</summary>
+    public bool CancelMacroRecording()
+    {
+        ThrowIfDisposed();
+        var wasRecording = _macroRecorder.IsRecording;
+        _macroRecorder.Cancel();
+        if (wasRecording)
+        {
+            MacroRecordingChanged?.Invoke(this, EventArgs.Empty);
+            RaiseStateChanged();
+        }
+
+        return wasRecording;
+    }
+
     /// <summary>Captures a diagnostics snapshot for a diagnostics view.</summary>
     public BreadDiagnostics GetDiagnostics()
     {
@@ -2114,6 +2630,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         }
 
         _disposed = true;
+        _macroRecorder.Cancel();
         DisposeProfileTimer();
         DisposeAnalogTimer();
 
@@ -2165,7 +2682,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                     _mappingExecutor.Reset(keyboardOutput: _keyboardOutput);
                 }
 
-                ResetAnalogLocked(slot);
+                ResetAnalogLocked(slot, MacroStopReason.Reset, raiseMacroEvents: false);
             }
         }
         catch (Exception exception)
@@ -2533,6 +3050,26 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
     {
         if (EmulationManager.IsEmulationStarted)
         {
+            // A recording is only valid while emulation is stopped; refuse to let a capture
+            // continue once synthetic outputs may be produced.
+            var recordingCancelled = _macroRecorder.IsRecording;
+            if (recordingCancelled)
+            {
+                _macroRecorder.Cancel();
+            }
+
+            lock (_mappingSync)
+            {
+                _macroScheduler.Cancel(null, MacroStopReason.Reset, Math.Max(_timeProvider.GetTimestamp(), _lastAnalogTimestamp));
+                _lastMappingSnapshot = null;
+                _lastAppliedMacroOverlayVersion = _macroScheduler.OverlayVersion;
+            }
+
+            if (recordingCancelled)
+            {
+                MacroRecordingChanged?.Invoke(this, EventArgs.Empty);
+            }
+
             // Apply mappings once immediately so inputs already held at start-up take effect
             // without waiting for the next physical input change.
             ApplyMappings(InputStateStore.CreateSnapshot());
@@ -2555,7 +3092,8 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                         _mappingExecutor.Reset(keyboardOutput: _keyboardOutput);
                     }
 
-                    ResetAnalogLocked(slot);
+                    ResetAnalogLocked(slot, MacroStopReason.EmulationStopped);
+                    _lastMappingSnapshot = null;
                     _contextResolution = _contextController.Cancel();
                     _contextSignature = BuildContextSignature(_contextResolution);
                 }
@@ -2674,7 +3212,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         }
     }
 
-    private void CancelAnalogAndCenter()
+    private void CancelAnalogAndCenter(MacroStopReason macroReason = MacroStopReason.ScopeChanged)
     {
         try
         {
@@ -2684,7 +3222,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                 if (slot is not null)
                 {
                     SyncCircularProfileLocked(slot);
-                    ResetAnalogLocked(slot);
+                    ResetAnalogLocked(slot, macroReason);
                 }
             }
         }
@@ -2711,7 +3249,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             || (slot.Mouse is not null && slot.Mouse.Match(e.ChangedDevice));
         if (matches)
         {
-            CancelAnalogAndCenter();
+            CancelAnalogAndCenter(MacroStopReason.DeviceRemoved);
         }
     }
 
@@ -2773,9 +3311,23 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                 return;
             }
 
+            if (_macroRecorder.IsRecording && IsMouseInRecordingScope(mouse))
+            {
+                var recordTimestamp = e.Timestamp > 0 ? e.Timestamp : _timeProvider.GetTimestamp();
+                _macroRecorder.RecordMouseButton(e.Key, e.IsDown, recordTimestamp);
+            }
+
             var mouseId = MouseControls.ButtonSource(e.Key, MouseControls.GetStateDeviceId(mouse));
             InputStateStore.UpdateMouse(mouseId, e.IsDown);
             return;
+        }
+
+        if (_macroRecorder.IsRecording
+            && MacroInputKeys.IsKeyboardKey(e.Key)
+            && IsKeyboardInRecordingScope(e.InputDevice))
+        {
+            var recordTimestamp = e.Timestamp > 0 ? e.Timestamp : _timeProvider.GetTimestamp();
+            _macroRecorder.RecordKey(e.Key, e.IsDown, recordTimestamp);
         }
 
         if (EmulationManager.IsEmulationStarted)
@@ -2800,8 +3352,13 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                             ApplyTrajectoryEventsLocked(playbackEvents, timestamp);
                         }
 
+                        var macroEvents = _macroRecorder.IsRecording
+                            ? Array.Empty<MacroSchedulerEvent>()
+                            : _macroScheduler.HandleKey(GetScopedMacrosLocked(), e.Key, e.IsDown, timestamp);
+
                         PublishAnalogLocked(slot, timestamp);
                         RaiseTrajectoryPlaybackChangedIfAnyLocked(playbackEvents);
+                        RaiseMacroRunChangedIfAny(macroEvents);
                     }
                 }
             }
@@ -2850,6 +3407,11 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                 e.DeltaX,
                 e.DeltaY,
                 observedTimestamp));
+
+        if (_macroRecorder.IsRecording && IsMouseInRecordingScope(e.InputDevice))
+        {
+            _macroRecorder.RecordMouseMovement(e.DeltaX, e.DeltaY, observedTimestamp);
+        }
 
         if (!EmulationManager.IsEmulationStarted)
         {
@@ -2958,7 +3520,10 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         RecordTimelineAnalogLocked(frame, timestamp);
     }
 
-    private void ResetAnalogLocked(IEmulationSlot? slot)
+    private void ResetAnalogLocked(
+        IEmulationSlot? slot,
+        MacroStopReason macroReason = MacroStopReason.Reset,
+        bool raiseMacroEvents = true)
     {
         lock (_mouseAccumSync)
         {
@@ -2968,6 +3533,8 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             _pendingMouseKey = null;
         }
 
+        var macroTimestamp = Math.Max(_timeProvider.GetTimestamp(), _lastAnalogTimestamp);
+        var macroEvents = _macroScheduler.Cancel(null, macroReason, macroTimestamp);
         var playbackEvents = _trajectoryPlayback.Cancel(null, TrajectoryStopReason.Reset, _lastAnalogTimestamp);
         _analogRuntime.Reset();
         _lastAnalogTimestamp = 0;
@@ -2978,6 +3545,10 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         }
 
         RaiseTrajectoryPlaybackChangedIfAnyLocked(playbackEvents);
+        if (raiseMacroEvents)
+        {
+            RaiseMacroRunChangedIfAny(macroEvents);
+        }
     }
 
     private IEmulationSlot? GetSelectedSlot() =>
@@ -3031,7 +3602,10 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         ApplyMappings(snapshot);
     }
 
-    private void ApplyMappings(InputSnapshot snapshot)
+    private void ApplyMappings(InputSnapshot snapshot) =>
+        ApplyMappingsLocked(snapshot, explicitTimestamp: null);
+
+    private void ApplyMappingsLocked(InputSnapshot snapshot, long? explicitTimestamp)
     {
         if (_disposed || !EmulationManager.IsEmulationStarted)
         {
@@ -3049,11 +3623,14 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                 }
 
                 var timestamp = Math.Max(
-                    snapshot.TimestampTicks > 0 ? snapshot.TimestampTicks : _timeProvider.GetTimestamp(),
+                    explicitTimestamp
+                        ?? (snapshot.TimestampTicks > 0 ? snapshot.TimestampTicks : _timeProvider.GetTimestamp()),
                     _lastAnalogTimestamp);
                 timestamp = FlushPendingMouseLocked(timestamp);
+                _lastMappingSnapshot = snapshot;
                 SyncCircularProfileLocked(slot);
-                var heldKeys = ExtractHeldKeys(snapshot);
+                var merged = MergeMacroOverlayLocked(slot, snapshot);
+                var heldKeys = ExtractHeldKeys(merged);
                 var states = MappingApplicationStates.None;
                 if (EmulationManager.IsEmulationStarted)
                 {
@@ -3072,7 +3649,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
 
                 var resolution = _contextController.Update(heldKeys, states, _isApplicationFocused);
                 var contextChanged = ApplyContextResolutionLocked(resolution);
-                var slotSnapshot = FilterSnapshotForSlot(slot, snapshot);
+                var slotSnapshot = FilterSnapshotForSlot(slot, merged);
                 var mappingResult = _mappingExecutor.Apply(
                     slotSnapshot,
                     slot.Output,
@@ -3081,8 +3658,10 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                     (right, rawValue) => _analogRuntime.CalibrateTrigger(right, rawValue),
                     fullRotationSink: _analogRuntime,
                     timestampTicks: timestamp);
+                ApplyMacroMouseDeltaLocked(slot, timestamp);
                 RecordTimelineMappingAndOutputLocked(mappingResult, timestamp);
                 PublishAnalogLocked(slot, timestamp);
+                _lastAppliedMacroOverlayVersion = _macroScheduler.OverlayVersion;
                 if (contextChanged)
                 {
                     NotifyContextChanged();
@@ -3248,6 +3827,191 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         TrajectoryPlaybackChanged?.Invoke(
             this,
             new TrajectoryPlaybackChangedEventArgs(events.ToList(), ActiveTrajectories));
+    }
+
+    private MacroLibraryDocument LoadMacroDocumentCore()
+    {
+        try
+        {
+            return _macroStore.LoadDocument();
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogWarning(
+                exception,
+                "Reading the macro library from {File} failed; using an empty library",
+                _macroStore.FilePath);
+            return new MacroLibraryDocument();
+        }
+    }
+
+    private void RaiseMacroRunChangedIfAny(IReadOnlyList<MacroSchedulerEvent> events)
+    {
+        if (events.Count == 0)
+        {
+            return;
+        }
+
+        MacroRunChanged?.Invoke(
+            this,
+            new MacroRunChangedEventArgs(events.ToList(), _macroScheduler.ActiveStates));
+    }
+
+    private bool IsMacroInScopeLocked(MacroDefinition macro, string activeProfileId, uint selectedSlot)
+    {
+        if (!string.IsNullOrWhiteSpace(macro.ProfileId)
+            && !string.Equals(macro.ProfileId.Trim(), activeProfileId, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return macro.SlotNumber == MacroDefinition.AnySlot || macro.SlotNumber == selectedSlot;
+    }
+
+    private List<MacroDefinition> GetScopedMacrosLocked()
+    {
+        var profileId = ResolveActiveProfileLocked().ProfileId;
+        var slot = _selectedSlot;
+        return _macros
+            .Where(macro => IsMacroInScopeLocked(macro, profileId, slot))
+            .Select(macro => macro.Clone())
+            .ToList();
+    }
+
+    private ActiveMacroState? FindActiveMacroLocked(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return null;
+        }
+
+        var trimmed = id.Trim();
+        return _macroScheduler.ActiveStates.FirstOrDefault(state =>
+            string.Equals(state.MacroId, trimmed, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private List<MacroSchedulerEvent> CancelMacroByIdLocked(string id, MacroStopReason reason)
+    {
+        if (!_macroScheduler.IsActive(id))
+        {
+            return new List<MacroSchedulerEvent>();
+        }
+
+        return CancelMacrosByIdsLocked(new[] { id }, reason);
+    }
+
+    private List<MacroSchedulerEvent> CancelMacrosByIdsLocked(IEnumerable<string> ids, MacroStopReason reason)
+    {
+        var targets = new HashSet<string>(ids, StringComparer.OrdinalIgnoreCase);
+        var activeIds = _macroScheduler.ActiveStates
+            .Where(state => targets.Contains(state.MacroId))
+            .Select(state => state.MacroId)
+            .ToList();
+        if (activeIds.Count == 0)
+        {
+            return new List<MacroSchedulerEvent>();
+        }
+
+        var timestamp = Math.Max(_timeProvider.GetTimestamp(), _lastAnalogTimestamp);
+        var events = new List<MacroSchedulerEvent>();
+        foreach (var activeId in activeIds)
+        {
+            events.AddRange(_macroScheduler.Cancel(activeId, reason, timestamp));
+        }
+
+        RefreshMappingsAfterMacroStopLocked(events, timestamp);
+        return events;
+    }
+
+    private List<MacroSchedulerEvent> CancelAllMacrosLocked(MacroStopReason reason)
+    {
+        var timestamp = Math.Max(_timeProvider.GetTimestamp(), _lastAnalogTimestamp);
+        var events = _macroScheduler.Cancel(null, reason, timestamp).ToList();
+        RefreshMappingsAfterMacroStopLocked(events, timestamp);
+        return events;
+    }
+
+    private void RefreshMappingsAfterMacroStopLocked(IReadOnlyList<MacroSchedulerEvent> events, long timestamp)
+    {
+        if (events.Count > 0 && EmulationManager.IsEmulationStarted)
+        {
+            ApplyMappingsLocked(_lastMappingSnapshot ?? InputStateStore.CreateSnapshot(), timestamp);
+        }
+    }
+
+    private InputSnapshot MergeMacroOverlayLocked(IEmulationSlot slot, InputSnapshot snapshot)
+    {
+        var overlay = _macroScheduler.GetOverlay();
+        if (overlay.IsEmpty)
+        {
+            return snapshot;
+        }
+
+        var timestamp = snapshot.TimestampTicks > 0 ? snapshot.TimestampTicks : _timeProvider.GetTimestamp();
+        var keyboard = new Dictionary<PhysicalInputId, InputValue>(snapshot.KeyboardState);
+        foreach (var key in overlay.Keys)
+        {
+            var id = new PhysicalInputId("macro", InputKind.Key, (int)key, $"Key.{key}");
+            keyboard[id] = new InputValue(id, true, 0, timestamp);
+        }
+
+        var mouse = new Dictionary<PhysicalInputId, InputValue>(snapshot.MouseState);
+        var macroDeviceId = slot.Mouse is { DeviceID: not 0 } slotMouse
+            ? MouseControls.GetStateDeviceId(slotMouse)
+            : MouseControls.DeviceId;
+        foreach (var button in overlay.MouseButtons)
+        {
+            var semantic = MouseControls.SemanticFromInputKey(button);
+            if (semantic is null)
+            {
+                continue;
+            }
+
+            // Physical mouse state keeps released entries after key-up. Replace every entry for
+            // this semantic in the merged copy so wildcard and concrete lookups both resolve to
+            // the macro's synthetic press instead of an older unpressed entry.
+            foreach (var existing in mouse.Keys
+                .Where(key => string.Equals(key.SemanticId, semantic, StringComparison.OrdinalIgnoreCase))
+                .ToList())
+            {
+                mouse.Remove(existing);
+            }
+
+            var id = MouseControls.ButtonSource(button, macroDeviceId);
+            mouse[id] = new InputValue(id, true, 0, timestamp);
+        }
+
+        return new InputSnapshot(keyboard, snapshot.GamepadState, snapshot.TimestampTicks, mouse);
+    }
+
+    private void ApplyMacroMouseDeltaLocked(IEmulationSlot slot, long timestamp)
+    {
+        _macroScheduler.ConsumeMouseDelta(out var deltaX, out var deltaY);
+        if (deltaX == 0 && deltaY == 0)
+        {
+            return;
+        }
+
+        var mouseKey = slot.Mouse is { DeviceID: not 0 } slotMouse
+            ? MouseControls.GetDeviceKey(slotMouse)
+            : MouseControls.DeviceId;
+        _analogRuntime.ProcessMouseMovement(mouseKey, deltaX, deltaY, timestamp);
+    }
+
+    private bool IsKeyboardInRecordingScope(InputDevice device)
+    {
+        var slot = GetSelectedSlot();
+        return slot?.Keyboard is not { } keyboard
+            || keyboard.DeviceID == 0
+            || keyboard.Match(device);
+    }
+
+    private bool IsMouseInRecordingScope(InputDevice device)
+    {
+        var slot = GetSelectedSlot();
+        return slot?.Mouse is not { } mouse
+            || mouse.DeviceID == 0
+            || mouse.Match(device);
     }
 
     private MappingProfileStoreDocument LoadMappingProfilesDocumentCore()
@@ -3493,9 +4257,20 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                     ApplyTrajectoryEventsLocked(playbackEvents, timestamp);
                 }
 
-                PublishAnalogLocked(slot, timestamp);
+                var macroEvents = _macroScheduler.Update(timestamp);
+                if (_macroScheduler.OverlayVersion != _lastAppliedMacroOverlayVersion)
+                {
+                    ApplyMappingsLocked(_lastMappingSnapshot ?? InputStateStore.CreateSnapshot(), timestamp);
+                }
+                else
+                {
+                    ApplyMacroMouseDeltaLocked(slot, timestamp);
+                    PublishAnalogLocked(slot, timestamp);
+                }
+
                 RecordTimelineTrajectoryProgressLocked(timestamp);
                 RaiseTrajectoryPlaybackChangedIfAnyLocked(playbackEvents);
+                RaiseMacroRunChangedIfAny(macroEvents);
             }
         }
         catch (Exception exception)

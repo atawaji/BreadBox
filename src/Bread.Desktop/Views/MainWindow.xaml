@@ -73,6 +73,9 @@
                 <ui:NavigationViewItem Content="Timeline"
                                        Icon="{ui:SymbolIcon History24}"
                                        TargetPageType="{x:Type pages:TimelinePage}" />
+                <ui:NavigationViewItem Content="Macros"
+                                       Icon="{ui:SymbolIcon Flash24}"
+                                       TargetPageType="{x:Type pages:MacroStudioPage}" />
                 <ui:NavigationViewItem Content="About"
                                        Icon="{ui:SymbolIcon Info24}"
                                        TargetPageType="{x:Type pages:AboutPage}" />
