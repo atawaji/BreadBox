@@ -61,6 +61,7 @@ public sealed class Splitter : ObservableObject, IDisposable
     private long _reconciledEvents;
     private bool _shouldBlockKeyboards = true;
     private bool _shouldBlockMice;
+    private volatile bool _translationPaused;
     private volatile bool _disposed;
 
     public Splitter(
@@ -236,6 +237,44 @@ public sealed class Splitter : ObservableObject, IDisposable
     }
 
     public List<InputDevice> AssignedInputDevices => _assignedInputDevices;
+
+    /// <summary>
+    /// Gets whether input translation is paused. While paused, events are not translated,
+    /// preset outputs are released once, and physical input stays available to the desktop.
+    /// </summary>
+    public bool IsTranslationPaused => _translationPaused;
+
+    /// <summary>
+    /// Pauses or resumes translation. Pausing releases every preset contributor and clears
+    /// tracked key state so no virtual control remains held; resuming waits for fresh input
+    /// transitions instead of replaying keys pressed during the pause.
+    /// </summary>
+    public void SetTranslationPaused(bool paused)
+    {
+        lock (_processLock)
+        {
+            if (_disposed || _translationPaused == paused)
+            {
+                return;
+            }
+
+            _translationPaused = paused;
+            if (paused)
+            {
+                _keyStates.Clear();
+                _pressedKeys.Clear();
+                _pressOrder.Clear();
+                CancelAllMacroEngines();
+                foreach (var slot in _emulationManager.Slots)
+                {
+                    slot.Output.ReleaseContributors(ControllerOutputService.PresetContributorPrefix);
+                }
+            }
+        }
+
+        OnPropertyChanged(nameof(IsTranslationPaused));
+        OnPropertyChanged(nameof(ShouldBlockKeyboards));
+    }
 
     public void Dispose()
     {
@@ -658,6 +697,14 @@ public sealed class Splitter : ObservableObject, IDisposable
 
     private void ProcessInputLocked(InputEventArgs e, bool countAsProcessed = true)
     {
+        if (_translationPaused)
+        {
+            // Paused: leave physical input untouched for the desktop and never update
+            // tracked state, so resuming cannot synthesize stale releases or ghost presses.
+            e.Handled = false;
+            return;
+        }
+
         var translationStarted = Stopwatch.GetTimestamp();
         RecordCaptureToTranslationLatency(e, translationStarted);
 

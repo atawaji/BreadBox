@@ -18,7 +18,7 @@ using Microsoft.Extensions.Logging;
 /// reported for diagnostics only; use per-process masking when a controller-only mode is
 /// required.</para>
 /// </remarks>
-public sealed class RawInputMonitor : IInputMonitor
+public sealed class RawInputMonitor : IInputMonitor, IMouseMoveDeadZoneConfigurable
 {
     public const int MouseMoveDeadZoneMin = 0;
     public const int MouseMoveDeadZoneMax = 12;

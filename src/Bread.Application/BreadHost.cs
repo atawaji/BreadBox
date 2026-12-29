@@ -90,6 +90,10 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
     private bool _isApplicationFocused = true;
     private string? _lastPresetError;
     private string? _lastProfileError;
+    private TimeSpan _profilePollInterval;
+    private bool _automaticProfileSwitchingEnabled = true;
+    private bool _translationPaused;
+    private IReadOnlyList<HidMaskingRule>? _suspendedMaskingRules;
     private bool _disposed;
     private long _lastAnalogTimestamp;
     private uint _selectedSlot = 1;
@@ -180,6 +184,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         _logger = loggerFactory?.CreateLogger<BreadHost>();
         _gamepadSource = gamepadSource;
         _keyboardOutput = keyboardOutput;
+        _profilePollInterval = options.GameProfilePollInterval;
 
         PresetManager = new PresetManager(options.PresetsFilePath, loggerFactory?.CreateLogger<PresetManager>());
         PresetManager.LoadFailed += OnPresetLoadFailed;
@@ -1651,6 +1656,266 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         {
             EmulationManager.Stop();
         }
+    }
+
+    /// <summary>Gets whether preset/visual translation is paused while capture keeps running.</summary>
+    public bool IsTranslationPaused => _translationPaused;
+
+    /// <summary>Gets whether automatic game-profile polling and switching is enabled.</summary>
+    public bool AutomaticProfileSwitchingEnabled => _automaticProfileSwitchingEnabled;
+
+    /// <summary>Gets the live profile poll interval in seconds.</summary>
+    public int GameProfilePollIntervalSeconds => Math.Max(1, (int)Math.Round(_profilePollInterval.TotalSeconds));
+
+    /// <summary>Gets whether the host has temporarily suspended masking rules via <see cref="ToggleMasking"/>.</summary>
+    public bool IsMaskingSuspended => _suspendedMaskingRules is not null;
+
+    /// <summary>
+    /// Pauses or resumes translation. Pausing releases preset, device-layer, visual-profile,
+    /// analogue and macro outputs and cancels running macros so nothing stays held; resuming
+    /// re-evaluates the current input snapshot without replaying input from the pause.
+    /// </summary>
+    public void SetTranslationPaused(bool paused)
+    {
+        ThrowIfDisposed();
+        if (_translationPaused == paused)
+        {
+            return;
+        }
+
+        if (paused)
+        {
+            CancelActiveMacro(null);
+            CancelAnalogAndCenter();
+        }
+
+        _translationPaused = paused;
+        Splitter.SetTranslationPaused(paused);
+
+        if (paused)
+        {
+            lock (_mappingSync)
+            {
+                var slot = GetSelectedSlot();
+                if (slot is not null)
+                {
+                    _mappingExecutor.Reset(slot.Output, _keyboardOutput);
+                    foreach (var pair in _deviceLayerExecutors)
+                    {
+                        if (pair.Key.Slot == slot.SlotNumber)
+                        {
+                            pair.Value.Executor.Reset(
+                                slot.Output,
+                                _keyboardOutput,
+                                DeviceLayerContributor(pair.Key.DeviceKey));
+                        }
+                    }
+                }
+            }
+
+            PublishIdleTestFrames(InputStateStore.CreateSnapshot(), _timeProvider.GetTimestamp());
+        }
+        else
+        {
+            ApplyMappings(InputStateStore.CreateSnapshot());
+        }
+
+        _logger?.LogInformation("Input translation {State}", paused ? "paused" : "resumed");
+        OnPropertyChanged(nameof(IsTranslationPaused));
+        RaiseStateChanged();
+    }
+
+    /// <summary>
+    /// Applies the raw mouse-movement dead zone live when the composed monitor supports it.
+    /// Returns false for monitors that cannot change the dead zone at runtime.
+    /// </summary>
+    public bool SetMouseMoveDeadZone(int deadZone)
+    {
+        ThrowIfDisposed();
+        if (deadZone is < 0 or > 12)
+        {
+            throw new ArgumentOutOfRangeException(nameof(deadZone), "Mouse move dead zone must be between 0 and 12.");
+        }
+
+        if (_monitor is IMouseMoveDeadZoneConfigurable configurable)
+        {
+            configurable.MouseMoveDeadZone = deadZone;
+            OnPropertyChanged(nameof(MouseMoveDeadZone));
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Gets the live raw mouse-movement dead zone, or null when unsupported by the monitor.</summary>
+    public int? MouseMoveDeadZone =>
+        _monitor is IMouseMoveDeadZoneConfigurable configurable ? configurable.MouseMoveDeadZone : null;
+
+    /// <summary>
+    /// Enables or disables automatic game-profile switching. Disabling restores base presets
+    /// and clears the active game profile; enabling restarts polling when capture is running.
+    /// </summary>
+    public void SetAutomaticProfileSwitching(bool enabled)
+    {
+        ThrowIfDisposed();
+        if (_automaticProfileSwitchingEnabled == enabled)
+        {
+            return;
+        }
+
+        _automaticProfileSwitchingEnabled = enabled;
+        if (!enabled)
+        {
+            DisposeProfileTimer();
+            ApplyGameProfile(null);
+        }
+        else if (InputManager.IsRunning)
+        {
+            EnsureProfileTimer();
+            RefreshActiveGameProfile();
+        }
+
+        OnPropertyChanged(nameof(AutomaticProfileSwitchingEnabled));
+        RaiseStateChanged();
+    }
+
+    /// <summary>Changes the live game-profile poll interval (1-60 seconds).</summary>
+    public void SetGameProfilePollIntervalSeconds(int seconds)
+    {
+        ThrowIfDisposed();
+        if (seconds is < 1 or > 60)
+        {
+            throw new ArgumentOutOfRangeException(nameof(seconds), "Profile poll interval must be between 1 and 60 seconds.");
+        }
+
+        _profilePollInterval = TimeSpan.FromSeconds(seconds);
+        if (InputManager.IsRunning && _automaticProfileSwitchingEnabled)
+        {
+            DisposeProfileTimer();
+            EnsureProfileTimer();
+        }
+
+        OnPropertyChanged(nameof(GameProfilePollIntervalSeconds));
+    }
+
+    /// <summary>
+    /// Emergency stop: cancels every active macro and stops emulation, which releases all
+    /// virtual controls. Capture and profile watching stay active.
+    /// </summary>
+    public bool EmergencyStop()
+    {
+        ThrowIfDisposed();
+        var wasEmulating = EmulationManager.IsEmulationStarted;
+        CancelActiveMacro(null);
+        StopEmulation();
+        _logger?.LogWarning("Emergency stop executed; emulation stopped and virtual controls released");
+        RaiseStateChanged();
+        return wasEmulating;
+    }
+
+    /// <summary>
+    /// Selects the next/previous preset from the preset list for the selected slot.
+    /// </summary>
+    public bool SelectAdjacentPreset(int delta)
+    {
+        ThrowIfDisposed();
+        if (delta == 0)
+        {
+            return false;
+        }
+
+        var slot = FindSlot(_selectedSlot);
+        if (slot is null || Presets.Count == 0)
+        {
+            return false;
+        }
+
+        var current = slot.Preset as Preset ?? _preferredPreset ?? Presets[0];
+        var index = -1;
+        for (var i = 0; i < Presets.Count; i++)
+        {
+            if (ReferenceEquals(Presets[i], current)
+                || string.Equals(Presets[i].Name, current.Name, StringComparison.Ordinal))
+            {
+                index = i;
+                break;
+            }
+        }
+
+        var next = index < 0
+            ? (delta > 0 ? 0 : Presets.Count - 1)
+            : ((index + delta) % Presets.Count + Presets.Count) % Presets.Count;
+        var selected = SelectPresetForSlot(slot.SlotNumber, Presets[next]);
+        if (selected)
+        {
+            _logger?.LogInformation("Preset switched to {Preset} for slot {Slot}", Presets[next].Name, slot.SlotNumber);
+        }
+
+        return selected;
+    }
+
+    /// <summary>Selects the next/previous configured controller slot, wrapping at the ends.</summary>
+    public bool SelectAdjacentSlot(int delta)
+    {
+        ThrowIfDisposed();
+        var slotNumbers = EmulationManager.Slots.Select(slot => slot.SlotNumber).OrderBy(number => number).ToList();
+        if (delta == 0 || slotNumbers.Count == 0)
+        {
+            return false;
+        }
+
+        var index = slotNumbers.IndexOf(_selectedSlot);
+        if (index < 0)
+        {
+            return SetSelectedSlot(slotNumbers[0]);
+        }
+
+        var next = ((index + delta) % slotNumbers.Count + slotNumbers.Count) % slotNumbers.Count;
+        return SetSelectedSlot(slotNumbers[next]);
+    }
+
+    /// <summary>
+    /// Temporarily suspends active masking rules, or re-applies the suspended rules. Returns
+    /// false when masking is unavailable, has no rules to suspend, or re-apply failed.
+    /// </summary>
+    public bool ToggleMasking()
+    {
+        ThrowIfDisposed();
+        if (_maskingService is null)
+        {
+            return false;
+        }
+
+        if (_suspendedMaskingRules is null)
+        {
+            var rules = _maskingService.Rules.ToList();
+            if (rules.Count == 0)
+            {
+                return false;
+            }
+
+            _suspendedMaskingRules = rules;
+            _maskingService.Clear();
+            _logger?.LogInformation("Masking suspended via toggle ({Count} rule(s))", rules.Count);
+        }
+        else
+        {
+            var rules = _suspendedMaskingRules;
+            _maskingService.SetRules(rules);
+            var result = _maskingService.Apply();
+            if (!result.Applied)
+            {
+                _logger?.LogWarning("Re-applying masking failed: {Message}", result.Message);
+                return false;
+            }
+
+            _suspendedMaskingRules = null;
+            _logger?.LogInformation("Masking re-applied via toggle ({Count} rule(s))", rules.Count);
+        }
+
+        OnPropertyChanged(nameof(IsMaskingSuspended));
+        RaiseStateChanged();
+        return true;
     }
 
     /// <summary>Adds a slot when emulation is stopped and fewer than the maximum are configured.</summary>
@@ -5533,7 +5798,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
 
     private void EnsureProfileTimer()
     {
-        if (_options.GameProfilePollInterval <= TimeSpan.Zero)
+        if (!_automaticProfileSwitchingEnabled || _profilePollInterval <= TimeSpan.Zero)
         {
             return;
         }
@@ -5543,8 +5808,8 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             _profileTimer ??= _timeProvider.CreateTimer(
                 _ => PollGameProfiles(),
                 state: null,
-                dueTime: _options.GameProfilePollInterval,
-                period: _options.GameProfilePollInterval);
+                dueTime: _profilePollInterval,
+                period: _profilePollInterval);
         }
     }
 
@@ -5562,6 +5827,11 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
 
     private void PollGameProfiles()
     {
+        if (!_automaticProfileSwitchingEnabled)
+        {
+            return;
+        }
+
         try
         {
             RefreshActiveGameProfile();

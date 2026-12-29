@@ -1,0 +1,277 @@
+namespace Bread.Core.Settings;
+
+using Bread.Core.Translation;
+
+/// <summary>Startup, window, theme and language preferences.</summary>
+public sealed class GeneralSettings
+{
+    public bool StartWithWindows { get; set; }
+
+    public bool StartMinimized { get; set; }
+
+    public bool MinimizeToTray { get; set; } = true;
+
+    public bool CloseToTray { get; set; } = true;
+
+    /// <summary>One of <c>System</c>, <c>Light</c> or <c>Dark</c>.</summary>
+    public string Theme { get; set; } = "System";
+
+    /// <summary>UI language tag. Only <c>en-US</c> ships in this build.</summary>
+    public string Language { get; set; } = AppSettings.DefaultLanguage;
+}
+
+/// <summary>Translation pipeline settings applied when the host is composed.</summary>
+public sealed class PerformanceSettings
+{
+    public ProcessingMode ProcessingMode { get; set; } = ProcessingMode.Asynchronous;
+
+    public int InputQueueCapacity { get; set; } = 2048;
+
+    public int MovementQueueCapacity { get; set; } = 64;
+
+    public int StuckKeyTimeoutSeconds { get; set; } = 10;
+}
+
+/// <summary>Capture and raw input preferences applied at runtime/startup.</summary>
+public sealed class InputPreferences
+{
+    public int MouseMoveDeadZone { get; set; }
+
+    public bool StartCaptureOnStartup { get; set; } = true;
+}
+
+/// <summary>Automatic game-profile detection preferences applied at runtime.</summary>
+public sealed class ProfilePreferences
+{
+    public bool AutomaticSwitchingEnabled { get; set; } = true;
+
+    public int PollIntervalSeconds { get; set; } = 2;
+}
+
+/// <summary>Desktop diagnostics refresh preferences.</summary>
+public sealed class DiagnosticsPreferences
+{
+    public int RefreshIntervalMs { get; set; } = 1000;
+}
+
+/// <summary>Global hotkey enablement and per-action bindings (action name to gesture text).</summary>
+public sealed class HotkeyPreferences
+{
+    public bool Enabled { get; set; } = true;
+
+    public Dictionary<string, string> Bindings { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+/// <summary>
+/// Persisted application settings document. Every field has an explicit runtime consumer:
+/// startup/window/theme fields are read by the Desktop shell, performance fields shape the
+/// host's <see cref="SplitterOptions"/> at composition, and host/diagnostics fields are
+/// applied live through host and shell APIs.
+/// </summary>
+public sealed class AppSettings
+{
+    public const int CurrentSchemaVersion = 1;
+    public const string DefaultLanguage = "en-US";
+    public const int MinInputQueueCapacity = 16;
+    public const int MaxInputQueueCapacity = 65536;
+    public const int MinMovementQueueCapacity = 4;
+    public const int MaxMovementQueueCapacity = 4096;
+    public const int MinStuckKeyTimeoutSeconds = 1;
+    public const int MaxStuckKeyTimeoutSeconds = 120;
+    public const int MinMouseMoveDeadZone = 0;
+    public const int MaxMouseMoveDeadZone = 12;
+    public const int MinPollIntervalSeconds = 1;
+    public const int MaxPollIntervalSeconds = 60;
+    public const int MinDiagnosticsRefreshMs = 250;
+    public const int MaxDiagnosticsRefreshMs = 5000;
+
+    public int SchemaVersion { get; set; } = CurrentSchemaVersion;
+
+    public GeneralSettings General { get; set; } = new();
+
+    public PerformanceSettings Performance { get; set; } = new();
+
+    public InputPreferences Input { get; set; } = new();
+
+    public ProfilePreferences Profiles { get; set; } = new();
+
+    public DiagnosticsPreferences Diagnostics { get; set; } = new();
+
+    public HotkeyPreferences Hotkeys { get; set; } = new();
+
+    /// <summary>Returns a detached copy safe to edit before validation and save.</summary>
+    public AppSettings Clone() => new()
+    {
+        SchemaVersion = SchemaVersion,
+        General = new GeneralSettings
+        {
+            StartWithWindows = General.StartWithWindows,
+            StartMinimized = General.StartMinimized,
+            MinimizeToTray = General.MinimizeToTray,
+            CloseToTray = General.CloseToTray,
+            Theme = General.Theme,
+            Language = General.Language,
+        },
+        Performance = new PerformanceSettings
+        {
+            ProcessingMode = Performance.ProcessingMode,
+            InputQueueCapacity = Performance.InputQueueCapacity,
+            MovementQueueCapacity = Performance.MovementQueueCapacity,
+            StuckKeyTimeoutSeconds = Performance.StuckKeyTimeoutSeconds,
+        },
+        Input = new InputPreferences
+        {
+            MouseMoveDeadZone = Input.MouseMoveDeadZone,
+            StartCaptureOnStartup = Input.StartCaptureOnStartup,
+        },
+        Profiles = new ProfilePreferences
+        {
+            AutomaticSwitchingEnabled = Profiles.AutomaticSwitchingEnabled,
+            PollIntervalSeconds = Profiles.PollIntervalSeconds,
+        },
+        Diagnostics = new DiagnosticsPreferences
+        {
+            RefreshIntervalMs = Diagnostics.RefreshIntervalMs,
+        },
+        Hotkeys = new HotkeyPreferences
+        {
+            Enabled = Hotkeys.Enabled,
+            Bindings = new Dictionary<string, string>(Hotkeys.Bindings, StringComparer.OrdinalIgnoreCase),
+        },
+    };
+
+    /// <summary>
+    /// Validates the document and fills safe defaults for null sections. Returns human-readable
+    /// errors; an empty list means the settings are valid and can be applied or saved.
+    /// </summary>
+    public IReadOnlyList<string> Validate()
+    {
+        var errors = new List<string>();
+        General ??= new GeneralSettings();
+        Performance ??= new PerformanceSettings();
+        Input ??= new InputPreferences();
+        Profiles ??= new ProfilePreferences();
+        Diagnostics ??= new DiagnosticsPreferences();
+        Hotkeys ??= new HotkeyPreferences();
+        Hotkeys.Bindings ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        if (SchemaVersion != CurrentSchemaVersion)
+        {
+            errors.Add($"Unsupported settings schema version {SchemaVersion}; expected {CurrentSchemaVersion}.");
+        }
+
+        if (General.Theme is not ("System" or "Light" or "Dark"))
+        {
+            errors.Add("Theme must be System, Light or Dark.");
+        }
+
+        if (!string.Equals(General.Language, DefaultLanguage, StringComparison.OrdinalIgnoreCase))
+        {
+            errors.Add($"Language '{General.Language}' is not supported; this build ships {DefaultLanguage}.");
+        }
+
+        if (Performance.InputQueueCapacity is < MinInputQueueCapacity or > MaxInputQueueCapacity)
+        {
+            errors.Add($"Input queue capacity must be between {MinInputQueueCapacity} and {MaxInputQueueCapacity}.");
+        }
+
+        if (Performance.MovementQueueCapacity is < MinMovementQueueCapacity or > MaxMovementQueueCapacity)
+        {
+            errors.Add($"Movement queue capacity must be between {MinMovementQueueCapacity} and {MaxMovementQueueCapacity}.");
+        }
+
+        if (Performance.StuckKeyTimeoutSeconds is < MinStuckKeyTimeoutSeconds or > MaxStuckKeyTimeoutSeconds)
+        {
+            errors.Add($"Stuck-key timeout must be between {MinStuckKeyTimeoutSeconds} and {MaxStuckKeyTimeoutSeconds} seconds.");
+        }
+
+        if (!Enum.IsDefined(Performance.ProcessingMode))
+        {
+            errors.Add("Processing mode is not recognized.");
+        }
+
+        if (Input.MouseMoveDeadZone is < MinMouseMoveDeadZone or > MaxMouseMoveDeadZone)
+        {
+            errors.Add($"Mouse movement dead zone must be between {MinMouseMoveDeadZone} and {MaxMouseMoveDeadZone}.");
+        }
+
+        if (Profiles.PollIntervalSeconds is < MinPollIntervalSeconds or > MaxPollIntervalSeconds)
+        {
+            errors.Add($"Profile poll interval must be between {MinPollIntervalSeconds} and {MaxPollIntervalSeconds} seconds.");
+        }
+
+        if (Diagnostics.RefreshIntervalMs is < MinDiagnosticsRefreshMs or > MaxDiagnosticsRefreshMs)
+        {
+            errors.Add($"Diagnostics refresh interval must be between {MinDiagnosticsRefreshMs} and {MaxDiagnosticsRefreshMs} ms.");
+        }
+
+        var parsed = new Dictionary<HotkeyGesture, string>();
+        foreach (var pair in Hotkeys.Bindings)
+        {
+            if (!Enum.TryParse<HotkeyAction>(pair.Key, ignoreCase: true, out var action))
+            {
+                errors.Add($"Unknown hotkey action '{pair.Key}'.");
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(pair.Value))
+            {
+                continue;
+            }
+
+            if (!HotkeyGesture.TryParse(pair.Value, out var gesture))
+            {
+                errors.Add($"Hotkey '{pair.Value}' for {action} is not a valid gesture.");
+                continue;
+            }
+
+            var actionName = action.ToString();
+            if (parsed.TryGetValue(gesture, out var existing))
+            {
+                errors.Add($"Hotkey {gesture.Normalized} is assigned to both {existing} and {actionName}.");
+                continue;
+            }
+
+            parsed[gesture] = actionName;
+        }
+
+        return errors;
+    }
+
+    /// <summary>Normalizes dictionary keys and gesture spellings after successful validation.</summary>
+    public void Normalize()
+    {
+        Hotkeys.Bindings = new Dictionary<string, string>(Hotkeys.Bindings, StringComparer.OrdinalIgnoreCase);
+        foreach (var key in Hotkeys.Bindings.Keys.ToList())
+        {
+            var value = Hotkeys.Bindings[key];
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                Hotkeys.Bindings.Remove(key);
+                continue;
+            }
+
+            if (HotkeyGesture.TryParse(value, out var gesture))
+            {
+                Hotkeys.Bindings[key] = gesture.Normalized;
+            }
+        }
+    }
+
+    /// <summary>Builds splitter options from the persisted performance preferences.</summary>
+    public SplitterOptions BuildSplitterOptions()
+    {
+        var preset = ProcessingModePresets.For(Performance.ProcessingMode);
+        return new SplitterOptions
+        {
+            Mode = preset.Mode,
+            FullMode = preset.FullMode,
+            InputQueueCapacity = Performance.InputQueueCapacity,
+            MovementQueueCapacity = Performance.MovementQueueCapacity,
+            StuckKeyTimeout = TimeSpan.FromSeconds(Performance.StuckKeyTimeoutSeconds),
+            StuckKeySweepInterval = preset.StuckKeySweepInterval,
+            PerKeyStuckKeyTimeouts = preset.PerKeyStuckKeyTimeouts,
+            PerDeviceStuckKeyTimeouts = preset.PerDeviceStuckKeyTimeouts,
+        };
+    }
+}

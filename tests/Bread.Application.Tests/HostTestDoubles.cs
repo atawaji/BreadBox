@@ -8,8 +8,10 @@ using Bread.Core.Preset;
 using Bread.Core.Profiles;
 using Microsoft.Extensions.Logging;
 
-internal sealed class FakeInputMonitor : IInputMonitor
+internal sealed class FakeInputMonitor : IInputMonitor, IMouseMoveDeadZoneConfigurable
 {
+    public int MouseMoveDeadZone { get; set; }
+
     public event EventHandler<InputEventArgs>? InputActivity;
 
     public event EventHandler<InputDeviceChangedEventArgs>? InputDeviceChanged;
