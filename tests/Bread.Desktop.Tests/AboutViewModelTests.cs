@@ -27,7 +27,7 @@ public class AboutViewModelTests
         Assert.Equal(AboutViewModel.AuthorUrlValue, vm.AuthorUrl);
         Assert.Equal(AboutViewModel.RepositoryUrlValue, vm.RepositoryUrl);
         Assert.Equal("https://github.com/atawaji", vm.AuthorUrl);
-        Assert.Equal("https://github.com/atawaji/KeyboardSplitterXbox-master", vm.RepositoryUrl);
+        Assert.Equal("https://github.com/atawaji/BreadBox", vm.RepositoryUrl);
     }
 
     [Fact]

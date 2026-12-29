@@ -23,7 +23,7 @@ public sealed class AboutViewModel : ObservableObject
     public const string AppNameValue = "Bread";
     public const string ReleaseLabelValue = "pre-release";
     public const string AuthorUrlValue = "https://github.com/atawaji";
-    public const string RepositoryUrlValue = "https://github.com/atawaji/KeyboardSplitterXbox-master";
+    public const string RepositoryUrlValue = "https://github.com/atawaji/BreadBox";
 
     private readonly Action<string> _openUrl;
 
