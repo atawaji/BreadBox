@@ -466,8 +466,6 @@ public class BreadHostMacroTests
             }
         };
 
-        // Physical input events carry the real Stopwatch timestamp; align the fake clock baseline.
-        fixture.Time.Timestamp = Stopwatch.GetTimestamp();
         fixture.Monitor.RaiseInput(keyboard, InputKey.F5, true);
         Assert.Equal("press", Assert.Single(host.ActiveMacros).MacroId);
         Assert.True(gamepad.GetButtonState((uint)XboxButton.A));

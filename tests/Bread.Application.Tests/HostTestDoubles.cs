@@ -55,6 +55,12 @@ internal sealed class FakeInputMonitor : IInputMonitor, IMouseMoveDeadZoneConfig
 
     public Func<InputDevice, InputKey, bool>? KeyDownProvider { get; set; }
 
+    /// <summary>
+    /// Optional clock used when an event carries no explicit timestamp. Hosts with a manual
+    /// time provider wire this so synthetic input shares the deterministic timeline.
+    /// </summary>
+    public Func<long>? TimestampProvider { get; set; }
+
     public bool IsKeyDown(InputDevice device, InputKey key)
     {
         ArgumentNullException.ThrowIfNull(device);
@@ -71,7 +77,7 @@ internal sealed class FakeInputMonitor : IInputMonitor, IMouseMoveDeadZoneConfig
     {
         InputActivity?.Invoke(this, new InputEventArgs(device, key, isDown, false)
         {
-            Timestamp = timestampTicks ?? global::System.Diagnostics.Stopwatch.GetTimestamp(),
+            Timestamp = timestampTicks ?? TimestampProvider?.Invoke() ?? global::System.Diagnostics.Stopwatch.GetTimestamp(),
         });
     }
 
@@ -82,7 +88,7 @@ internal sealed class FakeInputMonitor : IInputMonitor, IMouseMoveDeadZoneConfig
 
     public void RaiseMouseMovement(InputDevice device, int deltaX, int deltaY, long? timestampTicks = null)
     {
-        MouseMovement?.Invoke(this, new MouseMovementEventArgs(device, deltaX, deltaY, timestampTicks));
+        MouseMovement?.Invoke(this, new MouseMovementEventArgs(device, deltaX, deltaY, timestampTicks ?? TimestampProvider?.Invoke()));
     }
 
     public void Dispose()
@@ -490,6 +496,7 @@ internal sealed class HostFixture : IDisposable
         Masking = new FakeMaskingService();
         Processes = new FakeProcessSource();
         Time = new ManualTimerProvider();
+        Monitor.TimestampProvider = () => Time.GetTimestamp();
         Options = new BreadHostOptions
         {
             PresetsFilePath = Temp.File("splitter_presets.xml"),

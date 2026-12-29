@@ -4211,7 +4211,10 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             }
 
             var mouseId = MouseControls.ButtonSource(e.Key, MouseControls.GetStateDeviceId(mouse));
-            InputStateStore.UpdateMouse(mouseId, e.IsDown);
+            InputStateStore.UpdateMouse(
+                mouseId,
+                e.IsDown,
+                timestampTicks: e.Timestamp > 0 ? e.Timestamp : _timeProvider.GetTimestamp());
             return;
         }
 
@@ -4266,7 +4269,10 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             InputKind.Key,
             (int)e.Key,
             semanticId: $"Key.{e.Key}");
-        InputStateStore.UpdateKeyboard(physicalId, e.IsDown);
+        InputStateStore.UpdateKeyboard(
+            physicalId,
+            e.IsDown,
+            timestampTicks: e.Timestamp > 0 ? e.Timestamp : _timeProvider.GetTimestamp());
     }
 
     private void OnMouseMovement(object? sender, MouseMovementEventArgs e)

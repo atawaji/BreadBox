@@ -174,14 +174,16 @@ public sealed class InputStateStore : IDisposable
 
     public event EventHandler<InputSnapshot>? StateChanged;
 
-    public void UpdateKeyboard(PhysicalInputId inputId, bool isPressed, double analogValue = 0)
+    public void UpdateKeyboard(PhysicalInputId inputId, bool isPressed, double analogValue = 0, long? timestampTicks = null)
     {
         if (_disposed)
         {
             return;
         }
 
-        var now = Stopwatch.GetTimestamp();
+        // Prefer the event timestamp captured by the input thread so a host running on an
+        // injected clock keeps one monotonic timeline across snapshots and schedulers.
+        var now = timestampTicks ?? Stopwatch.GetTimestamp();
         var value = new InputValue(inputId, isPressed, analogValue, now);
         _keyboardState[inputId] = value;
 
@@ -213,14 +215,14 @@ public sealed class InputStateStore : IDisposable
     }
 
     /// <summary>Updates a discrete mouse control (button or wheel) for one physical mouse.</summary>
-    public void UpdateMouse(PhysicalInputId inputId, bool isPressed, double analogValue = 0)
+    public void UpdateMouse(PhysicalInputId inputId, bool isPressed, double analogValue = 0, long? timestampTicks = null)
     {
         if (_disposed)
         {
             return;
         }
 
-        var now = Stopwatch.GetTimestamp();
+        var now = timestampTicks ?? Stopwatch.GetTimestamp();
         _mouseState[inputId] = new InputValue(inputId, isPressed, analogValue, now);
 
         lock (_sync)

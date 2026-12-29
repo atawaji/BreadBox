@@ -109,6 +109,34 @@ public class InputStateStoreTests
     }
 
     [Fact]
+    public void DiscreteUpdates_UseProvidedEventTimestampForDeterministicTimelines()
+    {
+        using var store = new InputStateStore();
+        InputSnapshot? observed = null;
+        store.StateChanged += (_, snapshot) => observed = snapshot;
+
+        var key = KeyId(InputKey.K);
+        var mouse = MouseControls.ButtonSource(InputKey.MouseLeftButton, "mouse:test");
+        const long keyTimestamp = 123_456_789L;
+        const long mouseTimestamp = 123_456_999L;
+
+        store.UpdateKeyboard(key, true, timestampTicks: keyTimestamp);
+        Assert.NotNull(observed);
+        Assert.Equal(keyTimestamp, observed!.Value.TimestampTicks);
+
+        store.UpdateMouse(mouse, true, timestampTicks: mouseTimestamp);
+        Assert.NotNull(observed);
+        Assert.Equal(mouseTimestamp, observed!.Value.TimestampTicks);
+        Assert.True(observed.Value.IsPressed(mouse));
+
+        // Omitting the timestamp keeps the standalone-store behaviour of reading the system clock.
+        var before = System.Diagnostics.Stopwatch.GetTimestamp();
+        store.UpdateKeyboard(key, false);
+        var after = System.Diagnostics.Stopwatch.GetTimestamp();
+        Assert.InRange(observed!.Value.TimestampTicks, before, after);
+    }
+
+    [Fact]
     public void DisposedStore_IgnoresUpdatesAndRaisesNoEvents()
     {
         var store = new InputStateStore();
