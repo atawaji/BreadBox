@@ -192,8 +192,26 @@
                                 <TextBox Text="{Binding GameProfiles.SelectedProfile.Name, UpdateSourceTrigger=PropertyChanged}" />
 
                                 <CheckBox Margin="0,10,0,0"
-                                          Content="Enabled — activate automatically when a listed process is running"
+                                          Content="Enabled - activate automatically when a listed process is running"
                                           IsChecked="{Binding GameProfiles.SelectedProfile.Enabled}" />
+
+                                <Grid Margin="0,12,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="12" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Priority (higher wins)" />
+                                        <TextBox Text="{Binding GameProfiles.SelectedProfile.Priority, UpdateSourceTrigger=LostFocus}"
+                                                 ToolTip="Higher priority profiles win when several match. Equal priorities keep list order." />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Slots (empty = all slots)" />
+                                        <TextBox Text="{Binding GameProfiles.SelectedProfile.SlotsText, UpdateSourceTrigger=LostFocus}"
+                                                 ToolTip="Comma-separated slot numbers 1-4. Leave empty to apply the profile to every slot." />
+                                    </StackPanel>
+                                </Grid>
 
                                 <ui:TextBlock Style="{StaticResource FieldLabel}"
                                               Margin="0,12,0,4"
@@ -203,14 +221,38 @@
                                          TextWrapping="Wrap"
                                          VerticalScrollBarVisibility="Auto"
                                          VerticalContentAlignment="Top"
-                                         MinHeight="72"
-                                         MaxHeight="130"
+                                         MinHeight="58"
+                                         MaxHeight="110"
                                          ToolTip="One process name per line. Commas and semicolons are also accepted." />
                                 <ui:TextBlock Margin="0,4,0,0"
                                               Appearance="Secondary"
                                               FontSize="12"
                                               TextWrapping="Wrap"
                                               Text="One process name per line. The optional .exe suffix and folder are ignored." />
+
+                                <ui:TextBlock Style="{StaticResource FieldLabel}"
+                                              Margin="0,10,0,4"
+                                              Text="Executable paths (optional)" />
+                                <TextBox Text="{Binding GameProfiles.SelectedProfile.ExecutablesText, UpdateSourceTrigger=LostFocus}"
+                                         AcceptsReturn="True"
+                                         TextWrapping="Wrap"
+                                         VerticalScrollBarVisibility="Auto"
+                                         VerticalContentAlignment="Top"
+                                         MinHeight="44"
+                                         MaxHeight="84"
+                                         ToolTip="One full executable path or file name per line. Matched against the running process path when available." />
+
+                                <ui:TextBlock Style="{StaticResource FieldLabel}"
+                                              Margin="0,10,0,4"
+                                              Text="Launchers (optional)" />
+                                <TextBox Text="{Binding GameProfiles.SelectedProfile.LaunchersText, UpdateSourceTrigger=LostFocus}"
+                                         AcceptsReturn="True"
+                                         TextWrapping="Wrap"
+                                         VerticalScrollBarVisibility="Auto"
+                                         VerticalContentAlignment="Top"
+                                         MinHeight="44"
+                                         MaxHeight="84"
+                                         ToolTip="Launcher process names or paths that also activate this profile." />
 
                                 <Grid Margin="0,12,0,0">
                                     <Grid.ColumnDefinitions>
@@ -239,6 +281,35 @@
                                               Foreground="{DynamicResource SystemFillColorSuccessBrush}"
                                               TextWrapping="Wrap"
                                               Text="{Binding GameProfiles.SelectedProfileActiveHint}" />
+
+                                <Border Height="1"
+                                        Margin="0,12"
+                                        Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
+                                <ui:TextBlock FontWeight="SemiBold" Text="Validation" />
+                                <ui:TextBlock Margin="0,2,0,0"
+                                              Appearance="Secondary"
+                                              FontSize="12"
+                                              Text="{Binding GameProfiles.ValidationSummary}" />
+                                <ItemsControl Margin="0,6,0,0" ItemsSource="{Binding GameProfiles.ValidationErrors}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <ui:TextBlock Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                                                          FontSize="12"
+                                                          TextWrapping="Wrap"
+                                                          Text="{Binding}" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <ItemsControl Margin="0,4,0,0" ItemsSource="{Binding GameProfiles.ValidationWarnings}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <ui:TextBlock Foreground="{DynamicResource SystemFillColorCautionBrush}"
+                                                          FontSize="12"
+                                                          TextWrapping="Wrap"
+                                                          Text="{Binding}" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
                             </StackPanel>
                         </ScrollViewer>
 

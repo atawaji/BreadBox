@@ -5,11 +5,14 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 
 /// <summary>
-/// Loads and saves <see cref="GameProfile"/> collections as JSON or YAML and resolves
-/// which profile applies to a running process.
+/// Loads and saves <see cref="GameProfile"/> collections as JSON or YAML. Saves are atomic
+/// and keep the previous file as a <c>.bak</c> backup; a corrupt main file is recovered from
+/// a valid backup on load.
 /// </summary>
 public sealed class GameProfileStore
 {
+    public const int CurrentSchemaVersion = 1;
+
     private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
 
     public GameProfileStore()
@@ -24,22 +27,96 @@ public sealed class GameProfileStore
 
     public List<GameProfile> Profiles { get; }
 
+    /// <summary>Gets the backup path used by <see cref="Save"/> and recovery.</summary>
+    public static string GetBackupPath(string path) => path + ".bak";
+
+    /// <summary>Gets whether the last <see cref="Load"/> recovered from the backup file.</summary>
+    public bool LastLoadRecoveredFromBackup { get; private set; }
+
+    /// <summary>Gets the last validation result produced by <see cref="Save"/> or <see cref="Load"/>.</summary>
+    public GameProfileValidationResult? LastValidation { get; private set; }
+
     /// <summary>Loads profiles from a <c>.json</c>, <c>.yaml</c> or <c>.yml</c> file.</summary>
     public void Load(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        var text = File.ReadAllText(path);
-        var loaded = IsYamlPath(path) ? FromYaml(text) : FromJson(text);
-        Profiles.Clear();
-        Profiles.AddRange(loaded);
+        LastLoadRecoveredFromBackup = false;
+        try
+        {
+            var text = File.ReadAllText(path);
+            var loaded = Parse(path, text);
+            ApplyLoaded(loaded);
+        }
+        catch (Exception mainError) when (mainError is IOException or UnauthorizedAccessException or FormatException or JsonException or InvalidDataException)
+        {
+            var backupPath = GetBackupPath(path);
+            if (!File.Exists(backupPath))
+            {
+                throw;
+            }
+
+            try
+            {
+                var backupText = File.ReadAllText(backupPath);
+                var recovered = Parse(path, backupText);
+                ApplyLoaded(recovered);
+                LastLoadRecoveredFromBackup = true;
+            }
+            catch (Exception backupError)
+            {
+                // Never overwrite an existing backup from a failed recovery attempt.
+                throw new InvalidOperationException(
+                    $"Game profiles file is unreadable and the backup is invalid: {mainError.Message}",
+                    new AggregateException(mainError, backupError));
+            }
+        }
     }
 
-    /// <summary>Saves profiles using the format implied by the file extension.</summary>
+    /// <summary>Saves profiles atomically using the format implied by the file extension.</summary>
     public void Save(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        var validation = GameProfileValidator.Validate(Profiles);
+        LastValidation = validation;
+        if (!validation.IsValid)
+        {
+            throw new InvalidOperationException(
+                $"Game profiles are invalid: {string.Join("; ", validation.Errors)}");
+        }
+
         var text = IsYamlPath(path) ? ToYaml(Profiles) : ToJson(Profiles);
-        File.WriteAllText(path, text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        var fullPath = Path.GetFullPath(path);
+        var directory = Path.GetDirectoryName(fullPath);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        if (File.Exists(fullPath))
+        {
+            File.Copy(fullPath, GetBackupPath(fullPath), overwrite: true);
+        }
+
+        var tempPath = fullPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)))
+            {
+                writer.Write(text);
+                writer.Flush();
+                stream.Flush(flushToDisk: true);
+            }
+
+            File.Move(tempPath, fullPath, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+            {
+                File.Delete(tempPath);
+            }
+        }
     }
 
     /// <summary>Returns the first enabled profile matching the process name, or <see langword="null"/>.</summary>
@@ -56,7 +133,9 @@ public sealed class GameProfileStore
     public static string ToJson(IEnumerable<GameProfile> profiles)
     {
         ArgumentNullException.ThrowIfNull(profiles);
-        return JsonSerializer.Serialize(new GameProfileDocument { Profiles = profiles.ToList() }, JsonOptions);
+        return JsonSerializer.Serialize(
+            new GameProfileDocument { SchemaVersion = CurrentSchemaVersion, Profiles = profiles.ToList() },
+            JsonOptions);
     }
 
     public static List<GameProfile> FromJson(string json)
@@ -66,8 +145,17 @@ public sealed class GameProfileStore
             return new List<GameProfile>();
         }
 
-        var document = JsonSerializer.Deserialize<GameProfileDocument>(json, JsonOptions);
-        return document?.Profiles ?? new List<GameProfile>();
+        var document = JsonSerializer.Deserialize<GameProfileDocument>(json, JsonOptions)
+            ?? throw new InvalidDataException("Game profile JSON document is empty.");
+        if (document.SchemaVersion > CurrentSchemaVersion)
+        {
+            throw new InvalidDataException(
+                $"Game profile schema version {document.SchemaVersion} is newer than supported version {CurrentSchemaVersion}.");
+        }
+
+        return (document.Profiles ?? new List<GameProfile>())
+            .Select(NormalizeProfile)
+            .ToList();
     }
 
     /// <summary>
@@ -90,16 +178,28 @@ public sealed class GameProfileStore
             }
 
             builder.Append("    enabled: ").AppendLine(profile.Enabled ? "true" : "false");
-            if (profile.Processes.Count == 0)
+            if (profile.Priority != 0)
             {
-                builder.AppendLine("    processes: []");
+                builder.Append("    priority: ").AppendLine(profile.Priority.ToString(System.Globalization.CultureInfo.InvariantCulture));
             }
-            else
+
+            WriteList(builder, "processes", profile.Processes);
+            if (profile.Executables.Count > 0)
             {
-                builder.AppendLine("    processes:");
-                foreach (var process in profile.Processes)
+                WriteList(builder, "executables", profile.Executables);
+            }
+
+            if (profile.Launchers.Count > 0)
+            {
+                WriteList(builder, "launchers", profile.Launchers);
+            }
+
+            if (profile.SlotNumbers.Count > 0)
+            {
+                builder.AppendLine("    slots:");
+                foreach (var slot in profile.SlotNumbers)
                 {
-                    builder.Append("      - ").AppendLine(Quote(process));
+                    builder.Append("      - ").AppendLine(slot.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 }
             }
 
@@ -111,7 +211,8 @@ public sealed class GameProfileStore
 
     /// <summary>
     /// Parses the subset of YAML produced by <see cref="ToYaml"/>: a top-level
-    /// <c>profiles</c> list with scalar properties and a <c>processes</c> list.
+    /// <c>profiles</c> list with scalar properties and list properties (<c>processes</c>,
+    /// <c>executables</c>, <c>launchers</c>, <c>slots</c>).
     /// </summary>
     public static List<GameProfile> FromYaml(string yaml)
     {
@@ -122,7 +223,7 @@ public sealed class GameProfileStore
         }
 
         GameProfile? current = null;
-        var inProcesses = false;
+        var listProperty = string.Empty;
 
         foreach (var rawLine in yaml.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.None))
         {
@@ -137,7 +238,7 @@ public sealed class GameProfileStore
 
             if (indent == 0)
             {
-                inProcesses = false;
+                listProperty = string.Empty;
                 if (!content.Equals("profiles:", StringComparison.OrdinalIgnoreCase))
                 {
                     throw new FormatException($"Unexpected top-level YAML content: '{content}'.");
@@ -148,10 +249,10 @@ public sealed class GameProfileStore
 
             if (content.StartsWith("- ", StringComparison.Ordinal) && indent <= 4 && IsProfileStart(indent, content))
             {
-                inProcesses = false;
+                listProperty = string.Empty;
                 current = new GameProfile();
                 profiles.Add(current);
-                ApplyProperty(current, content[2..], ref inProcesses, indent);
+                ApplyProperty(current, content[2..], ref listProperty);
                 continue;
             }
 
@@ -160,26 +261,98 @@ public sealed class GameProfileStore
                 continue;
             }
 
-            if (content.StartsWith("- ", StringComparison.Ordinal) && inProcesses)
+            if (content.StartsWith("- ", StringComparison.Ordinal) && listProperty.Length > 0)
             {
-                var process = Unquote(content[2..].Trim());
-                if (!string.IsNullOrWhiteSpace(process))
-                {
-                    current.Processes.Add(process);
-                }
-
+                var item = Unquote(content[2..].Trim());
+                AppendListItem(current, listProperty, item);
                 continue;
             }
 
-            if (inProcesses && indent <= 4)
+            if (indent <= 4)
             {
-                inProcesses = false;
+                listProperty = string.Empty;
             }
 
-            ApplyProperty(current, content, ref inProcesses, indent);
+            ApplyProperty(current, content, ref listProperty);
         }
 
-        return profiles;
+        return profiles.Select(NormalizeProfile).ToList();
+    }
+
+    private static void WriteList(StringBuilder builder, string key, List<string> values)
+    {
+        if (values.Count == 0)
+        {
+            builder.Append("    ").Append(key).AppendLine(": []");
+            return;
+        }
+
+        builder.Append("    ").Append(key).AppendLine(":");
+        foreach (var value in values)
+        {
+            builder.Append("      - ").AppendLine(Quote(value));
+        }
+    }
+
+    private static List<GameProfile> Parse(string path, string text)
+    {
+        var loaded = IsYamlPath(path) ? FromYaml(text) : FromJson(text);
+        var validation = GameProfileValidator.Validate(loaded);
+        if (!validation.IsValid)
+        {
+            throw new InvalidDataException($"Game profiles are invalid: {string.Join("; ", validation.Errors)}");
+        }
+
+        return loaded;
+    }
+
+    private void ApplyLoaded(List<GameProfile> loaded)
+    {
+        LastValidation = GameProfileValidator.Validate(loaded);
+        Profiles.Clear();
+        Profiles.AddRange(loaded);
+    }
+
+    private static GameProfile NormalizeProfile(GameProfile profile)
+    {
+        profile.Name ??= string.Empty;
+        profile.Processes ??= new List<string>();
+        profile.Executables ??= new List<string>();
+        profile.Launchers ??= new List<string>();
+        profile.SlotNumbers ??= new List<uint>();
+        return profile;
+    }
+
+    private static void AppendListItem(GameProfile profile, string listProperty, string item)
+    {
+        if (string.IsNullOrWhiteSpace(item))
+        {
+            return;
+        }
+
+        switch (listProperty)
+        {
+            case "processes":
+                profile.Processes.Add(item);
+                break;
+            case "executables":
+                profile.Executables.Add(item);
+                break;
+            case "launchers":
+                profile.Launchers.Add(item);
+                break;
+            case "slots":
+                if (uint.TryParse(item, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var slot))
+                {
+                    profile.SlotNumbers.Add(slot);
+                }
+                else
+                {
+                    throw new FormatException($"Invalid slot number '{item}' in game profile YAML.");
+                }
+
+                break;
+        }
     }
 
     private static bool IsProfileStart(int indent, string content)
@@ -188,7 +361,7 @@ public sealed class GameProfileStore
         return indent <= 2 || remainder.StartsWith("name:", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static void ApplyProperty(GameProfile profile, string content, ref bool inProcesses, int indent)
+    private static void ApplyProperty(GameProfile profile, string content, ref string listProperty)
     {
         var separator = content.IndexOf(':');
         if (separator < 0)
@@ -198,32 +371,31 @@ public sealed class GameProfileStore
 
         var key = content[..separator].Trim();
         var value = content[(separator + 1)..].Trim();
+        var lowerKey = key.ToLowerInvariant();
 
-        if (key.Equals("processes", StringComparison.OrdinalIgnoreCase))
+        if (lowerKey is "processes" or "executables" or "launchers" or "slots" or "slotnumbers")
         {
+            listProperty = lowerKey == "slotnumbers" ? "slots" : lowerKey;
             if (value.StartsWith('[') && value.EndsWith(']'))
             {
-                foreach (var item in value[1..^1].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                foreach (var raw in value[1..^1].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 {
-                    var process = Unquote(item);
-                    if (!string.IsNullOrWhiteSpace(process))
-                    {
-                        profile.Processes.Add(process);
-                    }
+                    AppendListItem(profile, listProperty, Unquote(raw));
                 }
 
-                inProcesses = false;
+                listProperty = string.Empty;
             }
-            else if (value.Length == 0)
+            else if (value.Length > 0)
             {
-                inProcesses = true;
+                AppendListItem(profile, listProperty, Unquote(value));
+                listProperty = string.Empty;
             }
 
             return;
         }
 
-        inProcesses = false;
-        switch (key.ToLowerInvariant())
+        listProperty = string.Empty;
+        switch (lowerKey)
         {
             case "name":
                 profile.Name = Unquote(value);
@@ -238,6 +410,17 @@ public sealed class GameProfileStore
             case "enabled":
                 profile.Enabled = !value.Equals("false", StringComparison.OrdinalIgnoreCase)
                     && !value.Equals("0", StringComparison.Ordinal);
+                break;
+            case "priority":
+                if (int.TryParse(value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var priority))
+                {
+                    profile.Priority = priority;
+                }
+                else
+                {
+                    throw new FormatException($"Invalid priority '{value}' in game profile YAML.");
+                }
+
                 break;
         }
     }
@@ -324,6 +507,8 @@ public sealed class GameProfileStore
 
     private sealed class GameProfileDocument
     {
+        public int SchemaVersion { get; set; } = GameProfileStore.CurrentSchemaVersion;
+
         public List<GameProfile> Profiles { get; set; } = new();
     }
 }

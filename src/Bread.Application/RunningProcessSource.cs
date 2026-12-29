@@ -2,6 +2,7 @@ namespace Bread.Application;
 
 using System.ComponentModel;
 using System.Diagnostics;
+using Bread.Core.Profiles;
 using Microsoft.Extensions.Logging;
 
 /// <summary>
@@ -14,9 +15,19 @@ public interface IRunningProcessSource
 }
 
 /// <summary>
+/// Optional richer process source exposing executable paths alongside process names.
+/// Sources that only implement <see cref="IRunningProcessSource"/> still work; matching
+/// then falls back to process names only.
+/// </summary>
+public interface IRunningProcessDetailsSource : IRunningProcessSource
+{
+    IReadOnlyList<RunningProcessInfo> GetRunningProcesses();
+}
+
+/// <summary>
 /// Default <see cref="IRunningProcessSource"/> enumerating Windows processes.
 /// </summary>
-public sealed class RunningProcessSource : IRunningProcessSource
+public sealed class RunningProcessSource : IRunningProcessDetailsSource
 {
     private readonly ILogger<RunningProcessSource>? _logger;
 
@@ -25,14 +36,29 @@ public sealed class RunningProcessSource : IRunningProcessSource
         _logger = logger;
     }
 
-    public IReadOnlyList<string> GetRunningProcessNames()
+    public IReadOnlyList<string> GetRunningProcessNames() =>
+        GetRunningProcesses().Select(process => process.Name).ToList();
+
+    public IReadOnlyList<RunningProcessInfo> GetRunningProcesses()
     {
-        var names = new List<string>();
+        var processes = new List<RunningProcessInfo>();
         foreach (var process in Process.GetProcesses())
         {
             try
             {
-                names.Add(process.ProcessName);
+                var name = process.ProcessName;
+                string? executablePath = null;
+                try
+                {
+                    executablePath = process.MainModule?.FileName;
+                }
+                catch (Exception exception) when (exception is Win32Exception or InvalidOperationException or NotSupportedException or UnauthorizedAccessException)
+                {
+                    // Elevated or protected processes deny module access; name matching still applies.
+                    _logger?.LogDebug(exception, "Could not read the executable path of {Process}", name);
+                }
+
+                processes.Add(new RunningProcessInfo(process.Id, name, executablePath));
             }
             catch (InvalidOperationException)
             {
@@ -48,6 +74,6 @@ public sealed class RunningProcessSource : IRunningProcessSource
             }
         }
 
-        return names;
+        return processes;
     }
 }

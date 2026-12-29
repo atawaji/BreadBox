@@ -2,6 +2,7 @@ namespace Bread.Application;
 
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.Xml;
 using Bread.Core.Analog;
 using Bread.Core.Common;
 using Bread.Core.Domain;
@@ -45,6 +46,8 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
     private readonly object _mappingSync = new();
     private readonly object _mouseAccumSync = new();
     private readonly Dictionary<uint, Preset> _basePresets = new();
+    private readonly Dictionary<uint, GameProfile> _slotGameProfiles = new();
+    private readonly Dictionary<uint, Preset> _slotProfilePresets = new();
 
     private Preset? _preferredPreset;
     private GameProfile? _activeGameProfile;
@@ -716,7 +719,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
 
             _basePresets[slotNumber] = preset;
             _preferredPreset = preset;
-            if (_activeProfilePreset is null)
+            if (ResolveSlotProfilePresetLocked(slotNumber) is null)
             {
                 slot.Preset = preset;
                 selectedChanged = slotNumber == selectedSlotNumber;
@@ -749,7 +752,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             foreach (var slot in EmulationManager.Slots)
             {
                 _basePresets[slot.SlotNumber] = preset;
-                if (_activeProfilePreset is null)
+                if (ResolveSlotProfilePresetLocked(slot.SlotNumber) is null)
                 {
                     slot.Preset = preset;
                 }
@@ -865,7 +868,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
 
             _preferredPreset = ResolvePresetByName(_preferredPreset?.Name ?? _options.DefaultPresetName);
 
-            if (_activeGameProfile is not null)
+            if (_activeGameProfile is not null && _slotGameProfiles.Count == 0)
             {
                 try
                 {
@@ -876,6 +879,34 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                     _activeProfilePreset = null;
                     _lastProfileError = $"Game profile '{_activeGameProfile.Name}' could not be applied: {exception.Message}";
                     _logger?.LogWarning(exception, "Game profile {Profile} could not be re-resolved after reloading presets", _activeGameProfile.Name);
+                }
+            }
+
+            foreach (var pair in _slotGameProfiles.ToList())
+            {
+                if (FindSlot(pair.Key) is null)
+                {
+                    _slotGameProfiles.Remove(pair.Key);
+                    _slotProfilePresets.Remove(pair.Key);
+                    continue;
+                }
+
+                try
+                {
+                    if (ResolveProfilePreset(pair.Value) is { } resolved)
+                    {
+                        _slotProfilePresets[pair.Key] = resolved;
+                    }
+                    else
+                    {
+                        _slotProfilePresets.Remove(pair.Key);
+                    }
+                }
+                catch (Exception exception)
+                {
+                    _slotProfilePresets.Remove(pair.Key);
+                    _lastProfileError = $"Game profile '{pair.Value.Name}' could not be applied: {exception.Message}";
+                    _logger?.LogWarning(exception, "Game profile {Profile} could not be re-resolved after reloading presets", pair.Value.Name);
                 }
             }
 
@@ -1017,6 +1048,8 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
 
         lock (_sync)
         {
+            _slotGameProfiles.Clear();
+            _slotProfilePresets.Clear();
             _activeGameProfile = profile;
             _activeProfilePreset = overridePreset;
             _lastProfileError = null;
@@ -1039,7 +1072,26 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         RaiseStateChanged();
     }
 
-    /// <summary>Evaluates running processes and applies the first matching enabled profile, if any.</summary>
+    /// <summary>Gets the game profile currently resolved for a slot, if any.</summary>
+    public GameProfile? GetActiveGameProfileForSlot(uint slotNumber)
+    {
+        lock (_sync)
+        {
+            if (_slotGameProfiles.Count > 0)
+            {
+                return _slotGameProfiles.TryGetValue(slotNumber, out var profile) ? profile : null;
+            }
+
+            return _activeGameProfile;
+        }
+    }
+
+    /// <summary>
+    /// Evaluates running processes and resolves the winning profile per slot using
+    /// <see cref="ProfileResolver"/> (priority descending, then list order). Profiles with an
+    /// empty slot list apply to every slot. Switching profiles restores base presets for slots
+    /// that no longer match, so no stale mapping survives a game exit or profile change.
+    /// </summary>
     public void RefreshActiveGameProfile()
     {
         if (_disposed)
@@ -1047,28 +1099,10 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             return;
         }
 
-        GameProfile? matched = null;
+        IReadOnlyList<RunningProcessInfo> snapshot;
         try
         {
-            var candidates = GameProfiles.Profiles.Where(profile => profile.Enabled && profile.Processes.Count > 0).ToArray();
-            if (candidates.Length > 0)
-            {
-                var names = new HashSet<string>(
-                    _processSource
-                        .GetRunningProcessNames()
-                        .Where(name => !string.IsNullOrWhiteSpace(name))
-                        .Select(GameProfile.NormalizeProcessName),
-                    StringComparer.OrdinalIgnoreCase);
-
-                foreach (var profile in candidates)
-                {
-                    if (profile.Processes.Any(process => names.Contains(GameProfile.NormalizeProcessName(process))))
-                    {
-                        matched = profile;
-                        break;
-                    }
-                }
-            }
+            snapshot = GetRunningProcessSnapshot();
         }
         catch (Exception exception)
         {
@@ -1076,16 +1110,130 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             return;
         }
 
-        GameProfile? current;
+        var slotNumbers = EmulationManager.Slots.Select(slot => slot.SlotNumber).ToList();
+        var winners = ProfileResolver.ResolveAll(GameProfiles.Profiles, snapshot, slotNumbers);
+
+        bool changed;
         lock (_sync)
         {
-            current = _activeGameProfile;
+            changed = false;
+            foreach (var slotNumber in slotNumbers)
+            {
+                winners.TryGetValue(slotNumber, out var winner);
+                var current = _slotGameProfiles.Count > 0
+                    ? (_slotGameProfiles.TryGetValue(slotNumber, out var active) ? active : null)
+                    : _activeGameProfile;
+                if (!ReferenceEquals(current, winner))
+                {
+                    changed = true;
+                    break;
+                }
+            }
         }
 
-        if (!ReferenceEquals(current, matched))
+        if (!changed)
         {
-            ApplyGameProfile(matched);
+            return;
         }
+
+        var resolvedPresets = new Dictionary<uint, Preset>();
+        foreach (var slotNumber in slotNumbers)
+        {
+            if (!winners.TryGetValue(slotNumber, out var winner))
+            {
+                continue;
+            }
+
+            try
+            {
+                if (ResolveProfilePreset(winner) is { } preset)
+                {
+                    resolvedPresets[slotNumber] = preset;
+                }
+            }
+            catch (Exception exception)
+            {
+                _logger?.LogWarning(exception, "Game profile {Profile} could not be resolved", winner.Name);
+                lock (_sync)
+                {
+                    _lastProfileError = $"Game profile '{winner.Name}' could not be applied: {exception.Message}";
+                }
+
+                OnPropertyChanged(nameof(LastProfileError));
+                OnPropertyChanged(nameof(LastError));
+                RaiseStateChanged();
+                return;
+            }
+        }
+
+        lock (_sync)
+        {
+            _slotGameProfiles.Clear();
+            _slotProfilePresets.Clear();
+            foreach (var pair in winners)
+            {
+                _slotGameProfiles[pair.Key] = pair.Value;
+            }
+
+            foreach (var pair in resolvedPresets)
+            {
+                _slotProfilePresets[pair.Key] = pair.Value;
+            }
+
+            _activeProfilePreset = null;
+            _activeGameProfile = ResolveActiveSlotProfileLocked(slotNumbers);
+            _lastProfileError = null;
+            ApplyPresetsLocked();
+        }
+
+        lock (_mappingSync)
+        {
+            _analogRuntime.SetGameKey(_activeGameProfile?.Name);
+        }
+
+        if (EmulationManager.IsEmulationStarted)
+        {
+            CancelAnalogAndCenter();
+        }
+
+        OnPropertyChanged(nameof(ActiveGameProfile));
+        OnPropertyChanged(nameof(LastProfileError));
+        OnPropertyChanged(nameof(LastError));
+        RaiseStateChanged();
+    }
+
+    private IReadOnlyList<RunningProcessInfo> GetRunningProcessSnapshot()
+    {
+        if (_processSource is IRunningProcessDetailsSource details)
+        {
+            return details.GetRunningProcesses()
+                .Where(process => !string.IsNullOrWhiteSpace(process.Name))
+                .ToList();
+        }
+
+        return _processSource
+            .GetRunningProcessNames()
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Select((name, index) => new RunningProcessInfo(index, name))
+            .ToList();
+    }
+
+    private GameProfile? ResolveActiveSlotProfileLocked(IReadOnlyList<uint> slotNumbers)
+    {
+        if (_slotGameProfiles.TryGetValue(_selectedSlot, out var selected))
+        {
+            return selected;
+        }
+
+        foreach (var slotNumber in slotNumbers)
+        {
+            if (_slotGameProfiles.TryGetValue(slotNumber, out var profile))
+            {
+                return profile;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Drives a deterministic output test pattern through the slot's virtual gamepad.</summary>
@@ -1250,17 +1398,74 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
     {
         if (!string.IsNullOrWhiteSpace(profile.PresetFile))
         {
-            var path = profile.PresetFile.Trim();
-            if (!Path.IsPathRooted(path))
+            var profilesDirectory = Path.GetDirectoryName(Path.GetFullPath(_options.GameProfilesFilePath)) ?? string.Empty;
+            var presetsDirectory = Path.GetDirectoryName(Path.GetFullPath(PresetManager.PresetsFilePath)) ?? string.Empty;
+            var configured = profile.PresetFile.Trim();
+            var candidates = new List<string>();
+            if (Path.IsPathRooted(configured))
             {
-                var directory = Path.GetDirectoryName(Path.GetFullPath(_options.GameProfilesFilePath));
-                if (!string.IsNullOrEmpty(directory))
+                candidates.Add(configured);
+            }
+            else
+            {
+                if (profilesDirectory.Length > 0)
                 {
-                    path = Path.Combine(directory, path);
+                    candidates.Add(Path.Combine(profilesDirectory, configured));
+                }
+
+                if (presetsDirectory.Length > 0)
+                {
+                    candidates.Add(Path.Combine(presetsDirectory, configured));
+                    var fileName = Path.GetFileName(configured);
+                    if (!string.IsNullOrEmpty(fileName))
+                    {
+                        candidates.Add(Path.Combine(presetsDirectory, fileName));
+                    }
                 }
             }
 
-            return PresetFileLoader.Load(path);
+            Exception? lastError = null;
+            foreach (var candidate in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (!File.Exists(candidate))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    return PresetFileLoader.Load(candidate);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or XmlException)
+                {
+                    lastError = exception;
+                }
+            }
+
+            // Recovery path: a missing or corrupt external preset falls back to the named
+            // preset from the preset list when one is configured.
+            if (!string.IsNullOrWhiteSpace(profile.PresetName))
+            {
+                if (PresetManager.FindPreset(profile.PresetName.Trim()) is { } fallback)
+                {
+                    return fallback;
+                }
+
+                throw new InvalidOperationException(
+                    $"Preset file '{profile.PresetFile}' could not be loaded and fallback preset '{profile.PresetName}' was not found.",
+                    lastError);
+            }
+
+            if (lastError is not null)
+            {
+                throw new InvalidOperationException(
+                    $"Preset file '{profile.PresetFile}' could not be loaded: {lastError.Message}",
+                    lastError);
+            }
+
+            throw new FileNotFoundException(
+                $"Preset file was not found: {profile.PresetFile}",
+                profile.PresetFile);
         }
 
         if (!string.IsNullOrWhiteSpace(profile.PresetName))
@@ -1272,11 +1477,21 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         return null;
     }
 
+    private Preset? ResolveSlotProfilePresetLocked(uint slotNumber)
+    {
+        if (_activeProfilePreset is not null)
+        {
+            return _activeProfilePreset;
+        }
+
+        return _slotProfilePresets.TryGetValue(slotNumber, out var preset) ? preset : null;
+    }
+
     private void ApplyPresetsLocked()
     {
         foreach (var slot in EmulationManager.Slots)
         {
-            var preset = _activeProfilePreset
+            var preset = ResolveSlotProfilePresetLocked(slot.SlotNumber)
                 ?? (_basePresets.TryGetValue(slot.SlotNumber, out var basePreset)
                     ? basePreset
                     : _preferredPreset)
@@ -1362,6 +1577,16 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                 {
                     _basePresets.Remove(number);
                 }
+
+                foreach (var number in _slotGameProfiles.Keys.Where(number => !existing.Contains(number)).ToList())
+                {
+                    _slotGameProfiles.Remove(number);
+                }
+
+                foreach (var number in _slotProfilePresets.Keys.Where(number => !existing.Contains(number)).ToList())
+                {
+                    _slotProfilePresets.Remove(number);
+                }
             }
 
             var selectedChanged = false;
@@ -1420,7 +1645,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                         _basePresets[slot.SlotNumber] = _preferredPreset ?? Preset.Default;
                     }
 
-                    var preset = _activeProfilePreset ?? _basePresets[slot.SlotNumber];
+                    var preset = ResolveSlotProfilePresetLocked(slot.SlotNumber) ?? _basePresets[slot.SlotNumber];
                     if (!ReferenceEquals(slot.Preset, preset))
                     {
                         slot.Preset = preset;

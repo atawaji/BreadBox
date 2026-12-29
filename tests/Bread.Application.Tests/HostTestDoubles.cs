@@ -333,9 +333,11 @@ internal sealed class FakeMaskingService : IHidMaskingService
     public void Dispose() => Disposed = true;
 }
 
-internal sealed class FakeProcessSource : IRunningProcessSource
+internal sealed class FakeProcessSource : IRunningProcessDetailsSource
 {
     public List<string> ProcessNames { get; } = new();
+
+    public List<RunningProcessInfo> ProcessInfos { get; } = new();
 
     public int Calls { get; private set; }
 
@@ -343,6 +345,14 @@ internal sealed class FakeProcessSource : IRunningProcessSource
     {
         Calls++;
         return ProcessNames.ToArray();
+    }
+
+    public IReadOnlyList<RunningProcessInfo> GetRunningProcesses()
+    {
+        Calls++;
+        return ProcessInfos
+            .Concat(ProcessNames.Select((name, index) => new RunningProcessInfo(10000 + index, name)))
+            .ToArray();
     }
 }
 

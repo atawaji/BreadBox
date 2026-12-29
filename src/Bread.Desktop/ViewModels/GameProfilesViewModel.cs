@@ -39,22 +39,107 @@ public sealed class GameProfileViewModel : ObservableObject
             _model.Name = next;
             OnPropertyChanged();
             OnPropertyChanged(nameof(DisplayName));
+            _owner.RefreshDiagnostics();
         }
     }
+
+    public int Priority
+    {
+        get => _model.Priority;
+        set
+        {
+            if (_model.Priority == value)
+            {
+                return;
+            }
+
+            _model.Priority = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(PrioritySummary));
+            _owner.RefreshDiagnostics();
+        }
+    }
+
+    public string PrioritySummary => $"Priority {_model.Priority}";
 
     public string ProcessesText
     {
         get => string.Join(Environment.NewLine, _model.Processes);
         set
         {
-            _model.Processes = ParseProcesses(value);
+            _model.Processes = ParseEntries(value, GameProfile.NormalizeProcessName);
             OnPropertyChanged(nameof(ProcessesSummary));
+            _owner.RefreshDiagnostics();
         }
     }
 
     public string ProcessesSummary => _model.Processes.Count == 0
         ? "No processes configured"
         : string.Join(", ", _model.Processes);
+
+    public string ExecutablesText
+    {
+        get => string.Join(Environment.NewLine, _model.Executables);
+        set
+        {
+            _model.Executables = ParseEntries(value, GameProfile.NormalizeExecutable);
+            OnPropertyChanged(nameof(ExecutablesSummary));
+            _owner.RefreshDiagnostics();
+        }
+    }
+
+    public string ExecutablesSummary => _model.Executables.Count == 0
+        ? "No executable paths configured"
+        : string.Join(", ", _model.Executables);
+
+    public string LaunchersText
+    {
+        get => string.Join(Environment.NewLine, _model.Launchers);
+        set
+        {
+            _model.Launchers = ParseEntries(value, GameProfile.NormalizeExecutable);
+            OnPropertyChanged(nameof(LaunchersSummary));
+            _owner.RefreshDiagnostics();
+        }
+    }
+
+    public string LaunchersSummary => _model.Launchers.Count == 0
+        ? "No launchers configured"
+        : string.Join(", ", _model.Launchers);
+
+    public string SlotsText
+    {
+        get => string.Join(", ", _model.SlotNumbers);
+        set
+        {
+            var slots = new List<uint>();
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                foreach (var token in value.Split(new[] { ',', ';', ' ', '\r', '\n', '\t' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (uint.TryParse(token, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var slot)
+                        && !slots.Contains(slot))
+                    {
+                        slots.Add(slot);
+                    }
+                }
+            }
+
+            if (_model.SlotNumbers.SequenceEqual(slots))
+            {
+                return;
+            }
+
+            _model.SlotNumbers = slots;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(SlotsSummary));
+            _owner.RefreshDiagnostics();
+        }
+    }
+
+    public string SlotsSummary => _model.SlotNumbers.Count == 0
+        ? "All slots"
+        : $"Slots: {string.Join(", ", _model.SlotNumbers)}";
 
     public string SelectedPresetName
     {
@@ -80,6 +165,7 @@ public sealed class GameProfileViewModel : ObservableObject
             _model.PresetName = next;
             OnPropertyChanged();
             OnPropertyChanged(nameof(PresetSummary));
+            _owner.RefreshDiagnostics();
         }
     }
 
@@ -97,6 +183,7 @@ public sealed class GameProfileViewModel : ObservableObject
             _model.PresetFile = next;
             OnPropertyChanged();
             OnPropertyChanged(nameof(PresetSummary));
+            _owner.RefreshDiagnostics();
         }
     }
 
@@ -113,6 +200,7 @@ public sealed class GameProfileViewModel : ObservableObject
             _model.Enabled = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(PresetSummary));
+            _owner.RefreshDiagnostics();
         }
     }
 
@@ -146,10 +234,14 @@ public sealed class GameProfileViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(DisplayName));
         OnPropertyChanged(nameof(ProcessesSummary));
+        OnPropertyChanged(nameof(ExecutablesSummary));
+        OnPropertyChanged(nameof(LaunchersSummary));
+        OnPropertyChanged(nameof(SlotsSummary));
+        OnPropertyChanged(nameof(PrioritySummary));
         OnPropertyChanged(nameof(PresetSummary));
     }
 
-    private static List<string> ParseProcesses(string? text)
+    private static List<string> ParseEntries(string? text, Func<string, string> normalize)
     {
         var result = new List<string>();
         if (string.IsNullOrWhiteSpace(text))
@@ -160,7 +252,13 @@ public sealed class GameProfileViewModel : ObservableObject
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var token in text.Split(new[] { '\r', '\n', ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            if (token.Length > 0 && seen.Add(GameProfile.NormalizeProcessName(token)))
+            if (token.Length == 0)
+            {
+                continue;
+            }
+
+            var key = normalize(token);
+            if (key.Length > 0 && seen.Add(key))
             {
                 result.Add(token);
             }
@@ -200,6 +298,18 @@ public sealed class GameProfilesViewModel : ObservableObject
     public ObservableCollection<GameProfileViewModel> Profiles { get; } = new();
 
     public ObservableCollection<string> PresetNameOptions { get; } = new();
+
+    public ObservableCollection<string> ValidationErrors { get; } = new();
+
+    public ObservableCollection<string> ValidationWarnings { get; } = new();
+
+    public bool HasValidationErrors => ValidationErrors.Count > 0;
+
+    public bool HasValidationWarnings => ValidationWarnings.Count > 0;
+
+    public string ValidationSummary => ValidationErrors.Count == 0 && ValidationWarnings.Count == 0
+        ? "Profiles are valid."
+        : $"{ValidationErrors.Count} error(s), {ValidationWarnings.Count} warning(s).";
 
     public RelayCommand AddProfileCommand { get; }
 
@@ -270,6 +380,32 @@ public sealed class GameProfilesViewModel : ObservableObject
         SelectedProfile = next ?? Profiles.FirstOrDefault();
         RefreshPresetOptions();
         RefreshActiveState();
+        RefreshDiagnostics();
+    }
+
+    /// <summary>Recomputes validation diagnostics for the current profile list.</summary>
+    public void RefreshDiagnostics()
+    {
+        var result = GameProfileValidator.Validate(_host.GameProfiles.Profiles);
+        Sync(ValidationErrors, result.Errors);
+        Sync(ValidationWarnings, result.Warnings);
+        OnPropertyChanged(nameof(HasValidationErrors));
+        OnPropertyChanged(nameof(HasValidationWarnings));
+        OnPropertyChanged(nameof(ValidationSummary));
+    }
+
+    private static void Sync(ObservableCollection<string> target, IReadOnlyList<string> items)
+    {
+        if (target.SequenceEqual(items, StringComparer.Ordinal))
+        {
+            return;
+        }
+
+        target.Clear();
+        foreach (var item in items)
+        {
+            target.Add(item);
+        }
     }
 
     /// <summary>Rebuilds the preset name choice list without touching the selected wrapper.</summary>
@@ -363,6 +499,7 @@ public sealed class GameProfilesViewModel : ObservableObject
             RefreshFromHost();
             _host.RefreshActiveGameProfile();
             RefreshActiveState();
+            RefreshDiagnostics();
             _setStatus($"Profile '{name}' removed. Save the profiles file to persist the change.");
         }
         catch (Exception exception)
@@ -447,6 +584,15 @@ public sealed class GameProfilesViewModel : ObservableObject
                 {
                     profile.ProcessesText = processes;
                 }
+            }
+
+            RefreshDiagnostics();
+            if (HasValidationErrors)
+            {
+                _setStatus(
+                    $"Saving game profiles failed: {string.Join("; ", ValidationErrors)}",
+                    true);
+                return;
             }
 
             _host.SaveProfiles();
