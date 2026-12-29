@@ -23,12 +23,18 @@
                       Private="false" />
   </ItemGroup>
 
+  <!-- Solution builds pass Platform=x64 (output under bin\x64); direct project builds default to AnyCPU (bin). -->
+  <PropertyGroup>
+    <LauncherOutputRoot>..\Bread.Launcher\bin\</LauncherOutputRoot>
+    <LauncherOutputRoot Condition="'$(Platform)' != '' and '$(Platform)' != 'AnyCPU'">..\Bread.Launcher\bin\$(Platform)\</LauncherOutputRoot>
+  </PropertyGroup>
+
   <Target Name="CopyLauncherOutput" AfterTargets="Build">
     <ItemGroup>
-      <LauncherOutputFiles Include="..\Bread.Launcher\bin\$(Configuration)\$(TargetFramework)\Bread.Launcher.exe" />
-      <LauncherOutputFiles Include="..\Bread.Launcher\bin\$(Configuration)\$(TargetFramework)\Bread.Launcher.dll" />
-      <LauncherOutputFiles Include="..\Bread.Launcher\bin\$(Configuration)\$(TargetFramework)\Bread.Launcher.deps.json" />
-      <LauncherOutputFiles Include="..\Bread.Launcher\bin\$(Configuration)\$(TargetFramework)\Bread.Launcher.runtimeconfig.json" />
+      <LauncherOutputFiles Include="$(LauncherOutputRoot)$(Configuration)\$(TargetFramework)\Bread.Launcher.exe" />
+      <LauncherOutputFiles Include="$(LauncherOutputRoot)$(Configuration)\$(TargetFramework)\Bread.Launcher.dll" />
+      <LauncherOutputFiles Include="$(LauncherOutputRoot)$(Configuration)\$(TargetFramework)\Bread.Launcher.deps.json" />
+      <LauncherOutputFiles Include="$(LauncherOutputRoot)$(Configuration)\$(TargetFramework)\Bread.Launcher.runtimeconfig.json" />
     </ItemGroup>
     <Copy SourceFiles="@(LauncherOutputFiles)"
           DestinationFolder="$(OutDir)"
