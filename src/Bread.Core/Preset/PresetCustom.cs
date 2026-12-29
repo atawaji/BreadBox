@@ -4,9 +4,13 @@ using System.Xml.Serialization;
 using Bread.Core.Domain;
 
 [XmlType("custom")]
-public class PresetCustom : IPresetElement
+public class PresetCustom : PresetElementBase, IPresetElement
 {
+    private uint _function;
+    private InputKey _key;
+
     public PresetCustom() { }
+
     public PresetCustom(uint function, InputKey key)
     {
         Function = function;
@@ -14,10 +18,26 @@ public class PresetCustom : IPresetElement
     }
 
     [XmlAttribute("function")]
-    public uint Function { get; set; }
+    public uint Function
+    {
+        get => _function;
+        set
+        {
+            EnsureMutable();
+            _function = value;
+        }
+    }
 
     [XmlText]
-    public InputKey Key { get; set; }
+    public InputKey Key
+    {
+        get => _key;
+        set
+        {
+            EnsureMutable();
+            _key = value;
+        }
+    }
 
     public FunctionType FunctionType => FunctionType.Custom;
 

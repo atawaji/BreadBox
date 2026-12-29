@@ -9,8 +9,12 @@ using Bread.Core.Domain;
 /// is a separate action from enabling circular motion.
 /// </summary>
 [XmlType("fullRotation")]
-public class PresetFullRotation
+public class PresetFullRotation : PresetElementBase
 {
+    private AnalogStickId _stick = AnalogStickId.Left;
+    private FullRotationDirection _direction = FullRotationDirection.Clockwise;
+    private InputKey _key = InputKey.None;
+
     public PresetFullRotation() { }
 
     public PresetFullRotation(AnalogStickId stick, FullRotationDirection direction, InputKey key)
@@ -21,13 +25,37 @@ public class PresetFullRotation
     }
 
     [XmlAttribute("stick")]
-    public AnalogStickId Stick { get; set; } = AnalogStickId.Left;
+    public AnalogStickId Stick
+    {
+        get => _stick;
+        set
+        {
+            EnsureMutable();
+            _stick = value;
+        }
+    }
 
     [XmlAttribute("direction")]
-    public FullRotationDirection Direction { get; set; } = FullRotationDirection.Clockwise;
+    public FullRotationDirection Direction
+    {
+        get => _direction;
+        set
+        {
+            EnsureMutable();
+            _direction = value;
+        }
+    }
 
     [XmlText]
-    public InputKey Key { get; set; } = InputKey.None;
+    public InputKey Key
+    {
+        get => _key;
+        set
+        {
+            EnsureMutable();
+            _key = value;
+        }
+    }
 
     public override string ToString() => $"{Stick} {Direction} <- {Key}";
 }

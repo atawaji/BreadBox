@@ -1,6 +1,7 @@
 namespace Bread.Desktop.ViewModels;
 
 using System.Collections.ObjectModel;
+using System.IO;
 using Bread.Application;
 using Bread.Core.Analog;
 using Bread.Core.Common;
@@ -125,6 +126,7 @@ public sealed class PresetsViewModel : ObservableObject
     private XboxButton _newButton = XboxButton.A;
     private InputKey _newKey = InputKey.Space;
     private string? _presetClipboardJson;
+    private string _exchangePath;
     private bool _hasUnsavedChanges;
     private bool _isSwitchingTarget;
     private uint _lastObservedSlot;
@@ -144,6 +146,9 @@ public sealed class PresetsViewModel : ObservableObject
         Circular = circular ?? new PresetCircularMotionViewModel(host);
         Circular.PresetSelectionChanged += OnCircularPresetSelectionChanged;
         Circular.Edited += OnCircularEdited;
+        _exchangePath = Path.Combine(
+            Path.GetDirectoryName(Path.GetFullPath(host.PresetManager.PresetsFilePath)) ?? string.Empty,
+            "preset-export.json");
 
         AddPresetCommand = new RelayCommand(AddPreset, () => !string.IsNullOrWhiteSpace(NewPresetName));
         DuplicatePresetCommand = new RelayCommand(DuplicatePreset, () => SelectedPresetItem is not null);
@@ -163,6 +168,9 @@ public sealed class PresetsViewModel : ObservableObject
         CopyProfileToPresetCommand = new RelayCommand(
             CopyProfileToPreset,
             () => CanEditSelectedPreset && _selectedMappingProfileOption is not null);
+        ResetPresetCommand = new RelayCommand(ResetPreset, () => CanResetSelectedPreset);
+        ExportPresetJsonCommand = new RelayCommand(ExportPresetJson, () => SelectedPresetItem is not null);
+        ImportPresetJsonCommand = new RelayCommand(ImportPresetJson);
 
         RefreshFromHost();
         RefreshTargetOptions();
@@ -192,6 +200,15 @@ public sealed class PresetsViewModel : ObservableObject
     public ObservableCollection<SlotTargetOption> SlotOptions { get; } = new();
 
     public ObservableCollection<MappingProfileOption> MappingProfileOptions { get; } = new();
+
+    /// <summary>Blocking validation errors for the selected preset.</summary>
+    public ObservableCollection<string> ValidationErrors { get; } = new();
+
+    /// <summary>Non-blocking validation warnings (for example unused mappings).</summary>
+    public ObservableCollection<string> ValidationWarnings { get; } = new();
+
+    /// <summary>Differences between the selected preset and its saved file copy.</summary>
+    public ObservableCollection<string> ChangeDetails { get; } = new();
 
     public IReadOnlyList<SocdMode> SocdModes { get; } = Enum.GetValues<SocdMode>();
 
@@ -225,10 +242,41 @@ public sealed class PresetsViewModel : ObservableObject
 
     public RelayCommand CopyProfileToPresetCommand { get; }
 
+    public RelayCommand ResetPresetCommand { get; }
+
+    public RelayCommand ExportPresetJsonCommand { get; }
+
+    public RelayCommand ImportPresetJsonCommand { get; }
+
     /// <summary>True when the selected preset has edits not yet written to the presets file.</summary>
     public bool HasUnsavedChanges => _hasUnsavedChanges;
 
     public string SaveStateText => _hasUnsavedChanges ? "Unsaved changes" : "No unsaved changes";
+
+    public bool HasValidationErrors => ValidationErrors.Count > 0;
+
+    public bool HasValidationWarnings => ValidationWarnings.Count > 0;
+
+    public bool HasChangeDetails => ChangeDetails.Count > 0;
+
+    public bool CanResetSelectedPreset =>
+        CanEditSelectedPreset
+        && SelectedPreset is { } preset
+        && _host.PresetManager.CompareWithSaved(preset) is { HasChanges: true };
+
+    public string ChangeSummary { get; private set; } = "Select a preset to inspect its validation and changes.";
+
+    public string ExchangePath
+    {
+        get => _exchangePath;
+        set
+        {
+            if (SetProperty(ref _exchangePath, value ?? string.Empty))
+            {
+                RaiseCommandStates();
+            }
+        }
+    }
 
     public bool HasClipboard => _presetClipboardJson is not null;
 
@@ -394,6 +442,7 @@ public sealed class PresetsViewModel : ObservableObject
             OnPropertyChanged();
             _selectedItem.Refresh();
             MarkDirty();
+            RefreshDiagnostics();
         }
     }
 
@@ -471,26 +520,26 @@ public sealed class PresetsViewModel : ObservableObject
 
     private void MarkDirty()
     {
-        if (_hasUnsavedChanges)
+        if (!_hasUnsavedChanges)
         {
-            return;
+            _hasUnsavedChanges = true;
+            OnPropertyChanged(nameof(HasUnsavedChanges));
+            OnPropertyChanged(nameof(SaveStateText));
         }
 
-        _hasUnsavedChanges = true;
-        OnPropertyChanged(nameof(HasUnsavedChanges));
-        OnPropertyChanged(nameof(SaveStateText));
+        RefreshDiagnostics();
     }
 
     private void ClearDirty()
     {
-        if (!_hasUnsavedChanges)
+        if (_hasUnsavedChanges)
         {
-            return;
+            _hasUnsavedChanges = false;
+            OnPropertyChanged(nameof(HasUnsavedChanges));
+            OnPropertyChanged(nameof(SaveStateText));
         }
 
-        _hasUnsavedChanges = false;
-        OnPropertyChanged(nameof(HasUnsavedChanges));
-        OnPropertyChanged(nameof(SaveStateText));
+        RefreshDiagnostics();
     }
 
     private void OnCircularPresetSelectionChanged(object? sender, EventArgs e)
@@ -714,6 +763,66 @@ public sealed class PresetsViewModel : ObservableObject
         OnPropertyChanged(nameof(SelectedPresetSocd));
         OnPropertyChanged(nameof(CanAddButtonBinding));
         OnPropertyChanged(nameof(TargetSummary));
+        RefreshDiagnostics();
+    }
+
+    private void RefreshDiagnostics()
+    {
+        ValidationErrors.Clear();
+        ValidationWarnings.Clear();
+        ChangeDetails.Clear();
+
+        string changeSummary;
+        if (SelectedPreset is not { } preset)
+        {
+            changeSummary = "Select a preset to inspect its validation and changes.";
+        }
+        else
+        {
+            var validation = PresetValidator.ValidateDetailed(preset);
+            foreach (var error in validation.Errors)
+            {
+                ValidationErrors.Add(error);
+            }
+
+            foreach (var warning in validation.Warnings)
+            {
+                ValidationWarnings.Add(warning);
+            }
+
+            if (_selectedItem?.IsProtected == true)
+            {
+                changeSummary = "Built-in preset (read-only).";
+            }
+            else
+            {
+                var comparison = _host.PresetManager.CompareWithSaved(preset);
+                if (comparison is null)
+                {
+                    changeSummary = "Not saved to the presets file yet.";
+                }
+                else if (comparison.HasChanges)
+                {
+                    foreach (var difference in comparison.Differences)
+                    {
+                        ChangeDetails.Add(difference);
+                    }
+
+                    changeSummary = $"{comparison.Differences.Count} unsaved change(s) relative to the saved file.";
+                }
+                else
+                {
+                    changeSummary = "Matches the saved presets file.";
+                }
+            }
+        }
+
+        ChangeSummary = changeSummary;
+        OnPropertyChanged(nameof(ChangeSummary));
+        OnPropertyChanged(nameof(HasValidationErrors));
+        OnPropertyChanged(nameof(HasValidationWarnings));
+        OnPropertyChanged(nameof(HasChangeDetails));
+        OnPropertyChanged(nameof(CanResetSelectedPreset));
     }
 
     private void AddPreset()
@@ -850,11 +959,131 @@ public sealed class PresetsViewModel : ObservableObject
         {
             _host.SavePresets();
             ClearDirty();
+            RefreshDiagnostics();
             _setStatus($"Presets saved to {PresetsFilePath}.");
         }
         catch (Exception exception)
         {
             _setStatus($"Saving presets failed: {exception.Message}", true);
+        }
+    }
+
+    private void ResetPreset()
+    {
+        if (SelectedPresetItem is not { } item || !CanEditSelectedPreset)
+        {
+            return;
+        }
+
+        if (!_host.PresetManager.ResetPreset(item.Model, out var error))
+        {
+            _setStatus(error ?? $"Preset '{item.Model.Name}' could not be reset.", true);
+            return;
+        }
+
+        try
+        {
+            item.Refresh();
+            RefreshDetails();
+            Circular.RefreshFromModel();
+            ClearDirty();
+            NotifyPresetsChanged();
+            _setStatus($"Preset '{item.Model.Name}' reset to the saved copy.");
+        }
+        catch (Exception exception)
+        {
+            _setStatus($"Resetting the preset failed: {exception.Message}", true);
+        }
+    }
+
+    private void ExportPresetJson()
+    {
+        if (SelectedPreset is not { } preset)
+        {
+            return;
+        }
+
+        var path = ExchangePath.Trim();
+        if (path.Length == 0)
+        {
+            _setStatus("Enter an export file path first.", true);
+            return;
+        }
+
+        try
+        {
+            var json = PresetExchange.ExportFile(preset, path);
+            _setStatus($"Exported preset '{preset.Name}' to {path} ({json.Length} chars).");
+        }
+        catch (Exception exception)
+        {
+            _setStatus($"Exporting preset JSON failed: {exception.Message}", true);
+        }
+    }
+
+    private void ImportPresetJson()
+    {
+        var path = ExchangePath.Trim();
+        if (path.Length == 0)
+        {
+            _setStatus("Enter an import file path first.", true);
+            return;
+        }
+
+        try
+        {
+            var imported = PresetExchange.ImportFile(path);
+            if (imported.Presets.Count == 0)
+            {
+                _setStatus($"No presets found in {path}.", true);
+                return;
+            }
+
+            var rejected = new List<string>();
+            var accepted = new List<Preset>();
+            foreach (var preset in imported.Presets)
+            {
+                var validation = PresetValidator.ValidateDetailed(preset);
+                if (!validation.IsValid)
+                {
+                    rejected.Add($"'{preset.Name}': {string.Join("; ", validation.Errors)}");
+                    continue;
+                }
+
+                var baseName = string.IsNullOrWhiteSpace(preset.Name) ? "Imported preset" : preset.Name.Trim();
+                if (_host.PresetManager.FindPreset(baseName) is not null
+                    || _host.PresetManager.IsProtectedPreset(baseName))
+                {
+                    baseName = MakeUniqueName($"{baseName} copy");
+                }
+
+                preset.Name = baseName;
+                accepted.Add(preset);
+            }
+
+            if (accepted.Count == 0)
+            {
+                _setStatus($"Import rejected: {string.Join(" | ", rejected)}", true);
+                return;
+            }
+
+            foreach (var preset in accepted)
+            {
+                _host.PresetManager.AddPreset(preset);
+            }
+
+            RefreshFromHost(accepted[0]);
+            NotifyPresetsChanged();
+            MarkDirty();
+            RefreshDetails();
+            OnPropertyChanged(nameof(SelectedPresetSocd));
+            Circular.RefreshFromModel();
+            var suffix = rejected.Count > 0 ? $" Skipped {rejected.Count} invalid preset(s): {string.Join(" | ", rejected)}" : string.Empty;
+            _setStatus($"Imported {accepted.Count} preset(s) from {path} as custom presets.{suffix}", rejected.Count > 0);
+        }
+        catch (Exception exception)
+        {
+            _setStatus($"Importing preset JSON failed: {exception.Message}", true);
         }
     }
 
@@ -1126,5 +1355,8 @@ public sealed class PresetsViewModel : ObservableObject
         PastePresetBindingsCommand?.RaiseCanExecuteChanged();
         CopyPresetToProfileCommand?.RaiseCanExecuteChanged();
         CopyProfileToPresetCommand?.RaiseCanExecuteChanged();
+        ResetPresetCommand?.RaiseCanExecuteChanged();
+        ExportPresetJsonCommand?.RaiseCanExecuteChanged();
+        ImportPresetJsonCommand?.RaiseCanExecuteChanged();
     }
 }

@@ -3,7 +3,6 @@ namespace Bread.Core.Preset;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Text;
-using System.Xml;
 using System.Xml.Serialization;
 
 /// <summary>
@@ -11,16 +10,23 @@ using System.Xml.Serialization;
 /// </summary>
 /// <remarks>
 /// The XML layout is kept compatible with presets saved by earlier versions of Keyboard Splitter.
+/// The <c>schemaVersion</c> root attribute records the document format; older files without it
+/// load as version 1 and are migrated automatically.
 /// </remarks>
 [Serializable]
 [XmlType("preset_data")]
 public class PresetData
 {
+    public const int CurrentSchemaVersion = 2;
+
     public PresetData()
     {
         Presets = new ObservableCollection<Preset>();
         InsertImmutablePresets(this);
     }
+
+    [XmlAttribute("schemaVersion")]
+    public int SchemaVersion { get; set; } = CurrentSchemaVersion;
 
     [XmlElement("preset")]
     public ObservableCollection<Preset> Presets { get; set; }
@@ -32,23 +38,8 @@ public class PresetData
             throw new FileNotFoundException("Presets file was not found.", path);
         }
 
-        var serializer = new XmlSerializer(typeof(PresetData));
-        serializer.UnknownNode += (_, _) =>
-            throw new InvalidOperationException("Deserialize found unknown node.");
-
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        using var reader = XmlReader.Create(stream, new XmlReaderSettings
-        {
-            DtdProcessing = DtdProcessing.Prohibit,
-            XmlResolver = null,
-            IgnoreComments = true,
-            IgnoreWhitespace = true
-        });
-
-        if (serializer.Deserialize(reader) is not PresetData data)
-        {
-            throw new InvalidOperationException("Presets file is empty or invalid.");
-        }
+        var data = PresetXmlSerializer.Deserialize(stream);
 
         // Protected presets are never persisted; always re-insert the current built-in versions.
         var array = new Preset[data.Presets.Count];
@@ -62,10 +53,64 @@ public class PresetData
         }
 
         InsertImmutablePresets(data);
+        data.SchemaVersion = CurrentSchemaVersion;
         return data;
     }
 
     public void Serialize(string path)
+    {
+        var filteredData = CreatePersistableCopy();
+        var serializer = new XmlSerializer(GetType());
+        using var writer = new StreamWriter(path, append: false, encoding: Encoding.Unicode);
+        serializer.Serialize(writer, filteredData);
+    }
+
+    /// <summary>
+    /// Serializes to a temporary file in the same directory, flushes it to disk and
+    /// atomically moves it over the target path. Prevents partial writes from corrupting
+    /// the presets file.
+    /// </summary>
+    public void SerializeAtomically(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        var fullPath = Path.GetFullPath(path);
+        var directory = Path.GetDirectoryName(fullPath) ?? string.Empty;
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        var tempPath = Path.Combine(directory, $".{Path.GetFileName(fullPath)}.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            var filteredData = CreatePersistableCopy();
+            var serializer = new XmlSerializer(GetType());
+            using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var writer = new StreamWriter(stream, Encoding.Unicode, bufferSize: 4096, leaveOpen: true))
+            {
+                serializer.Serialize(writer, filteredData);
+                writer.Flush();
+                stream.Flush(flushToDisk: true);
+            }
+
+            File.Move(tempPath, fullPath, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+            {
+                try
+                {
+                    File.Delete(tempPath);
+                }
+                catch (IOException)
+                {
+                }
+            }
+        }
+    }
+
+    private PresetData CreatePersistableCopy()
     {
         var filteredPresets = new ObservableCollection<Preset>();
         foreach (var preset in Presets)
@@ -78,56 +123,11 @@ public class PresetData
             filteredPresets.Add(preset);
         }
 
-        var filteredData = new PresetData { Presets = filteredPresets };
-
-        var serializer = new XmlSerializer(GetType());
-        using var writer = new StreamWriter(path, append: false, encoding: Encoding.Unicode);
-        serializer.Serialize(writer, filteredData);
-    }
-
-    /// <summary>
-    /// Serializes to a temporary file in the same directory, then atomically moves it to
-    /// the target path. Prevents partial writes from corrupting the presets file.
-    /// </summary>
-    public void SerializeAtomically(string path)
-    {
-        var directory = Path.GetDirectoryName(Path.GetFullPath(path)) ?? string.Empty;
-        var tempPath = Path.Combine(directory, $".{Path.GetFileName(path)}.tmp");
-
-        try
+        return new PresetData
         {
-            var filteredPresets = new ObservableCollection<Preset>();
-            foreach (var preset in Presets)
-            {
-                if (Preset.ImmutablePresets.Any(x => string.Equals(x.Name, preset.Name, StringComparison.InvariantCultureIgnoreCase)))
-                {
-                    continue;
-                }
-
-                filteredPresets.Add(preset);
-            }
-
-            var filteredData = new PresetData { Presets = filteredPresets };
-
-            var serializer = new XmlSerializer(GetType());
-            using var writer = new StreamWriter(tempPath, append: false, encoding: Encoding.Unicode);
-            serializer.Serialize(writer, filteredData);
-            writer.Flush();
-
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-
-            File.Move(tempPath, path);
-        }
-        finally
-        {
-            if (File.Exists(tempPath))
-            {
-                try { File.Delete(tempPath); } catch { }
-            }
-        }
+            SchemaVersion = CurrentSchemaVersion,
+            Presets = filteredPresets,
+        };
     }
 
     private static void InsertImmutablePresets(PresetData data)

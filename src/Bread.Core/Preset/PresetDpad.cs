@@ -4,9 +4,13 @@ using System.Xml.Serialization;
 using Bread.Core.Domain;
 
 [XmlType("dpad")]
-public class PresetDpad : IPresetElement
+public class PresetDpad : PresetElementBase, IPresetElement
 {
+    private int _direction;
+    private InputKey _key;
+
     public PresetDpad() { }
+
     public PresetDpad(int direction, InputKey key)
     {
         Direction = direction;
@@ -14,10 +18,26 @@ public class PresetDpad : IPresetElement
     }
 
     [XmlAttribute("direction")]
-    public int Direction { get; set; }
+    public int Direction
+    {
+        get => _direction;
+        set
+        {
+            EnsureMutable();
+            _direction = value;
+        }
+    }
 
     [XmlText]
-    public InputKey Key { get; set; }
+    public InputKey Key
+    {
+        get => _key;
+        set
+        {
+            EnsureMutable();
+            _key = value;
+        }
+    }
 
     public FunctionType FunctionType => FunctionType.Dpad;
 

@@ -9,8 +9,12 @@ using Bread.Core.Domain;
 /// <see cref="HoldMilliseconds"/> and releases it, then waits <see cref="DelayMilliseconds"/>.
 /// </summary>
 [XmlType("step")]
-public class PresetMacroStep
+public class PresetMacroStep : PresetElementBase
 {
+    private XboxCustomFunction _function;
+    private int _holdMilliseconds = 50;
+    private int _delayMilliseconds;
+
     public PresetMacroStep()
     {
     }
@@ -27,15 +31,39 @@ public class PresetMacroStep
     /// <c>&lt;custom&gt;</c> function ids used by presets.
     /// </summary>
     [XmlAttribute("function")]
-    public XboxCustomFunction Function { get; set; }
+    public XboxCustomFunction Function
+    {
+        get => _function;
+        set
+        {
+            EnsureMutable();
+            _function = value;
+        }
+    }
 
     [XmlAttribute("hold")]
     [DefaultValue(50)]
-    public int HoldMilliseconds { get; set; } = 50;
+    public int HoldMilliseconds
+    {
+        get => _holdMilliseconds;
+        set
+        {
+            EnsureMutable();
+            _holdMilliseconds = value;
+        }
+    }
 
     [XmlAttribute("delay")]
     [DefaultValue(0)]
-    public int DelayMilliseconds { get; set; }
+    public int DelayMilliseconds
+    {
+        get => _delayMilliseconds;
+        set
+        {
+            EnsureMutable();
+            _delayMilliseconds = value;
+        }
+    }
 
     public override string ToString() => $"{Function} ({HoldMilliseconds}ms +{DelayMilliseconds}ms)";
 }

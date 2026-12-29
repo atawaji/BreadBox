@@ -11,8 +11,12 @@ using Bread.Core.Domain;
 /// key press cancels it; otherwise the sequence plays once per key press.
 /// </summary>
 [XmlType("macro")]
-public class PresetMacro
+public class PresetMacro : PresetElementBase
 {
+    private InputKey _key;
+    private bool _isToggle;
+    private ObservableCollection<PresetMacroStep> _steps = new();
+
     public PresetMacro()
     {
         Steps = new ObservableCollection<PresetMacroStep>();
@@ -26,14 +30,38 @@ public class PresetMacro
     }
 
     [XmlAttribute("key")]
-    public InputKey Key { get; set; }
+    public InputKey Key
+    {
+        get => _key;
+        set
+        {
+            EnsureMutable();
+            _key = value;
+        }
+    }
 
     [XmlAttribute("toggle")]
     [DefaultValue(false)]
-    public bool IsToggle { get; set; }
+    public bool IsToggle
+    {
+        get => _isToggle;
+        set
+        {
+            EnsureMutable();
+            _isToggle = value;
+        }
+    }
 
     [XmlElement("step")]
-    public ObservableCollection<PresetMacroStep> Steps { get; set; }
+    public ObservableCollection<PresetMacroStep> Steps
+    {
+        get => _steps;
+        set
+        {
+            EnsureMutable();
+            _steps = value ?? new ObservableCollection<PresetMacroStep>();
+        }
+    }
 
     public override string ToString() => $"{Key} -> {Steps.Count} step(s)";
 }

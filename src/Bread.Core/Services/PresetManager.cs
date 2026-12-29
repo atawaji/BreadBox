@@ -8,7 +8,9 @@ using Microsoft.Extensions.Logging;
 
 /// <summary>
 /// UI-agnostic equivalent of the legacy <c>PresetDataManager</c>: loads, backs up and persists
-/// user presets while keeping built-in (immutable) presets in memory.
+/// user presets while keeping built-in (immutable) presets in memory. File persistence and
+/// backups are delegated to <see cref="IPresetRepository"/>; validation, cloning, comparison
+/// and reset live on the preset models.
 /// </summary>
 public sealed class PresetManager
 {
@@ -17,19 +19,22 @@ public sealed class PresetManager
     public const string BackupFileName = "splitter_presets_backup.xml";
 
     private readonly ILogger<PresetManager>? _logger;
+    private readonly IPresetRepository _repository;
     private PresetData _data;
 
     public PresetManager(string presetsFilePath, ILogger<PresetManager>? logger = null)
+        : this(new PresetRepository(presetsFilePath, logger: null), logger)
     {
-        if (string.IsNullOrWhiteSpace(presetsFilePath))
+    }
+
+    public PresetManager(IPresetRepository repository, ILogger<PresetManager>? logger = null)
+    {
+        _repository = repository ?? throw new ArgumentNullException(nameof(repository));
+        if (string.IsNullOrWhiteSpace(repository.PresetsFilePath))
         {
-            throw new ArgumentException("A presets file path is required.", nameof(presetsFilePath));
+            throw new ArgumentException("A presets file path is required.", nameof(repository));
         }
 
-        PresetsFilePath = presetsFilePath;
-        BackupFilePath = Path.Combine(
-            Path.GetDirectoryName(Path.GetFullPath(presetsFilePath)) ?? string.Empty,
-            BackupFileName);
         _logger = logger;
         _data = new PresetData();
     }
@@ -39,27 +44,35 @@ public sealed class PresetManager
     /// </summary>
     public event EventHandler<PresetLoadFailedEventArgs>? LoadFailed;
 
-    public string PresetsFilePath { get; }
+    public IPresetRepository Repository => _repository;
 
-    public string BackupFilePath { get; }
+    public string PresetsFilePath => _repository.PresetsFilePath;
+
+    public string BackupFilePath => _repository.BackupFilePath;
 
     public Exception? LastLoadError { get; private set; }
+
+    /// <summary>True when the last load fell back to a valid backup copy.</summary>
+    public bool LastLoadRecoveredFromBackup { get; private set; }
 
     public ObservableCollection<Preset> Presets => _data.Presets;
 
     /// <summary>
     /// Reads the presets file. A missing file is not an error (built-in presets are returned).
-    /// A malformed file is backed up and replaced by built-in presets in memory.
+    /// On a malformed file the corrupt file is preserved as a backup when no earlier backup
+    /// exists; if an earlier valid backup exists its contents are recovered instead of
+    /// resetting to the built-ins.
     /// </summary>
     /// <param name="slots">
     /// Optional emulation slots that get invalidated with <see cref="SlotInvalidationReason.Presets_Parse_Failed"/>
-    /// when the presets file is malformed.
+    /// when the presets file is malformed and no valid backup can be recovered.
     /// </param>
-    /// <returns><see langword="true"/> when the file was loaded successfully or does not exist.</returns>
+    /// <returns><see langword="true"/> when the file was loaded successfully, recovered from a valid backup, or does not exist.</returns>
     public bool Load(IEnumerable<IEmulationSlot>? slots = null)
     {
         _data = new PresetData();
         LastLoadError = null;
+        LastLoadRecoveredFromBackup = false;
 
         if (!File.Exists(PresetsFilePath))
         {
@@ -68,7 +81,7 @@ public sealed class PresetManager
 
         try
         {
-            _data = PresetData.Deserialize(PresetsFilePath);
+            _data = _repository.Load();
             return true;
         }
         catch (Exception exception)
@@ -76,9 +89,19 @@ public sealed class PresetManager
             LastLoadError = exception;
             _logger?.LogError(exception, "Reading presets file [{File}] failed", PresetsFilePath);
 
-            var isBackupCreated = TryCreateBackup();
+            // A load failure must never overwrite an earlier backup; only preserve the
+            // corrupt file when no backup exists yet.
+            var isBackupCreated = !File.Exists(BackupFilePath) && _repository.TryCreateBackup();
+            var recovered = false;
+            if (!isBackupCreated && _repository.TryLoadBackup(out var backupData) && backupData is not null)
+            {
+                _data = backupData;
+                LastLoadRecoveredFromBackup = true;
+                recovered = true;
+                _logger?.LogWarning("Presets file was corrupt; recovered from {BackupFile}", BackupFilePath);
+            }
 
-            if (slots is not null)
+            if (!recovered && slots is not null)
             {
                 foreach (var slot in slots)
                 {
@@ -86,71 +109,41 @@ public sealed class PresetManager
                 }
             }
 
-            LoadFailed?.Invoke(this, new PresetLoadFailedEventArgs(exception, isBackupCreated, BackupFilePath));
-            return false;
+            LoadFailed?.Invoke(this, new PresetLoadFailedEventArgs(exception, isBackupCreated, BackupFilePath, recovered));
+            return recovered;
         }
     }
 
     /// <summary>
     /// Persists the current presets to <see cref="PresetsFilePath"/> using an atomic
-    /// write (temp file then rename) and creates a backup before modification.
+    /// write (temp file, flush, rename) and backs up the previous file before modification.
     /// </summary>
     public void Save()
     {
         ValidatePresets();
-        EnsureDirectoryFor(PresetsFilePath);
-        CreateBackupIfMissing();
-        _data.Serialize(PresetsFilePath);
+        _repository.Save(_data);
     }
 
     /// <summary>
     /// Persists the current presets to <paramref name="fileFullPath"/> using an atomic
-    /// write (temp file then rename).
+    /// write (temp file, flush, rename).
     /// </summary>
     public void Save(string fileFullPath)
     {
         ValidatePresets();
-        EnsureDirectoryFor(fileFullPath);
-        _data.Serialize(fileFullPath);
+        _repository.SaveCopy(_data, fileFullPath);
     }
 
     private void ValidatePresets()
     {
         foreach (var preset in _data.Presets)
         {
-            var errors = PresetValidator.Validate(preset);
-            if (errors.Count > 0)
+            var result = PresetValidator.ValidateDetailed(preset);
+            if (!result.IsValid)
             {
                 throw new InvalidOperationException(
-                    $"Preset '{preset.Name}' is invalid: {string.Join("; ", errors)}");
+                    $"Preset '{preset.Name}' is invalid: {string.Join("; ", result.Errors)}");
             }
-        }
-    }
-
-    private static void EnsureDirectoryFor(string filePath)
-    {
-        var directory = Path.GetDirectoryName(Path.GetFullPath(filePath));
-        if (!string.IsNullOrEmpty(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
-    }
-
-    private void CreateBackupIfMissing()
-    {
-        if (!File.Exists(PresetsFilePath) || File.Exists(BackupFilePath))
-        {
-            return;
-        }
-
-        try
-        {
-            File.Copy(PresetsFilePath, BackupFilePath);
-            _logger?.LogInformation("Presets backup created at {BackupFile}", BackupFilePath);
-        }
-        catch (Exception exception)
-        {
-            _logger?.LogWarning(exception, "Presets backup failed before save");
         }
     }
 
@@ -184,10 +177,25 @@ public sealed class PresetManager
     public bool IsPresetChanged(Preset preset)
     {
         ArgumentNullException.ThrowIfNull(preset);
-
         if (IsProtectedPreset(preset.Name))
         {
             return false;
+        }
+
+        return CompareWithSaved(preset) is not { AreEqual: true };
+    }
+
+    /// <summary>
+    /// Returns a detailed comparison against the saved copy, or <see langword="null"/> when
+    /// the preset is protected or no saved copy exists yet.
+    /// </summary>
+    public PresetComparison? CompareWithSaved(Preset preset)
+    {
+        ArgumentNullException.ThrowIfNull(preset);
+
+        if (IsProtectedPreset(preset.Name))
+        {
+            return PresetComparer.Compare(preset, preset);
         }
 
         if (!Presets.Contains(preset))
@@ -198,45 +206,73 @@ public sealed class PresetManager
 
         if (!File.Exists(PresetsFilePath))
         {
-            return true;
+            return null;
         }
 
         try
         {
             var fileData = PresetData.Deserialize(PresetsFilePath);
             var original = fileData.Presets.FirstOrDefault(x => string.Equals(x.Name, preset.Name, StringComparison.Ordinal));
-            if (original is null)
-            {
-                return true;
-            }
-
-            return !string.Equals(original.ToXml(), preset.ToXml(), StringComparison.Ordinal);
+            return original is null ? null : PresetComparer.Compare(original, preset);
         }
         catch (Exception exception)
         {
             _logger?.LogWarning(exception, "Could not compare preset [{Preset}] with the file copy", preset.Name);
-            return true;
+            return null;
         }
     }
 
-    private bool TryCreateBackup()
+    /// <summary>
+    /// Reverts a custom preset in place to the version last saved on disk. Returns false
+    /// with a reason when the preset has never been saved, is protected or is not loaded.
+    /// </summary>
+    public bool ResetPreset(Preset preset, out string? error)
     {
-        if (!File.Exists(PresetsFilePath) || File.Exists(BackupFilePath))
+        ArgumentNullException.ThrowIfNull(preset);
+        error = null;
+
+        if (IsProtectedPreset(preset.Name))
         {
-            // Nothing to back up, or an earlier backup is already preserved.
+            error = "Built-in presets cannot be reset.";
+            return false;
+        }
+
+        if (!Presets.Contains(preset))
+        {
+            error = "The preset is not loaded in the current preset list.";
+            return false;
+        }
+
+        if (!File.Exists(PresetsFilePath))
+        {
+            error = $"Preset '{preset.Name}' has no saved copy to reset to.";
             return false;
         }
 
         try
         {
-            File.Copy(PresetsFilePath, BackupFilePath);
-            _logger?.LogWarning("Backup of presets file created at {BackupFile}", BackupFilePath);
+            var fileData = PresetData.Deserialize(PresetsFilePath);
+            var original = fileData.Presets.FirstOrDefault(x =>
+                !IsProtectedPreset(x.Name)
+                && string.Equals(x.Name, preset.Name, StringComparison.Ordinal));
+            if (original is null)
+            {
+                error = $"Preset '{preset.Name}' has no saved copy to reset to.";
+                return false;
+            }
+
+            preset.CopyFrom(original, copyName: true);
             return true;
         }
         catch (Exception exception)
         {
-            _logger?.LogError(exception, "Presets file backup failed");
+            _logger?.LogWarning(exception, "Could not reset preset [{Preset}] from the saved file", preset.Name);
+            error = $"Preset '{preset.Name}' could not be reset: {exception.Message}";
             return false;
         }
     }
+
+    /// <summary>True when any custom preset differs from the saved file or is not saved yet.</summary>
+    public bool HasUnsavedChanges() =>
+        _data.Presets.Any(preset => !IsProtectedPreset(preset.Name) && IsPresetChanged(preset));
 }

@@ -9,8 +9,11 @@ using Bread.Core.Domain;
 /// through the regular bindings.
 /// </summary>
 [XmlType("chord")]
-public class PresetChord
+public class PresetChord : PresetElementBase
 {
+    private uint _button;
+    private string _keys = string.Empty;
+
     public PresetChord()
     {
     }
@@ -22,14 +25,30 @@ public class PresetChord
     }
 
     [XmlAttribute("button")]
-    public uint Button { get; set; }
+    public uint Button
+    {
+        get => _button;
+        set
+        {
+            EnsureMutable();
+            _button = value;
+        }
+    }
 
     /// <summary>
     /// Gets or sets the comma-separated <see cref="InputKey"/> names (or numeric values)
     /// that make up the chord.
     /// </summary>
     [XmlAttribute("keys")]
-    public string Keys { get; set; } = string.Empty;
+    public string Keys
+    {
+        get => _keys;
+        set
+        {
+            EnsureMutable();
+            _keys = value ?? string.Empty;
+        }
+    }
 
     /// <summary>
     /// Parses <see cref="Keys"/> into the list of keys that must be held simultaneously.

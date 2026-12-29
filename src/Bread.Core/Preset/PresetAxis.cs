@@ -4,9 +4,14 @@ using System.Xml.Serialization;
 using Bread.Core.Domain;
 
 [XmlType("axis")]
-public class PresetAxis : IPresetElement
+public class PresetAxis : PresetElementBase, IPresetElement
 {
+    private uint _axis;
+    private short _value;
+    private InputKey _key;
+
     public PresetAxis() { }
+
     public PresetAxis(uint axis, short value, InputKey key)
     {
         Axis = axis;
@@ -15,13 +20,37 @@ public class PresetAxis : IPresetElement
     }
 
     [XmlAttribute("id")]
-    public uint Axis { get; set; }
+    public uint Axis
+    {
+        get => _axis;
+        set
+        {
+            EnsureMutable();
+            _axis = value;
+        }
+    }
 
     [XmlAttribute("value")]
-    public short Value { get; set; }
+    public short Value
+    {
+        get => _value;
+        set
+        {
+            EnsureMutable();
+            _value = value;
+        }
+    }
 
     [XmlText]
-    public InputKey Key { get; set; }
+    public InputKey Key
+    {
+        get => _key;
+        set
+        {
+            EnsureMutable();
+            _key = value;
+        }
+    }
 
     public FunctionType FunctionType => FunctionType.Axis;
 

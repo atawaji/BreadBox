@@ -5,11 +5,16 @@ namespace Bread.Core.Services;
 /// </summary>
 public sealed class PresetLoadFailedEventArgs : EventArgs
 {
-    public PresetLoadFailedEventArgs(Exception exception, bool isBackupCreated, string backupFilePath)
+    public PresetLoadFailedEventArgs(
+        Exception exception,
+        bool isBackupCreated,
+        string backupFilePath,
+        bool recoveredFromBackup = false)
     {
         Exception = exception ?? throw new ArgumentNullException(nameof(exception));
         IsBackupCreated = isBackupCreated;
         BackupFilePath = backupFilePath;
+        RecoveredFromBackup = recoveredFromBackup;
     }
 
     public Exception Exception { get; }
@@ -17,4 +22,6 @@ public sealed class PresetLoadFailedEventArgs : EventArgs
     public bool IsBackupCreated { get; }
 
     public string BackupFilePath { get; }
+
+    public bool RecoveredFromBackup { get; }
 }

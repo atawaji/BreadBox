@@ -11,26 +11,52 @@ using Bread.Core.Domain;
 
 [Serializable]
 [XmlType("preset")]
-public class Preset : IPreset
+public partial class Preset : IPreset
 {
     public static readonly Preset Default = CreateDefaultPreset();
-    public static readonly List<Preset> ImmutablePresets = new() { Default };
+    public static readonly List<Preset> ImmutablePresets = CreateImmutablePresetList();
+
+    private bool _isLocked;
+    private string _name = string.Empty;
+    private SocdMode _socdMode = SocdMode.None;
+    private AnalogCircularMotionProfile _circularMotion = new();
+    private ObservableCollection<PresetButton> _buttons;
+    private ObservableCollection<PresetTrigger> _triggers;
+    private ObservableCollection<PresetAxis> _axes;
+    private ObservableCollection<PresetDpad> _dpads;
+    private ObservableCollection<PresetCustom> _customFunctions;
+    private ObservableCollection<PresetChord> _chords;
+    private ObservableCollection<PresetToggle> _toggles;
+    private ObservableCollection<PresetMacro> _macros;
+    private ObservableCollection<PresetFullRotation> _fullRotations;
 
     public Preset()
     {
-        Buttons = new ObservableCollection<PresetButton>();
-        Triggers = new ObservableCollection<PresetTrigger>();
-        Axes = new ObservableCollection<PresetAxis>();
-        Dpads = new ObservableCollection<PresetDpad>();
-        CustomFunctions = new ObservableCollection<PresetCustom>();
-        Chords = new ObservableCollection<PresetChord>();
-        Toggles = new ObservableCollection<PresetToggle>();
-        Macros = new ObservableCollection<PresetMacro>();
-        FullRotations = new ObservableCollection<PresetFullRotation>();
+        _buttons = new LockableObservableCollection<PresetButton>();
+        _triggers = new LockableObservableCollection<PresetTrigger>();
+        _axes = new LockableObservableCollection<PresetAxis>();
+        _dpads = new LockableObservableCollection<PresetDpad>();
+        _customFunctions = new LockableObservableCollection<PresetCustom>();
+        _chords = new LockableObservableCollection<PresetChord>();
+        _toggles = new LockableObservableCollection<PresetToggle>();
+        _macros = new LockableObservableCollection<PresetMacro>();
+        _fullRotations = new LockableObservableCollection<PresetFullRotation>();
     }
 
+    /// <summary>True for the shared built-in instances; all mutating members throw.</summary>
+    [XmlIgnore]
+    public bool IsImmutable => _isLocked;
+
     [XmlAttribute("name")]
-    public string Name { get; set; } = string.Empty;
+    public string Name
+    {
+        get => _name;
+        set
+        {
+            EnsureMutable();
+            _name = value ?? string.Empty;
+        }
+    }
 
     /// <summary>
     /// Gets or sets the SOCD cleaning mode for this preset. Presets created by older
@@ -38,42 +64,181 @@ public class Preset : IPreset
     /// </summary>
     [XmlAttribute("socd")]
     [DefaultValue(SocdMode.None)]
-    public SocdMode SocdMode { get; set; } = SocdMode.None;
+    public SocdMode SocdMode
+    {
+        get => _socdMode;
+        set
+        {
+            EnsureMutable();
+            _socdMode = value;
+        }
+    }
 
     [XmlElement("button")]
-    public ObservableCollection<PresetButton> Buttons { get; set; }
+    public ObservableCollection<PresetButton> Buttons
+    {
+        get => _buttons;
+        set
+        {
+            EnsureMutable();
+            _buttons = value ?? new LockableObservableCollection<PresetButton>();
+        }
+    }
 
     [XmlElement("trigger")]
-    public ObservableCollection<PresetTrigger> Triggers { get; set; }
+    public ObservableCollection<PresetTrigger> Triggers
+    {
+        get => _triggers;
+        set
+        {
+            EnsureMutable();
+            _triggers = value ?? new LockableObservableCollection<PresetTrigger>();
+        }
+    }
 
     [XmlElement("axis")]
-    public ObservableCollection<PresetAxis> Axes { get; set; }
+    public ObservableCollection<PresetAxis> Axes
+    {
+        get => _axes;
+        set
+        {
+            EnsureMutable();
+            _axes = value ?? new LockableObservableCollection<PresetAxis>();
+        }
+    }
 
     [XmlElement("dpad")]
-    public ObservableCollection<PresetDpad> Dpads { get; set; }
+    public ObservableCollection<PresetDpad> Dpads
+    {
+        get => _dpads;
+        set
+        {
+            EnsureMutable();
+            _dpads = value ?? new LockableObservableCollection<PresetDpad>();
+        }
+    }
 
     [XmlElement("custom")]
-    public ObservableCollection<PresetCustom> CustomFunctions { get; set; }
+    public ObservableCollection<PresetCustom> CustomFunctions
+    {
+        get => _customFunctions;
+        set
+        {
+            EnsureMutable();
+            _customFunctions = value ?? new LockableObservableCollection<PresetCustom>();
+        }
+    }
 
     [XmlElement("chord")]
-    public ObservableCollection<PresetChord> Chords { get; set; }
+    public ObservableCollection<PresetChord> Chords
+    {
+        get => _chords;
+        set
+        {
+            EnsureMutable();
+            _chords = value ?? new LockableObservableCollection<PresetChord>();
+        }
+    }
 
     [XmlElement("toggle")]
-    public ObservableCollection<PresetToggle> Toggles { get; set; }
+    public ObservableCollection<PresetToggle> Toggles
+    {
+        get => _toggles;
+        set
+        {
+            EnsureMutable();
+            _toggles = value ?? new LockableObservableCollection<PresetToggle>();
+        }
+    }
 
     [XmlElement("macro")]
-    public ObservableCollection<PresetMacro> Macros { get; set; }
+    public ObservableCollection<PresetMacro> Macros
+    {
+        get => _macros;
+        set
+        {
+            EnsureMutable();
+            _macros = value ?? new LockableObservableCollection<PresetMacro>();
+        }
+    }
 
     /// <summary>
     /// Gets or sets the per-stick circular-motion configuration. Presets saved by older
     /// versions have no element and load with circular motion Off for both sticks.
+    /// Built-in presets hand out a defensive clone so the canonical settings stay intact.
     /// </summary>
     [XmlElement("circularMotion")]
-    public AnalogCircularMotionProfile CircularMotion { get; set; } = new();
+    public AnalogCircularMotionProfile CircularMotion
+    {
+        get => _isLocked ? _circularMotion.Clone() : _circularMotion;
+        set
+        {
+            EnsureMutable();
+            _circularMotion = value ?? new AnalogCircularMotionProfile();
+        }
+    }
 
     /// <summary>Explicit full 360-degree rotation bindings (separate from the On/Off setting).</summary>
     [XmlElement("fullRotation")]
-    public ObservableCollection<PresetFullRotation> FullRotations { get; set; }
+    public ObservableCollection<PresetFullRotation> FullRotations
+    {
+        get => _fullRotations;
+        set
+        {
+            EnsureMutable();
+            _fullRotations = value ?? new LockableObservableCollection<PresetFullRotation>();
+        }
+    }
+
+    internal void Lock()
+    {
+        if (_isLocked)
+        {
+            return;
+        }
+
+        foreach (var collection in EnumerateLockableCollections())
+        {
+            collection.Lock();
+        }
+
+        foreach (var element in _buttons) element.Lock();
+        foreach (var element in _triggers) element.Lock();
+        foreach (var element in _axes) element.Lock();
+        foreach (var element in _dpads) element.Lock();
+        foreach (var element in _customFunctions) element.Lock();
+        foreach (var element in _chords) element.Lock();
+        foreach (var element in _toggles) element.Lock();
+        foreach (var element in _macros)
+        {
+            element.Lock();
+            foreach (var step in element.Steps) step.Lock();
+        }
+
+        foreach (var element in _fullRotations) element.Lock();
+        _isLocked = true;
+    }
+
+    private IEnumerable<ILockableCollection> EnumerateLockableCollections()
+    {
+        yield return (ILockableCollection)_buttons;
+        yield return (ILockableCollection)_triggers;
+        yield return (ILockableCollection)_axes;
+        yield return (ILockableCollection)_dpads;
+        yield return (ILockableCollection)_customFunctions;
+        yield return (ILockableCollection)_chords;
+        yield return (ILockableCollection)_toggles;
+        yield return (ILockableCollection)_macros;
+        yield return (ILockableCollection)_fullRotations;
+    }
+
+    private void EnsureMutable()
+    {
+        if (_isLocked)
+        {
+            throw new InvalidOperationException("Built-in presets are read-only.");
+        }
+    }
 
     public IPreset FilterByKey(InputKey key)
     {
@@ -94,6 +259,7 @@ public class Preset : IPreset
         };
         return filtered;
     }
+
     public List<InputKey> GetKeys(PresetButton presetButton)
     {
         ArgumentNullException.ThrowIfNull(presetButton);
@@ -212,6 +378,7 @@ public class Preset : IPreset
 
     public void Reset()
     {
+        EnsureMutable();
         var noneKey = InputKey.None;
         Buttons = new ObservableCollection<PresetButton>();
         foreach (uint button in Enum.GetValues(typeof(XboxButton)))
@@ -244,6 +411,7 @@ public class Preset : IPreset
     }
 
     public override string ToString() => Name;
+
     private static Preset CreateDefaultPreset()
     {
         var preset = new Preset { Name = "default" };
@@ -274,5 +442,11 @@ public class Preset : IPreset
         preset.Dpads.Add(new PresetDpad((int)XboxDpadDirection.Right, InputKey.L));
         preset.CustomFunctions.Add(new PresetCustom((uint)XboxButton.A, InputKey.Enter));
         return preset;
+    }
+
+    private static List<Preset> CreateImmutablePresetList()
+    {
+        Default.Lock();
+        return new List<Preset> { Default };
     }
 }
