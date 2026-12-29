@@ -82,6 +82,9 @@
                 <ui:NavigationViewItem Content="Macros"
                                        Icon="{ui:SymbolIcon Flash24}"
                                        TargetPageType="{x:Type pages:MacroStudioPage}" />
+                <ui:NavigationViewItem Content="Settings"
+                                       Icon="{ui:SymbolIcon Settings24}"
+                                       TargetPageType="{x:Type pages:SettingsPage}" />
                 <ui:NavigationViewItem Content="About"
                                        Icon="{ui:SymbolIcon Info24}"
                                        TargetPageType="{x:Type pages:AboutPage}" />

@@ -1,24 +1,33 @@
 namespace Bread.Desktop;
 
+using System.ComponentModel;
 using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
 using Bread.Application;
 using Bread.Application.Logging;
+using Bread.Application.Settings;
+using Bread.Core.Settings;
 using Bread.Desktop.Services;
 using Bread.Desktop.ViewModels;
 using Bread.Desktop.Views;
 using Microsoft.Extensions.Logging;
 
 /// <summary>
-/// Application entry point: composes the real host, creates the main view model and
-/// guarantees an orderly shutdown even when startup partially fails.
+/// Application entry point: composes the real host from persisted settings, enforces a
+/// single interactive instance, wires tray/hotkeys/theme/startup behavior and guarantees
+/// an orderly shutdown even when startup partially fails.
 /// </summary>
 public partial class App : Application
 {
     private BreadHost? _host;
     private LogHub? _logHub;
     private MainViewModel? _viewModel;
+    private SettingsService? _settingsService;
+    private MainWindow? _window;
+    private SingleInstanceGuard? _singleInstance;
+    private GlobalHotkeyManager? _hotkeys;
+    private TrayIconService? _tray;
 
     public App()
     {
@@ -75,10 +84,33 @@ public partial class App : Application
             return;
         }
 
+        _singleInstance = SingleInstanceGuard.TryAcquire(OnSecondInstanceActivation);
+        if (_singleInstance is null)
+        {
+            SingleInstanceGuard.SignalPrimaryInstance(TimeSpan.FromSeconds(3));
+            Shutdown(0);
+            return;
+        }
+
         _logHub = new LogHub(capacity: 400);
         try
         {
-            _host = BreadHost.CreateDefault(loggerFactory: _logHub);
+            _settingsService = new SettingsService(
+                Path.Combine(BreadHostOptions.DefaultDataDirectory, SettingsStore.FileName));
+            _settingsService.Load();
+            LogSettingsLoadResult();
+        }
+        catch (Exception exception)
+        {
+            _logHub.CreateLogger<App>().LogError(exception, "Loading persisted settings failed; using defaults");
+            _settingsService = new SettingsService(
+                Path.Combine(BreadHostOptions.DefaultDataDirectory, SettingsStore.FileName));
+        }
+
+        var hostOptions = SettingsService.CreateHostOptions(new BreadHostOptions(), _settingsService.Current);
+        try
+        {
+            _host = BreadHost.CreateDefault(hostOptions, _logHub);
         }
         catch (Exception exception)
         {
@@ -92,22 +124,257 @@ public partial class App : Application
             return;
         }
 
-        _viewModel = new MainViewModel(_host, _logHub, confirmDiscard: ConfirmDiscard);
-        var window = new MainWindow { DataContext = _viewModel };
-        MainWindow = window;
-        window.Show();
+        ApplyTheme(_settingsService.Current.General.Theme);
+        _viewModel = new MainViewModel(
+            _host,
+            _logHub,
+            confirmDiscard: ConfirmDiscard,
+            settingsService: _settingsService,
+            startupRegistration: new RegistryStartupRegistration());
+        _window = new MainWindow { DataContext = _viewModel };
+        MainWindow = _window;
+        _window.SourceInitialized += OnWindowSourceInitialized;
 
-        // Capture starts automatically so connected devices appear immediately and game
-        // profile polling is active. Emulation itself is always started explicitly.
+        _viewModel.SettingsApplied += OnSettingsApplied;
+        _viewModel.ToggleWindowRequested += OnToggleWindowRequested;
+        _viewModel.CriticalErrorRaised += OnCriticalErrorRaised;
+        _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+
+        _window.Show();
+        CreateTrayIcon();
+
+        // Capture starts according to the persisted preference; emulation is always explicit.
         _viewModel.Initialize();
+        SyncTrayState();
+        if (_settingsService.Current.General.StartMinimized)
+        {
+            _window.HideToTray();
+        }
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
+        if (_viewModel is not null)
+        {
+            _viewModel.SettingsApplied -= OnSettingsApplied;
+            _viewModel.ToggleWindowRequested -= OnToggleWindowRequested;
+            _viewModel.CriticalErrorRaised -= OnCriticalErrorRaised;
+            _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        }
+
+        if (_window is not null)
+        {
+            _window.SourceInitialized -= OnWindowSourceInitialized;
+            _window.PrepareForExit();
+        }
+
+        _hotkeys?.Dispose();
+        _hotkeys = null;
+        _tray?.Dispose();
+        _tray = null;
         _viewModel?.Dispose();
+        _viewModel = null;
         _host?.Dispose();
+        _host = null;
         _logHub?.Dispose();
+        _logHub = null;
+        _settingsService = null;
+        _singleInstance?.Dispose();
+        _singleInstance = null;
         base.OnExit(e);
+    }
+
+    private void LogSettingsLoadResult()
+    {
+        if (_logHub is null || _settingsService is null)
+        {
+            return;
+        }
+
+        var logger = _logHub.CreateLogger<App>();
+        if (_settingsService.LastLoadRecoveredFromBackup)
+        {
+            logger.LogWarning("{Message}", _settingsService.LastLoadError);
+        }
+        else if (!string.IsNullOrWhiteSpace(_settingsService.LastLoadError))
+        {
+            logger.LogWarning("Persisted settings could not be used; defaults loaded. {Error}", _settingsService.LastLoadError);
+        }
+    }
+
+    private void OnWindowSourceInitialized(object? sender, EventArgs e)
+    {
+        if (_window is null || _viewModel is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _hotkeys = new GlobalHotkeyManager(_window);
+            _hotkeys.Pressed += OnHotkeyPressed;
+            RegisterHotkeys();
+        }
+        catch (Exception exception)
+        {
+            _logHub?.CreateLogger<App>().LogError(exception, "Global hotkey manager could not initialize");
+            _viewModel.SetHotkeyStatus($"Global hotkeys are unavailable: {exception.Message}");
+        }
+    }
+
+    private void OnHotkeyPressed(object? sender, HotkeyAction action) =>
+        _viewModel?.HandleHotkeyAction(action);
+
+    private void RegisterHotkeys()
+    {
+        if (_hotkeys is null || _viewModel is null || _settingsService is null)
+        {
+            return;
+        }
+
+        var logger = _logHub?.CreateLogger<App>();
+        var settings = _settingsService.Current;
+        var results = _hotkeys.RegisterAll(settings);
+        if (!settings.Hotkeys.Enabled)
+        {
+            _viewModel.SetHotkeyStatus("Global hotkeys are disabled in Settings.");
+            return;
+        }
+
+        var registered = results.Where(result => result.Registered).ToList();
+        var failed = results.Where(result => !result.Registered).ToList();
+        if (registered.Count == 0 && failed.Count == 0)
+        {
+            var message = "No global hotkeys are bound. Assign chords in Settings and save.";
+            _viewModel.SetHotkeyStatus(message);
+            return;
+        }
+
+        var status = $"{registered.Count} global hotkey(s) active";
+        if (failed.Count > 0)
+        {
+            status += $". {failed.Count} unavailable: " +
+                string.Join("; ", failed.Select(result =>
+                    $"{result.Action} ({result.Gesture.Normalized}): {result.Error ?? "registration failed"}"));
+            foreach (var result in failed)
+            {
+                logger?.LogWarning(
+                    "Global hotkey {Action} ({Gesture}) was not registered: {Error}",
+                    result.Action,
+                    result.Gesture.Normalized,
+                    result.Error ?? "registration failed");
+            }
+        }
+        else
+        {
+            status += ".";
+        }
+
+        logger?.LogInformation("Registered {Count} global hotkey(s)", registered.Count);
+        _viewModel.SetHotkeyStatus(status);
+    }
+
+    private void CreateTrayIcon()
+    {
+        if (_window is null || _viewModel is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _tray = new TrayIconService(
+                "Bread",
+                () => RunOnUi(() => _window.ShowFromTray()),
+                () => RunOnUi(() => _viewModel.ToggleEmulationFromUi()),
+                () => RunOnUi(() => _viewModel.StopEmulationFromUi()),
+                () => RunOnUi(() => _viewModel.TogglePauseTranslationFromUi()),
+                () => RunOnUi(() => _viewModel.EmergencyStopFromUi()),
+                () => RunOnUi(ExitFromTray));
+        }
+        catch (Exception exception)
+        {
+            _logHub?.CreateLogger<App>().LogWarning(exception, "The system tray icon could not be created");
+        }
+    }
+
+    private void ExitFromTray()
+    {
+        _window?.PrepareForExit();
+        Shutdown();
+    }
+
+    private void OnSettingsApplied(object? sender, AppSettings settings)
+    {
+        void Apply()
+        {
+            ApplyTheme(settings.General.Theme);
+            RegisterHotkeys();
+            SyncTrayState();
+        }
+
+        RunOnUi(Apply);
+    }
+
+    private void ApplyTheme(string theme)
+    {
+        try
+        {
+            ThemeService.Apply(theme);
+        }
+        catch (Exception exception)
+        {
+            _logHub?.CreateLogger<App>().LogWarning(exception, "Applying theme {Theme} failed", theme);
+        }
+    }
+
+    private void OnToggleWindowRequested(object? sender, EventArgs e) => _window?.ToggleVisibilityFromTray();
+
+    private void OnCriticalErrorRaised(object? sender, string message) =>
+        _tray?.ShowCriticalError("Bread", message);
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(MainViewModel.IsEmulationStarted)
+            or nameof(MainViewModel.IsTranslationPaused)
+            or nameof(MainViewModel.TrayStatusText))
+        {
+            SyncTrayState();
+        }
+    }
+
+    private void SyncTrayState()
+    {
+        if (_tray is null || _viewModel is null)
+        {
+            return;
+        }
+
+        _tray.UpdateState(_viewModel.IsEmulationStarted, _viewModel.IsTranslationPaused);
+        _tray.UpdateStatus(_viewModel.TrayStatusText);
+    }
+
+    private void OnSecondInstanceActivation()
+    {
+        try
+        {
+            Dispatcher.BeginInvoke(new Action(() => _window?.ShowFromTray()));
+        }
+        catch (TaskCanceledException)
+        {
+        }
+    }
+
+    private void RunOnUi(Action action)
+    {
+        if (Dispatcher.CheckAccess())
+        {
+            action();
+        }
+        else
+        {
+            Dispatcher.BeginInvoke(action);
+        }
     }
 
     private static bool ConfirmDiscard(string message) =>

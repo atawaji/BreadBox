@@ -1,14 +1,16 @@
 namespace Bread.Desktop.Views;
 
 using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Threading;
 using Bread.Desktop.ViewModels;
 using Wpf.Ui.Controls;
 
 /// <summary>
-/// Main window code-behind. It only handles view concerns (the collapsible activity log and
-/// its auto-scroll) and leaves all state and commands to <see cref="MainViewModel"/>.
+/// Main window code-behind. It handles view concerns (the collapsible activity log, tray
+/// show/hide behavior and close/minimize interception) and leaves all state and commands to
+/// <see cref="MainViewModel"/>.
 /// </summary>
 public partial class MainWindow : FluentWindow
 {
@@ -16,6 +18,7 @@ public partial class MainWindow : FluentWindow
     private FrameworkElement? _currentPage;
     private bool _logScrollPending;
     private bool _initialNavigationDone;
+    private bool _exitRequested;
 
     public MainWindow()
     {
@@ -24,6 +27,98 @@ public partial class MainWindow : FluentWindow
         DataContextChanged += OnDataContextChanged;
         Loaded += OnLoaded;
         Closed += OnClosed;
+        StateChanged += OnWindowStateChanged;
+    }
+
+    /// <summary>
+    /// Allows the window to close for an intentional application exit (tray Exit, OS shutdown
+    /// or application shutdown) instead of hiding to the tray.
+    /// </summary>
+    public void PrepareForExit() => _exitRequested = true;
+
+    /// <summary>Shows and activates the window from the tray or a second-instance activation.</summary>
+    public void ShowFromTray()
+    {
+        if (_exitRequested)
+        {
+            return;
+        }
+
+        ShowInTaskbar = true;
+        Show();
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+
+        Activate();
+        Topmost = true;
+        Topmost = false;
+        Focus();
+    }
+
+    /// <summary>Hides the window to the system tray while capture, hotkeys and tray stay active.</summary>
+    public void HideToTray()
+    {
+        if (_exitRequested)
+        {
+            return;
+        }
+
+        ShowInTaskbar = false;
+        Hide();
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+    }
+
+    /// <summary>Toggles the main window between visible and hidden-to-tray.</summary>
+    public void ToggleVisibilityFromTray()
+    {
+        if (IsVisible && WindowState != WindowState.Minimized)
+        {
+            HideToTray();
+        }
+        else
+        {
+            ShowFromTray();
+        }
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (!_exitRequested && _viewModel?.CurrentSettings.General.CloseToTray == true)
+        {
+            e.Cancel = true;
+            HideToTray();
+            return;
+        }
+
+        base.OnClosing(e);
+    }
+
+    private void OnWindowStateChanged(object? sender, EventArgs e)
+    {
+        if (_exitRequested
+            || WindowState != WindowState.Minimized
+            || _viewModel?.CurrentSettings.General.MinimizeToTray != true)
+        {
+            return;
+        }
+
+        // Wait for the minimize transition to settle before hiding the taskbar button.
+        Dispatcher.BeginInvoke(
+            DispatcherPriority.Background,
+            new Action(() =>
+            {
+                if (!_exitRequested
+                    && WindowState == WindowState.Minimized
+                    && _viewModel?.CurrentSettings.General.MinimizeToTray == true)
+                {
+                    HideToTray();
+                }
+            }));
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)

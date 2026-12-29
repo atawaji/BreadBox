@@ -1656,6 +1656,16 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         {
             EmulationManager.Stop();
         }
+
+        if (_translationPaused)
+        {
+            // Stopping emulation releases the pause so the next start begins translating
+            // immediately instead of resuming into a stale paused state.
+            _translationPaused = false;
+            Splitter.SetTranslationPaused(false);
+            OnPropertyChanged(nameof(IsTranslationPaused));
+            RaiseStateChanged();
+        }
     }
 
     /// <summary>Gets whether preset/visual translation is paused while capture keeps running.</summary>

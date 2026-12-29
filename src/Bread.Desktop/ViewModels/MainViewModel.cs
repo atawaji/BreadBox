@@ -3,13 +3,16 @@ namespace Bread.Desktop.ViewModels;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
+using System.IO;
 using System.Windows.Threading;
 using Bread.Application;
 using Bread.Application.Logging;
+using Bread.Application.Settings;
 using Bread.Core.Common;
 using Bread.Core.Emulation;
 using Bread.Core.Input;
 using Bread.Core.Services;
+using Bread.Core.Settings;
 using Bread.Desktop.Commands;
 using Bread.Desktop.Services;
 using Microsoft.Extensions.Logging;
@@ -26,9 +29,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private readonly LogHub _logHub;
     private readonly Action<Action> _dispatch;
     private readonly Func<bool> _installDriver;
+    private readonly SettingsService _settingsService;
     private readonly ILogger<MainViewModel> _logger;
     private BreadDiagnostics? _diagnostics;
     private DispatcherTimer? _diagnosticsTimer;
+    private int _diagnosticsIntervalMs = 1000;
+    private string _hotkeyStatusText = "Global hotkeys register when the main window is ready.";
     private string _statusMessage = "Ready.";
     private bool _isStatusError;
     private bool _isInputRunning;
@@ -41,7 +47,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         LogHub logHub,
         Action<Action>? dispatch = null,
         Func<bool>? installDriver = null,
-        Func<string, bool>? confirmDiscard = null)
+        Func<string, bool>? confirmDiscard = null,
+        SettingsService? settingsService = null,
+        IStartupRegistration? startupRegistration = null)
     {
         _host = host ?? throw new ArgumentNullException(nameof(host));
         _logHub = logHub ?? throw new ArgumentNullException(nameof(logHub));
@@ -49,6 +57,23 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _installDriver = installDriver ?? (() => DriverInstallation.Install(_host));
         _logger = logHub.CreateLogger<MainViewModel>();
         var discardPrompt = confirmDiscard ?? (_ => true);
+        if (settingsService is null)
+        {
+            // Keep settings beside the host's own data files so tests and portable runs never
+            // touch the real per-user profile unless the shell composes it there.
+            var dataDirectory = Path.GetDirectoryName(Path.GetFullPath(host.Options.MappingProfilesFilePath))
+                ?? BreadHostOptions.DefaultDataDirectory;
+            settingsService = new SettingsService(Path.Combine(dataDirectory, SettingsStore.FileName));
+            settingsService.Load();
+        }
+
+        _settingsService = settingsService;
+        _diagnosticsIntervalMs = _settingsService.Current.Diagnostics.RefreshIntervalMs;
+        Settings = new SettingsViewModel(
+            _settingsService,
+            _host,
+            startupRegistration ?? new RegistryStartupRegistration());
+        Settings.Saved += OnSettingsSaved;
 
         // One shared editor instance keeps the Presets tab and the Visual Mapper tab editing
         // the exact same preset circular-motion/full-rotation settings.
@@ -143,6 +168,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public AboutViewModel About { get; }
 
+    /// <summary>Dedicated persisted settings page view model.</summary>
+    public SettingsViewModel Settings { get; }
+
+    /// <summary>Current persisted settings snapshot, read by shell window behavior.</summary>
+    public AppSettings CurrentSettings => _settingsService.Current;
+
+    /// <summary>Raised after settings are successfully saved and live host effects applied.</summary>
+    public event EventHandler<AppSettings>? SettingsApplied;
+
+    /// <summary>Raised when a hotkey or tray action asks the shell to show or hide the window.</summary>
+    public event EventHandler? ToggleWindowRequested;
+
+    /// <summary>Raised for user-visible failures that warrant a system tray notification.</summary>
+    public event EventHandler<string>? CriticalErrorRaised;
+
     public ObservableCollection<LogEntry> LogEntries { get; } = new();
 
     public RelayCommand StartEmulationCommand { get; }
@@ -177,6 +217,32 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public bool IsEmulationStarted => _isEmulationStarted;
 
+    public bool IsTranslationPaused => _host.IsTranslationPaused;
+
+    public string TranslationStateText => _host.IsTranslationPaused
+        ? "Translation paused"
+        : "Translation active";
+
+    /// <summary>Single-line state mirrored by the tray tooltip and menu status item.</summary>
+    public string TrayStatusText
+    {
+        get
+        {
+            var emulation = _host.IsEmulationStarted
+                ? $"Emulating {_host.EmulationManager.Slots.Count} controller(s)"
+                : "Emulation stopped";
+            var capture = _host.IsInputRunning ? "Capture on" : "Capture off";
+            var activeProfile = _host.ActiveGameProfile is { } profile ? $" | Profile: {profile.Name}" : string.Empty;
+            var paused = _host.IsTranslationPaused ? " | Paused" : string.Empty;
+            return $"{emulation} | {capture}{activeProfile}{paused}";
+        }
+    }
+
+    public int DiagnosticsRefreshIntervalMs =>
+        _diagnosticsTimer is not null
+            ? (int)Math.Round(_diagnosticsTimer.Interval.TotalMilliseconds)
+            : _diagnosticsIntervalMs;
+
     public string CaptureStatusText => _isInputRunning ? "Input capture running" : "Input capture stopped";
 
     public string EmulationStatusText => _isEmulationStarted
@@ -202,6 +268,17 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public string StatusMessage => _statusMessage;
 
     public bool IsStatusError => _isStatusError;
+
+    /// <summary>Latest result of registering configured hotkeys with Windows.</summary>
+    public string HotkeyStatusText => _hotkeyStatusText;
+
+    public void SetHotkeyStatus(string text)
+    {
+        _hotkeyStatusText = string.IsNullOrWhiteSpace(text)
+            ? "Global hotkeys register when the main window is ready."
+            : text;
+        OnPropertyChanged(nameof(HotkeyStatusText));
+    }
 
     public string DiagnosticsUpdatedText { get; private set; } = "No snapshot yet";
 
@@ -312,6 +389,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         StartDiagnosticsTimer();
         RefreshFromHost();
 
+        if (!_settingsService.Current.Input.StartCaptureOnStartup)
+        {
+            SetStatus("Input capture is set to stay off at startup. Use Start Capture when ready.");
+            RefreshFromHost();
+            return;
+        }
+
         if (!_host.IsInputRunning)
         {
             try
@@ -367,6 +451,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasSlots));
         OnPropertyChanged(nameof(IsDriverInstalled));
         OnPropertyChanged(nameof(IsDriverMissing));
+        OnPropertyChanged(nameof(IsTranslationPaused));
+        OnPropertyChanged(nameof(TranslationStateText));
+        OnPropertyChanged(nameof(TrayStatusText));
+        OnPropertyChanged(nameof(DiagnosticsRefreshIntervalMs));
 
         GameProfiles.RefreshActiveState();
         Masking.RefreshStatus();
@@ -400,6 +488,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _host.DeviceAssignmentsChanged -= OnHostDeviceAssignmentsChanged;
         _host.PresetLoadFailed -= OnHostPresetLoadFailed;
         _host.PropertyChanged -= OnHostPropertyChanged;
+        Settings.Saved -= OnSettingsSaved;
         Presets.PresetsChanged -= OnPresetsChanged;
         Presets.MappingProfileCopied -= OnMappingProfileCopied;
         VisualMapper.PresetsChanged -= OnVisualMapperPresetsChanged;
@@ -638,7 +727,189 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             _isStatusError = isError;
             OnPropertyChanged(nameof(StatusMessage));
             OnPropertyChanged(nameof(IsStatusError));
+            if (isError && !string.IsNullOrWhiteSpace(_statusMessage))
+            {
+                CriticalErrorRaised?.Invoke(this, _statusMessage);
+            }
         });
+    }
+
+    private void OnSettingsSaved(object? sender, AppSettings settings)
+    {
+        _diagnosticsIntervalMs = settings.Diagnostics.RefreshIntervalMs;
+        if (_diagnosticsTimer is not null)
+        {
+            _diagnosticsTimer.Interval = TimeSpan.FromMilliseconds(_diagnosticsIntervalMs);
+        }
+
+        OnPropertyChanged(nameof(DiagnosticsRefreshIntervalMs));
+        RefreshFromHost();
+        SettingsApplied?.Invoke(this, settings);
+    }
+
+    /// <summary>
+    /// Executes a global hotkey action. Every action is safe to trigger while emulation is
+    /// stopped; exceptions are logged instead of escaping the window message hook.
+    /// </summary>
+    public void HandleHotkeyAction(HotkeyAction action)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            switch (action)
+            {
+                case HotkeyAction.ToggleEmulation:
+                    ToggleEmulationFromUi();
+                    break;
+                case HotkeyAction.PauseTranslation:
+                    TogglePauseTranslationFromUi();
+                    break;
+                case HotkeyAction.EmergencyStop:
+                    EmergencyStopFromUi();
+                    break;
+                case HotkeyAction.NextPreset:
+                    StepPreset(1);
+                    break;
+                case HotkeyAction.PreviousPreset:
+                    StepPreset(-1);
+                    break;
+                case HotkeyAction.NextSlot:
+                    StepSlot(1);
+                    break;
+                case HotkeyAction.ToggleMasking:
+                    ToggleMaskingFromUi();
+                    break;
+                case HotkeyAction.CancelMacros:
+                    CancelMacrosFromUi();
+                    break;
+                case HotkeyAction.ToggleWindow:
+                    ToggleWindowRequested?.Invoke(this, EventArgs.Empty);
+                    break;
+            }
+        }
+        catch (Exception exception)
+        {
+            _logger.LogError(exception, "Hotkey action {Action} failed", action);
+            SetStatus($"Hotkey action failed: {exception.Message}", true);
+        }
+    }
+
+    /// <summary>Starts emulation when stopped, otherwise stops it (tray/hotkey entry point).</summary>
+    public void ToggleEmulationFromUi()
+    {
+        if (_host.IsEmulationStarted)
+        {
+            StopEmulation();
+        }
+        else
+        {
+            StartEmulation();
+        }
+    }
+
+    /// <summary>Stops emulation and releases all virtual controls (tray entry point).</summary>
+    public void StopEmulationFromUi()
+    {
+        if (_host.IsEmulationStarted)
+        {
+            StopEmulation();
+        }
+    }
+
+    /// <summary>Pauses or resumes translation while emulation is running.</summary>
+    public void TogglePauseTranslationFromUi()
+    {
+        if (!_host.IsEmulationStarted)
+        {
+            SetStatus("Translation was not paused because emulation is stopped.");
+            return;
+        }
+
+        var pause = !_host.IsTranslationPaused;
+        _host.SetTranslationPaused(pause);
+        SetStatus(pause
+            ? "Translation paused; virtual controls were released."
+            : "Translation resumed.");
+        RefreshFromHost();
+    }
+
+    /// <summary>Emergency stop: cancels macros, stops emulation and releases every control.</summary>
+    public void EmergencyStopFromUi()
+    {
+        var wasEmulating = _host.EmergencyStop();
+        SetStatus(wasEmulating
+            ? "Emergency stop: emulation stopped and all virtual controls were released."
+            : "Emergency stop: emulation was not running.");
+        RefreshFromHost();
+    }
+
+    /// <summary>Switches the selected slot to the next or previous preset in the preset list.</summary>
+    public void StepPreset(int delta)
+    {
+        if (_host.SelectAdjacentPreset(delta))
+        {
+            var name = _host.SelectedSlot is { } slot
+                ? _host.EmulationManager.Slots.FirstOrDefault(candidate => candidate.SlotNumber == slot)?.Preset?.Name
+                : null;
+            SetStatus($"Preset switched to {name ?? "the next preset"}.");
+        }
+        else
+        {
+            SetStatus("No preset was available to switch to.");
+        }
+
+        RefreshFromHost();
+    }
+
+    /// <summary>Switches the selected controller slot to the next configured slot.</summary>
+    public void StepSlot(int delta)
+    {
+        if (_host.SelectAdjacentSlot(delta))
+        {
+            SetStatus($"Selected controller slot #{_host.SelectedSlot}.");
+        }
+        else
+        {
+            SetStatus("No other controller slot is configured.");
+        }
+
+        RefreshFromHost();
+    }
+
+    /// <summary>Suspends active masking rules or re-applies them.</summary>
+    public void ToggleMaskingFromUi()
+    {
+        if (_host.ToggleMasking())
+        {
+            SetStatus(_host.IsMaskingSuspended
+                ? "Masking suspended; configured rules are kept for re-apply."
+                : "Masking rules re-applied.");
+        }
+        else
+        {
+            SetStatus("Masking is unavailable, has no rules, or could not be re-applied.", true);
+        }
+
+        RefreshFromHost();
+    }
+
+    /// <summary>Cancels every running macro.</summary>
+    public void CancelMacrosFromUi()
+    {
+        if (_host.CancelActiveMacro(null))
+        {
+            SetStatus("Running macros cancelled.");
+        }
+        else
+        {
+            SetStatus("No macro is running.");
+        }
+
+        RefreshFromHost();
     }
 
     private void StartEmulation()
@@ -709,7 +980,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             _host.StopEmulation();
             _logger.LogInformation("Emulation stopped");
-            SetStatus("Emulation stopped; input capture is still running.");
+            SetStatus(_host.IsInputRunning
+                ? "Emulation stopped; input capture is still running."
+                : "Emulation stopped.");
         }
         catch (Exception exception)
         {
@@ -893,7 +1166,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         _diagnosticsTimer = new DispatcherTimer(DispatcherPriority.Background, dispatcher)
         {
-            Interval = TimeSpan.FromSeconds(1)
+            Interval = TimeSpan.FromMilliseconds(_diagnosticsIntervalMs)
         };
         _diagnosticsTimer.Tick += OnDiagnosticsTimerTick;
         _diagnosticsTimer.Start();
