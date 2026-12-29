@@ -5,6 +5,7 @@ using System.Collections.Specialized;
 using System.Xml;
 using Bread.Core.Analog;
 using Bread.Core.Common;
+using Bread.Core.Diagnostics;
 using Bread.Core.Domain;
 using Bread.Core.Emulation;
 using Bread.Core.Input;
@@ -47,7 +48,17 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
     private readonly TrajectoryLibraryStore _trajectoryStore;
     private readonly List<AnalogTrajectoryDefinition> _trajectories;
     private readonly TrajectoryPlaybackController _trajectoryPlayback = new();
+    private readonly MotionTimelineRecorder _timeline = new();
     private readonly Dictionary<uint, string> _slotMappingProfiles = new();
+    private const double TimelineAnalogEpsilon = 0.002;
+    private string _timelineLastActivatedSignature = string.Empty;
+    private readonly HashSet<uint> _timelineLastControllerButtons = new();
+    private readonly Dictionary<uint, byte> _timelineLastControllerTriggers = new();
+    private int _timelineLastControllerDpad;
+    private readonly TimelineAnalogCache[] _timelineAnalogCache = { new(), new() };
+    private readonly long[] _timelineLastTrajectoryProgressTicks = new long[2];
+    private static readonly long TimelineAnalogThrottleTicks = (long)(System.Diagnostics.Stopwatch.Frequency * 0.04);
+    private static readonly long TimelineTrajectoryProgressTicks = (long)(System.Diagnostics.Stopwatch.Frequency * 0.25);
     private MappingProfile _activeCompositionAuthored = null!;
     private MappingCompositionResolution _activeCompositionResolution = null!;
     private readonly object _sync = new();
@@ -1989,6 +2000,91 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         slot.Output.ResetOutputTest();
     }
 
+    /// <summary>Gets the bounded motion timeline recorder owned by the host.</summary>
+    public MotionTimelineRecorder Timeline => _timeline;
+
+    /// <summary>Starts a fresh explicit timeline recording.</summary>
+    public void StartTimelineRecording()
+    {
+        ThrowIfDisposed();
+        lock (_mappingSync)
+        {
+            ResetTimelineTrackingLocked();
+            _timeline.Start(_timeProvider.GetTimestamp());
+        }
+    }
+
+    /// <summary>Stops timeline recording while keeping captured events available.</summary>
+    public void StopTimelineRecording()
+    {
+        ThrowIfDisposed();
+        _timeline.Stop();
+    }
+
+    /// <summary>Clears all captured timeline events and counters.</summary>
+    public void ClearTimeline()
+    {
+        ThrowIfDisposed();
+        _timeline.Clear();
+    }
+
+    /// <summary>
+    /// Exports the filtered timeline as JSON. Device identifiers are redacted by default;
+    /// pass <paramref name="includeDeviceIdentifiers"/> as true only for an explicit raw export.
+    /// </summary>
+    public bool TryExportTimeline(
+        string path,
+        TimelineFilter? filter,
+        bool includeDeviceIdentifiers,
+        out string error)
+    {
+        ThrowIfDisposed();
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            error = "An export file path is required.";
+            return false;
+        }
+
+        string? tempPath = null;
+        try
+        {
+            var fullPath = Path.GetFullPath(path);
+            var directory = Path.GetDirectoryName(fullPath);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            var json = _timeline.ExportJson(filter, includeDeviceIdentifiers);
+            tempPath = fullPath + ".tmp";
+            File.WriteAllText(tempPath, json, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            File.Move(tempPath, fullPath, overwrite: true);
+            tempPath = null;
+            error = string.Empty;
+            return true;
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogWarning(exception, "Exporting timeline to {File} failed", path);
+            error = $"The timeline could not be exported: {exception.Message}";
+            return false;
+        }
+        finally
+        {
+            if (tempPath is not null)
+            {
+                try
+                {
+                    File.Delete(tempPath);
+                }
+                catch (Exception)
+                {
+                    // Best-effort cleanup of the partial temp file; the original export error stands.
+                }
+            }
+        }
+    }
+
     /// <summary>Captures a diagnostics snapshot for a diagnostics view.</summary>
     public BreadDiagnostics GetDiagnostics()
     {
@@ -2626,6 +2722,46 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             return;
         }
 
+        if (_timeline.IsRecording)
+        {
+            try
+            {
+                var eventTimestamp = e.Timestamp > 0 ? e.Timestamp : _timeProvider.GetTimestamp();
+                if (e.InputDevice is Mouse timelineMouse)
+                {
+                    var mouseSemantic = MouseControls.SemanticFromInputKey(e.Key);
+                    if (MouseControls.TryGetBySemantic(mouseSemantic, out _))
+                    {
+                        _timeline.TryRecord(new TimelineEvent(
+                            0,
+                            eventTimestamp,
+                            TimelineCategory.Input,
+                            $"{timelineMouse.FriendlyName} [{MouseControls.GetDeviceKey(timelineMouse)}]",
+                            mouseSemantic ?? e.Key.ToString(),
+                            string.Empty,
+                            string.Empty,
+                            e.IsDown ? "Pressed" : "Released"));
+                    }
+                }
+                else
+                {
+                    _timeline.TryRecord(new TimelineEvent(
+                        0,
+                        eventTimestamp,
+                        TimelineCategory.Input,
+                        $"{e.InputDevice.FriendlyName} [{e.InputDevice.DeviceID}]",
+                        e.Key.ToString(),
+                        string.Empty,
+                        string.Empty,
+                        e.IsDown ? "Pressed" : "Released"));
+                }
+            }
+            catch (Exception exception)
+            {
+                _logger?.LogDebug(exception, "Recording an input timeline event failed");
+            }
+        }
+
         if (e.InputDevice is Mouse mouse)
         {
             // Mouse buttons and wheel steps are discrete controls keyed by stable per-mouse
@@ -2693,6 +2829,20 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         var observedTimestamp = e.TimestampTicks > 0
             ? e.TimestampTicks
             : _timeProvider.GetTimestamp();
+        if (_timeline.IsRecording)
+        {
+            _timeline.TryRecord(new TimelineEvent(
+                0,
+                observedTimestamp,
+                TimelineCategory.MouseMovement,
+                $"{e.InputDevice.FriendlyName} [{MouseControls.GetDeviceKey(e.InputDevice)}]",
+                "Relative movement",
+                string.Empty,
+                string.Empty,
+                $"dx={e.DeltaX.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)} " +
+                $"dy={e.DeltaY.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}"));
+        }
+
         MouseMovementObserved?.Invoke(
             this,
             new MouseMovementObservedEventArgs(
@@ -2805,6 +2955,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         var frame = _analogRuntime.Update(timestamp);
         _analogRuntime.Publish(slot.Output, frame);
         _lastAnalogTimestamp = timestamp;
+        RecordTimelineAnalogLocked(frame, timestamp);
     }
 
     private void ResetAnalogLocked(IEmulationSlot? slot)
@@ -2820,6 +2971,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         var playbackEvents = _trajectoryPlayback.Cancel(null, TrajectoryStopReason.Reset, _lastAnalogTimestamp);
         _analogRuntime.Reset();
         _lastAnalogTimestamp = 0;
+        ResetTimelineTrackingLocked();
         if (slot is not null)
         {
             _analogRuntime.Publish(slot.Output, _analogRuntime.LastFrame);
@@ -2921,7 +3073,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                 var resolution = _contextController.Update(heldKeys, states, _isApplicationFocused);
                 var contextChanged = ApplyContextResolutionLocked(resolution);
                 var slotSnapshot = FilterSnapshotForSlot(slot, snapshot);
-                _mappingExecutor.Apply(
+                var mappingResult = _mappingExecutor.Apply(
                     slotSnapshot,
                     slot.Output,
                     _keyboardOutput,
@@ -2929,6 +3081,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                     (right, rawValue) => _analogRuntime.CalibrateTrigger(right, rawValue),
                     fullRotationSink: _analogRuntime,
                     timestampTicks: timestamp);
+                RecordTimelineMappingAndOutputLocked(mappingResult, timestamp);
                 PublishAnalogLocked(slot, timestamp);
                 if (contextChanged)
                 {
@@ -3028,6 +3181,8 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                         new CancelAnalogSourceCommand(playbackEvent.Stick),
                         timestamp);
                 }
+
+                RecordTimelineTrajectoryTransitionLocked(playbackEvent);
             }
             catch (Exception exception)
             {
@@ -3339,12 +3494,377 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                 }
 
                 PublishAnalogLocked(slot, timestamp);
+                RecordTimelineTrajectoryProgressLocked(timestamp);
                 RaiseTrajectoryPlaybackChangedIfAnyLocked(playbackEvents);
             }
         }
         catch (Exception exception)
         {
             _logger?.LogDebug(exception, "Advancing the analogue runtime failed");
+        }
+    }
+
+    private void RecordTimelineAnalogLocked(AnalogOutputFrame frame, long timestamp)
+    {
+        if (!_timeline.IsRecording)
+        {
+            return;
+        }
+
+        try
+        {
+            RecordTimelineAnalogStickLocked(frame, AnalogStickId.Left, (int)AnalogStickId.Left, timestamp);
+            RecordTimelineAnalogStickLocked(frame, AnalogStickId.Right, (int)AnalogStickId.Right, timestamp);
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogDebug(exception, "Recording an analogue timeline sample failed");
+        }
+    }
+
+    private void RecordTimelineAnalogStickLocked(
+        AnalogOutputFrame frame,
+        AnalogStickId stick,
+        int cacheIndex,
+        long timestamp)
+    {
+        var resolved = frame.GetResolved(stick);
+        var sample = frame.GetSample(stick);
+        var cache = _timelineAnalogCache[cacheIndex];
+        var active = resolved.Active;
+        var owner = resolved.Owner;
+        var requestedX = active ? resolved.X : 0.0;
+        var requestedY = active ? resolved.Y : 0.0;
+        var emittedX = active ? sample.OutputX : 0.0;
+        var emittedY = active ? sample.OutputY : 0.0;
+        var changed = !cache.HasSample
+            || cache.Active != active
+            || cache.Owner != owner
+            || Math.Abs(cache.RequestedX - requestedX) > TimelineAnalogEpsilon
+            || Math.Abs(cache.RequestedY - requestedY) > TimelineAnalogEpsilon
+            || Math.Abs(cache.EmittedX - emittedX) > TimelineAnalogEpsilon
+            || Math.Abs(cache.EmittedY - emittedY) > TimelineAnalogEpsilon;
+        if (!active && !cache.Active)
+        {
+            cache.HasSample = true;
+            cache.Active = false;
+            cache.Owner = owner;
+            cache.RequestedX = requestedX;
+            cache.RequestedY = requestedY;
+            cache.EmittedX = emittedX;
+            cache.EmittedY = emittedY;
+            return;
+        }
+
+        var throttleElapsed = timestamp - cache.LastRecordedTimestampTicks >= TimelineAnalogThrottleTicks;
+        if (!changed && !(active && throttleElapsed))
+        {
+            return;
+        }
+
+        var source = owner?.ToString() ?? "none";
+        var detail = active
+            ? $"Requested {requestedX:0.###},{requestedY:0.###} -> emitted {emittedX:0.###},{emittedY:0.###} (source {source})"
+            : "Stick released";
+        _timeline.TryRecord(new TimelineEvent(
+            0,
+            timestamp,
+            TimelineCategory.AnalogPosition,
+            source,
+            active ? $"{stick} stick command" : "Stick idle",
+            $"{stick} stick",
+            TimelineProfileId(),
+            detail,
+            requestedX,
+            requestedY,
+            emittedX,
+            emittedY,
+            active ? "Active" : "Released"));
+
+        cache.HasSample = true;
+        cache.Active = active;
+        cache.Owner = owner;
+        cache.RequestedX = requestedX;
+        cache.RequestedY = requestedY;
+        cache.EmittedX = emittedX;
+        cache.EmittedY = emittedY;
+        cache.LastRecordedTimestampTicks = timestamp;
+    }
+
+    private void RecordTimelineMappingAndOutputLocked(MappingExecutionResult mappingResult, long timestamp)
+    {
+        if (!_timeline.IsRecording)
+        {
+            return;
+        }
+
+        try
+        {
+            var profileId = TimelineProfileId();
+            var contextId = _mappingExecutor.ActiveContextId;
+            var mappingIds = mappingResult.ActivatedMappingIds
+                .OrderBy(id => id, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var signature = contextId + "|" + string.Join(",", mappingIds);
+            if (!string.Equals(signature, _timelineLastActivatedSignature, StringComparison.Ordinal))
+            {
+                _timelineLastActivatedSignature = signature;
+                var detail = mappingIds.Count == 0
+                    ? $"Context '{contextId}': no mappings active"
+                    : $"Context '{contextId}': active mappings {string.Join(", ", mappingIds)}";
+                _timeline.TryRecord(new TimelineEvent(
+                    0,
+                    timestamp,
+                    TimelineCategory.MappingDecision,
+                    "Mapping engine",
+                    "Evaluation",
+                    mappingIds.Count == 0 ? "none" : string.Join(",", mappingIds),
+                    profileId,
+                    detail,
+                    TransitionPhase: "Decision"));
+            }
+
+            var buttons = new HashSet<uint>();
+            foreach (var buttonValue in mappingResult.Buttons)
+            {
+                foreach (var single in Enum.GetValues<XboxButton>())
+                {
+                    if ((buttonValue & (uint)single) != 0)
+                    {
+                        buttons.Add((uint)single);
+                    }
+                }
+            }
+
+            foreach (var released in _timelineLastControllerButtons.Where(button => !buttons.Contains(button)).ToList())
+            {
+                RecordTimelineControllerOutputLocked(
+                    timestamp,
+                    profileId,
+                    $"Button.{(XboxButton)released}",
+                    $"Button {(XboxButton)released} released");
+            }
+
+            foreach (var pressed in buttons.Where(button => !_timelineLastControllerButtons.Contains(button)).ToList())
+            {
+                RecordTimelineControllerOutputLocked(
+                    timestamp,
+                    profileId,
+                    $"Button.{(XboxButton)pressed}",
+                    $"Button {(XboxButton)pressed} pressed");
+            }
+
+            _timelineLastControllerButtons.Clear();
+            _timelineLastControllerButtons.UnionWith(buttons);
+
+            foreach (var previous in _timelineLastControllerTriggers.ToList())
+            {
+                var current = mappingResult.Triggers.TryGetValue(previous.Key, out var value) ? value : (byte)0;
+                if (current != previous.Value)
+                {
+                    _timelineLastControllerTriggers[previous.Key] = current;
+                    RecordTimelineControllerOutputLocked(
+                        timestamp,
+                        profileId,
+                        $"Trigger.{(XboxTrigger)previous.Key}",
+                        $"Trigger {(XboxTrigger)previous.Key} value {current}");
+                }
+            }
+
+            foreach (var pair in mappingResult.Triggers)
+            {
+                if (!_timelineLastControllerTriggers.TryGetValue(pair.Key, out var previousValue))
+                {
+                    _timelineLastControllerTriggers[pair.Key] = pair.Value;
+                    RecordTimelineControllerOutputLocked(
+                        timestamp,
+                        profileId,
+                        $"Trigger.{(XboxTrigger)pair.Key}",
+                        $"Trigger {(XboxTrigger)pair.Key} value {pair.Value}");
+                }
+            }
+
+            if (mappingResult.Dpad != _timelineLastControllerDpad)
+            {
+                _timelineLastControllerDpad = mappingResult.Dpad;
+                RecordTimelineControllerOutputLocked(
+                    timestamp,
+                    profileId,
+                    "D-pad",
+                    $"D-pad {(XboxDpadDirection)mappingResult.Dpad}");
+            }
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogDebug(exception, "Recording a mapping decision timeline event failed");
+        }
+    }
+
+    private void RecordTimelineControllerOutputLocked(
+        long timestamp,
+        string profileId,
+        string virtualControl,
+        string detail)
+    {
+        _timeline.TryRecord(new TimelineEvent(
+            0,
+            timestamp,
+            TimelineCategory.ControllerOutput,
+            "Virtual controller",
+            "Mapping output",
+            virtualControl,
+            profileId,
+            detail,
+            TransitionPhase: "Output"));
+    }
+
+    private void RecordTimelineTrajectoryTransitionLocked(TrajectoryPlaybackEvent playbackEvent)
+    {
+        if (!_timeline.IsRecording)
+        {
+            return;
+        }
+
+        try
+        {
+            var started = playbackEvent.Kind == TrajectoryPlaybackEventKind.Started;
+            var phase = started
+                ? "Started"
+                : playbackEvent.Reason switch
+                {
+                    TrajectoryStopReason.Completed => "Completed",
+                    TrajectoryStopReason.Interrupted or TrajectoryStopReason.TriggerReleased => "Interrupted",
+                    _ => "Cancelled",
+                };
+            var detail = started
+                ? $"'{playbackEvent.Definition.Name}' started on {playbackEvent.Stick} stick " +
+                  $"({playbackEvent.Definition.PlaybackDurationSeconds:0.###} s, {(playbackEvent.Definition.Loop ? "loop" : "once")})"
+                : $"'{playbackEvent.Definition.Name}' {phase} on {playbackEvent.Stick} stick ({playbackEvent.Reason})";
+            _timeline.TryRecord(new TimelineEvent(
+                0,
+                playbackEvent.TimestampTicks,
+                TimelineCategory.TrajectoryTransition,
+                $"Trajectory '{playbackEvent.Definition.Id}'",
+                playbackEvent.Definition.ActivationKey.ToString(),
+                $"{playbackEvent.Stick} stick",
+                string.IsNullOrWhiteSpace(playbackEvent.Definition.ProfileId)
+                    ? TimelineProfileId()
+                    : playbackEvent.Definition.ProfileId!,
+                detail,
+                TransitionPhase: phase));
+
+            var stickIndex = (int)playbackEvent.Stick;
+            if (stickIndex >= 0 && stickIndex < _timelineLastTrajectoryProgressTicks.Length)
+            {
+                _timelineLastTrajectoryProgressTicks[stickIndex] = playbackEvent.TimestampTicks;
+            }
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogDebug(exception, "Recording a trajectory timeline event failed");
+        }
+    }
+
+    private void RecordTimelineTrajectoryProgressLocked(long timestamp)
+    {
+        if (!_timeline.IsRecording || _trajectoryPlayback.ActiveStates.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            foreach (var active in _trajectoryPlayback.ActiveStates)
+            {
+                var stickIndex = (int)active.Stick;
+                if (stickIndex < 0 || stickIndex >= _timelineLastTrajectoryProgressTicks.Length)
+                {
+                    continue;
+                }
+
+                if (timestamp - _timelineLastTrajectoryProgressTicks[stickIndex] < TimelineTrajectoryProgressTicks)
+                {
+                    continue;
+                }
+
+                _timelineLastTrajectoryProgressTicks[stickIndex] = timestamp;
+                var elapsedSeconds = Math.Max(0.0, (timestamp - active.StartedTimestampTicks) / (double)System.Diagnostics.Stopwatch.Frequency);
+                var duration = Math.Max(0.001, active.DurationSeconds);
+                var progress = active.Loop ? elapsedSeconds % duration : Math.Min(elapsedSeconds, duration);
+                var percent = Math.Min(100.0, progress / duration * 100.0);
+                var detail = $"'{active.Name}' on {active.Stick} stick at {progress:0.###} s / {duration:0.###} s ({percent:0}%)";
+                _timeline.TryRecord(new TimelineEvent(
+                    0,
+                    timestamp,
+                    TimelineCategory.TrajectoryTransition,
+                    $"Trajectory '{active.DefinitionId}'",
+                    active.ActivationKey.ToString(),
+                    $"{active.Stick} stick",
+                    TimelineProfileId(),
+                    detail,
+                    TransitionPhase: "Progress"));
+            }
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogDebug(exception, "Recording trajectory progress timeline event failed");
+        }
+    }
+
+    private string TimelineProfileId()
+    {
+        try
+        {
+            return _mappingExecutor.Profile.ProfileId;
+        }
+        catch (Exception)
+        {
+            return string.Empty;
+        }
+    }
+
+    private void ResetTimelineTrackingLocked()
+    {
+        _timelineLastActivatedSignature = string.Empty;
+        _timelineLastControllerButtons.Clear();
+        _timelineLastControllerTriggers.Clear();
+        _timelineLastControllerDpad = 0;
+        _timelineLastTrajectoryProgressTicks[0] = 0;
+        _timelineLastTrajectoryProgressTicks[1] = 0;
+        foreach (var cache in _timelineAnalogCache)
+        {
+            cache.Reset();
+        }
+    }
+
+    private sealed class TimelineAnalogCache
+    {
+        public bool HasSample { get; set; }
+
+        public bool Active { get; set; }
+
+        public AnalogSourceKind? Owner { get; set; }
+
+        public double RequestedX { get; set; }
+
+        public double RequestedY { get; set; }
+
+        public double EmittedX { get; set; }
+
+        public double EmittedY { get; set; }
+
+        public long LastRecordedTimestampTicks { get; set; }
+
+        public void Reset()
+        {
+            HasSample = false;
+            Active = false;
+            Owner = null;
+            RequestedX = 0;
+            RequestedY = 0;
+            EmittedX = 0;
+            EmittedY = 0;
+            LastRecordedTimestampTicks = 0;
         }
     }
 

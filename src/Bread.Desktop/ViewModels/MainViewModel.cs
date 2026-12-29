@@ -81,6 +81,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         AnalogLab = new AnalogLabViewModel(host, SetStatus);
         Trajectories = new TrajectoryEditorViewModel(host, SetStatus, discardPrompt, _dispatch);
+        Timeline = new TimelineViewModel(host, SetStatus);
 
         StartEmulationCommand = new RelayCommand(StartEmulation, () => !_isEmulationStarted);
         StopEmulationCommand = new RelayCommand(StopEmulation, () => _isEmulationStarted);
@@ -127,6 +128,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public AnalogLabViewModel AnalogLab { get; }
 
     public TrajectoryEditorViewModel Trajectories { get; }
+
+    public TimelineViewModel Timeline { get; }
 
     public AboutViewModel About { get; }
 
@@ -392,6 +395,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         VisualMapper.Dispose();
         AnalogLab.Dispose();
         Trajectories.Dispose();
+        Timeline.Dispose();
 
         foreach (var slot in Slots)
         {
