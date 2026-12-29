@@ -5,6 +5,7 @@ using System.Globalization;
 using Bread.Application;
 using Bread.Application.Settings;
 using Bread.Core.Common;
+using Bread.Core.Distribution;
 using Bread.Core.Settings;
 using Bread.Core.Translation;
 using Bread.Desktop.Commands;
@@ -63,6 +64,8 @@ public sealed class SettingsViewModel : ObservableObject
     private string _pollIntervalSeconds = "2";
     private string _refreshIntervalMs = "1000";
     private bool _developerMode;
+    private string _updateChannel = AppSettings.DefaultUpdateChannel;
+    private bool _checkForUpdatesOnStartup = true;
     private bool _hotkeysEnabled = true;
     private string _statusMessage = "No unsaved changes.";
     private bool _isStatusError;
@@ -195,6 +198,22 @@ public sealed class SettingsViewModel : ObservableObject
         set => SetProperty(ref _developerMode, value);
     }
 
+    /// <summary>Release channel used by the startup update check and the Install &amp; Update page.</summary>
+    public string UpdateChannel
+    {
+        get => _updateChannel;
+        set => SetProperty(ref _updateChannel, value ?? AppSettings.DefaultUpdateChannel);
+    }
+
+    /// <summary>When enabled, Bread checks the release feed once after startup.</summary>
+    public bool CheckForUpdatesOnStartup
+    {
+        get => _checkForUpdatesOnStartup;
+        set => SetProperty(ref _checkForUpdatesOnStartup, value);
+    }
+
+    public IReadOnlyList<string> UpdateChannelOptions => UpdateChannels.Names;
+
     public bool HotkeysEnabled
     {
         get => _hotkeysEnabled;
@@ -292,6 +311,11 @@ public sealed class SettingsViewModel : ObservableObject
                     1000),
                 DeveloperMode = DeveloperMode,
             },
+            Update = new UpdatePreferences
+            {
+                Channel = UpdateChannel,
+                CheckOnStartup = CheckForUpdatesOnStartup,
+            },
             Hotkeys = new HotkeyPreferences
             {
                 Enabled = HotkeysEnabled,
@@ -377,6 +401,8 @@ public sealed class SettingsViewModel : ObservableObject
         PollIntervalSeconds = settings.Profiles.PollIntervalSeconds.ToString(CultureInfo.InvariantCulture);
         RefreshIntervalMs = settings.Diagnostics.RefreshIntervalMs.ToString(CultureInfo.InvariantCulture);
         DeveloperMode = settings.Diagnostics.DeveloperMode;
+        UpdateChannel = settings.Update.Channel;
+        CheckForUpdatesOnStartup = settings.Update.CheckOnStartup;
         HotkeysEnabled = settings.Hotkeys.Enabled;
 
         foreach (var binding in Hotkeys)

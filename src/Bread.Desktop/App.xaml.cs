@@ -138,6 +138,7 @@ public partial class App : Application
         _viewModel.SettingsApplied += OnSettingsApplied;
         _viewModel.ToggleWindowRequested += OnToggleWindowRequested;
         _viewModel.CriticalErrorRaised += OnCriticalErrorRaised;
+        _viewModel.UpdateAvailableRaised += OnUpdateAvailableRaised;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
 
         _window.Show();
@@ -146,6 +147,7 @@ public partial class App : Application
         // Capture starts according to the persisted preference; emulation is always explicit.
         _viewModel.Initialize();
         SyncTrayState();
+        _ = _viewModel.CheckForUpdatesOnStartupAsync();
         if (_settingsService.Current.General.StartMinimized)
         {
             _window.HideToTray();
@@ -159,6 +161,7 @@ public partial class App : Application
             _viewModel.SettingsApplied -= OnSettingsApplied;
             _viewModel.ToggleWindowRequested -= OnToggleWindowRequested;
             _viewModel.CriticalErrorRaised -= OnCriticalErrorRaised;
+            _viewModel.UpdateAvailableRaised -= OnUpdateAvailableRaised;
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         }
 
@@ -332,6 +335,9 @@ public partial class App : Application
 
     private void OnCriticalErrorRaised(object? sender, string message) =>
         _tray?.ShowCriticalError("Bread", message);
+
+    private void OnUpdateAvailableRaised(object? sender, string message) =>
+        _tray?.ShowUpdateAvailable("Bread update available", message);
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {

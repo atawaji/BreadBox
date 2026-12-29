@@ -60,6 +60,16 @@ public sealed class DiagnosticsPreferences
     public bool DeveloperMode { get; set; }
 }
 
+/// <summary>Release channel and startup update-check preferences.</summary>
+public sealed class UpdatePreferences
+{
+    /// <summary>One of <c>Stable</c> or <c>Preview</c>.</summary>
+    public string Channel { get; set; } = AppSettings.DefaultUpdateChannel;
+
+    /// <summary>When enabled, Bread checks the release feed once after startup and notifies when a newer version exists.</summary>
+    public bool CheckOnStartup { get; set; } = true;
+}
+
 /// <summary>Global hotkey enablement and per-action bindings (action name to gesture text).</summary>
 public sealed class HotkeyPreferences
 {
@@ -78,6 +88,7 @@ public sealed class AppSettings
 {
     public const int CurrentSchemaVersion = 1;
     public const string DefaultLanguage = "en-US";
+    public const string DefaultUpdateChannel = "Stable";
     public const int MinInputQueueCapacity = 16;
     public const int MaxInputQueueCapacity = 65536;
     public const int MinMovementQueueCapacity = 4;
@@ -102,6 +113,8 @@ public sealed class AppSettings
     public ProfilePreferences Profiles { get; set; } = new();
 
     public DiagnosticsPreferences Diagnostics { get; set; } = new();
+
+    public UpdatePreferences Update { get; set; } = new();
 
     public HotkeyPreferences Hotkeys { get; set; } = new();
 
@@ -140,6 +153,11 @@ public sealed class AppSettings
             RefreshIntervalMs = Diagnostics.RefreshIntervalMs,
             DeveloperMode = Diagnostics.DeveloperMode,
         },
+        Update = new UpdatePreferences
+        {
+            Channel = Update.Channel,
+            CheckOnStartup = Update.CheckOnStartup,
+        },
         Hotkeys = new HotkeyPreferences
         {
             Enabled = Hotkeys.Enabled,
@@ -159,6 +177,7 @@ public sealed class AppSettings
         Input ??= new InputPreferences();
         Profiles ??= new ProfilePreferences();
         Diagnostics ??= new DiagnosticsPreferences();
+        Update ??= new UpdatePreferences();
         Hotkeys ??= new HotkeyPreferences();
         Hotkeys.Bindings ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
@@ -210,6 +229,11 @@ public sealed class AppSettings
         if (Diagnostics.RefreshIntervalMs is < MinDiagnosticsRefreshMs or > MaxDiagnosticsRefreshMs)
         {
             errors.Add($"Diagnostics refresh interval must be between {MinDiagnosticsRefreshMs} and {MaxDiagnosticsRefreshMs} ms.");
+        }
+
+        if (Update.Channel is not ("Stable" or "Preview"))
+        {
+            errors.Add("Update channel must be Stable or Preview.");
         }
 
         var parsed = new Dictionary<HotkeyGesture, string>();

@@ -17,7 +17,23 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Bread.Application\Bread.Application.csproj" />
+    <!-- Build the installer CLI and ship it beside Bread.exe; it is launched as its own process. -->
+    <ProjectReference Include="..\Bread.Launcher\Bread.Launcher.csproj"
+                      ReferenceOutputAssembly="false"
+                      Private="false" />
   </ItemGroup>
+
+  <Target Name="CopyLauncherOutput" AfterTargets="Build">
+    <ItemGroup>
+      <LauncherOutputFiles Include="..\Bread.Launcher\bin\$(Configuration)\$(TargetFramework)\Bread.Launcher.exe" />
+      <LauncherOutputFiles Include="..\Bread.Launcher\bin\$(Configuration)\$(TargetFramework)\Bread.Launcher.dll" />
+      <LauncherOutputFiles Include="..\Bread.Launcher\bin\$(Configuration)\$(TargetFramework)\Bread.Launcher.deps.json" />
+      <LauncherOutputFiles Include="..\Bread.Launcher\bin\$(Configuration)\$(TargetFramework)\Bread.Launcher.runtimeconfig.json" />
+    </ItemGroup>
+    <Copy SourceFiles="@(LauncherOutputFiles)"
+          DestinationFolder="$(OutDir)"
+          SkipUnchangedFiles="true" />
+  </Target>
 
   <!-- WinForms is enabled only for NotifyIcon; keep its implicit usings out of the WPF tree. -->
   <ItemGroup>

@@ -86,6 +86,9 @@
                 <ui:NavigationViewItem Content="Macros"
                                        Icon="{ui:SymbolIcon Flash24}"
                                        TargetPageType="{x:Type pages:MacroStudioPage}" />
+                <ui:NavigationViewItem Content="Install &amp; Update"
+                                       Icon="{ui:SymbolIcon ArrowDownload24}"
+                                       TargetPageType="{x:Type pages:InstallAndUpdatePage}" />
                 <ui:NavigationViewItem Content="Settings"
                                        Icon="{ui:SymbolIcon Settings24}"
                                        TargetPageType="{x:Type pages:SettingsPage}" />

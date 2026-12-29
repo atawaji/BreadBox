@@ -7,9 +7,11 @@ using System.IO;
 using System.Windows.Threading;
 using Bread.Application;
 using Bread.Application.Diagnostics;
+using Bread.Application.Installation;
 using Bread.Application.Logging;
 using Bread.Application.Settings;
 using Bread.Core.Common;
+using Bread.Core.Distribution;
 using Bread.Core.Emulation;
 using Bread.Core.Input;
 using Bread.Core.Services;
@@ -31,6 +33,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private readonly Action<Action> _dispatch;
     private readonly Func<bool> _installDriver;
     private readonly SettingsService _settingsService;
+    private readonly InstallationService _installationService;
+    private readonly UpdateService _updateService;
+    private readonly bool _ownsUpdateService;
     private readonly ILogger<MainViewModel> _logger;
     private BreadDiagnostics? _diagnostics;
     private DispatcherTimer? _diagnosticsTimer;
@@ -51,7 +56,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Func<bool>? installDriver = null,
         Func<string, bool>? confirmDiscard = null,
         SettingsService? settingsService = null,
-        IStartupRegistration? startupRegistration = null)
+        IStartupRegistration? startupRegistration = null,
+        InstallationService? installationService = null,
+        UpdateService? updateService = null)
     {
         _host = host ?? throw new ArgumentNullException(nameof(host));
         _logHub = logHub ?? throw new ArgumentNullException(nameof(logHub));
@@ -79,6 +86,17 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _isDeveloperModeEnabled = _settingsService.Current.Diagnostics.DeveloperMode;
         LabService = new DiagnosticsLabService(host, logHub, appVersion: AboutViewModel.ResolveBuildVersion());
         Lab = new DiagnosticsLabViewModel(LabService, _dispatch, () => _isDeveloperModeEnabled);
+        _installationService = installationService ?? new InstallationService();
+        _ownsUpdateService = updateService is null;
+        _updateService = updateService ?? new UpdateService(currentVersion: AboutViewModel.ResolveBuildVersion());
+        Updates = new InstallAndUpdateViewModel(
+            _installationService,
+            _updateService,
+            _host,
+            _settingsService,
+            _installDriver,
+            (message, isError) => SetStatus(message, isError),
+            () => RefreshFromHost());
 
         // One shared editor instance keeps the Presets tab and the Visual Mapper tab editing
         // the exact same preset circular-motion/full-rotation settings.
@@ -182,6 +200,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>Diagnostics Laboratory view model (visible only when developer mode is on).</summary>
     public DiagnosticsLabViewModel Lab { get; }
 
+    /// <summary>Install &amp; Update page view model (installation checks, driver wizard, updates).</summary>
+    public InstallAndUpdateViewModel Updates { get; }
+
     /// <summary>
     /// True when the persisted Diagnostics.DeveloperMode setting is enabled. Controls the
     /// Diagnostics Lab navigation entry so the normal UI stays uncluttered.
@@ -199,6 +220,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>Raised for user-visible failures that warrant a system tray notification.</summary>
     public event EventHandler<string>? CriticalErrorRaised;
+
+    /// <summary>Raised when the startup release check finds a newer version; the message names it.</summary>
+    public event EventHandler<string>? UpdateAvailableRaised;
 
     public ObservableCollection<LogEntry> LogEntries { get; } = new();
 
@@ -443,6 +467,64 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         RefreshFromHost();
     }
 
+    /// <summary>
+    /// Checks the release feed once after startup when <c>Update.CheckOnStartup</c> is enabled.
+    /// Called explicitly by the shell after <see cref="Initialize"/> so tests never hit the
+    /// network. Failures are logged quietly; a newer release updates the Install &amp; Update
+    /// page, the status line and raises <see cref="UpdateAvailableRaised"/> for the tray.
+    /// </summary>
+    public async Task CheckForUpdatesOnStartupAsync(CancellationToken cancellationToken = default)
+    {
+        if (_disposed || !_settingsService.Current.Update.CheckOnStartup)
+        {
+            return;
+        }
+
+        var channel = UpdateChannels.ParseOrDefault(_settingsService.Current.Update.Channel);
+        var versionText = AboutViewModel.ResolveBuildVersion();
+        var plus = versionText.IndexOf('+');
+        if (plus >= 0)
+        {
+            versionText = versionText[..plus];
+        }
+
+        var current = SemanticVersion.TryParse(versionText, out var parsed)
+            ? parsed
+            : SemanticVersion.Parse("0.0.0");
+        UpdateCheckResult result;
+        try
+        {
+            result = await _updateService
+                .CheckForUpdatesAsync(current, channel, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not (OutOfMemoryException or StackOverflowException))
+        {
+            _logger.LogWarning(exception, "Startup update check failed");
+            return;
+        }
+
+        _dispatch(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            Updates.ApplyCheckResult(result);
+            if (result.IsUpdateAvailable && result.Latest is { } latest)
+            {
+                _logger.LogInformation("Update available: Bread {Version} on the {Channel} channel", latest.Version, channel);
+                SetStatus(result.Message);
+                UpdateAvailableRaised?.Invoke(this, result.Message);
+            }
+            else if (!result.Success)
+            {
+                _logger.LogWarning("Startup update check failed: {Message}", result.Message);
+            }
+        });
+    }
+
     /// <summary>Refreshes all host-dependent properties; must run on the UI thread.</summary>
     public void RefreshFromHost()
     {
@@ -497,6 +579,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             _diagnosticsTimer.Stop();
             _diagnosticsTimer.Tick -= OnDiagnosticsTimerTick;
             _diagnosticsTimer = null;
+        }
+
+        Updates.Dispose();
+        if (_ownsUpdateService)
+        {
+            _updateService.Dispose();
         }
 
         Lab.Dispose();
@@ -768,6 +856,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
 
         OnPropertyChanged(nameof(DiagnosticsRefreshIntervalMs));
+        Updates.RefreshSettings();
         RefreshFromHost();
         SettingsApplied?.Invoke(this, settings);
     }

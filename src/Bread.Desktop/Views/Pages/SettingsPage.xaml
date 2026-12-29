@@ -250,6 +250,38 @@
                 </StackPanel>
             </ui:Card>
 
+            <!-- Updates -->
+            <ui:Card Margin="0,12,0,0" Padding="16,14" VerticalAlignment="Stretch">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <ui:SymbolIcon Symbol="ArrowDownload24"
+                                       FontSize="18"
+                                       Margin="0,0,8,0"
+                                       VerticalAlignment="Center" />
+                        <ui:TextBlock FontSize="15" FontWeight="SemiBold" Text="Updates" />
+                    </StackPanel>
+                    <ui:TextBlock Margin="0,3,0,10"
+                                  Style="{StaticResource CaptionText}"
+                                  Text="Stable receives normal releases only; Preview also receives prereleases. The startup check only reads the release feed and notifies when a newer version exists — downloading and installing is always an explicit action on the Install &amp; Update page. Changes apply when saved." />
+                    <StackPanel Margin="0,0,0,8" HorizontalAlignment="Left">
+                        <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Update channel" />
+                        <ComboBox Width="200"
+                                  AutomationProperties.Name="Update channel"
+                                  ItemsSource="{Binding Settings.UpdateChannelOptions}"
+                                  SelectedItem="{Binding Settings.UpdateChannel, Mode=TwoWay}" />
+                    </StackPanel>
+                    <CheckBox Margin="0,2,0,0"
+                              AutomationProperties.Name="Check for updates on startup"
+                              Content="Check for updates on startup"
+                              IsChecked="{Binding Settings.CheckForUpdatesOnStartup, Mode=TwoWay}" />
+                    <ui:TextBlock Margin="0,4,0,0"
+                                  Appearance="Secondary"
+                                  FontSize="11.5"
+                                  TextWrapping="Wrap"
+                                  Text="Updates require an authenticode-signed Bread.exe, or an explicit unsigned override for locally built packages. Program files live under %LocalAppData%\Programs\Bread; uninstalling preserves your configuration and profiles in %LocalAppData%\Bread." />
+                </StackPanel>
+            </ui:Card>
+
             <!-- Hotkeys -->
             <ui:Card Margin="0,12,0,0" Padding="16,14" VerticalAlignment="Stretch">
                 <StackPanel>
