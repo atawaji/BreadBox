@@ -129,7 +129,29 @@ public partial class MainWindow : FluentWindow
         }
 
         _initialNavigationDone = true;
-        RootNavigation.Navigate(typeof(Pages.ControllersPage), DataContext);
+        // Fresh profiles start in Simple and land on Home; Expert profiles land on Controllers.
+        var landing = _viewModel?.IsSimpleMode == true
+            ? ShellNavigation.Home
+            : ShellNavigation.Controllers;
+        NavigateByKey(landing);
+    }
+
+    private void OnNavigationRequested(object? sender, string pageKey) =>
+        Dispatcher.BeginInvoke(new Action(() => NavigateByKey(pageKey)));
+
+    private void NavigateByKey(string pageKey)
+    {
+        if (!ShellNavigation.TryResolve(pageKey, out var pageType))
+        {
+            return;
+        }
+
+        if (_currentPage?.GetType() == pageType)
+        {
+            return;
+        }
+
+        RootNavigation.Navigate(pageType, DataContext);
     }
 
     /// <summary>
@@ -152,6 +174,7 @@ public partial class MainWindow : FluentWindow
         if (_viewModel is not null)
         {
             _viewModel.LogEntries.CollectionChanged += OnLogEntriesChanged;
+            _viewModel.NavigationRequested += OnNavigationRequested;
         }
 
         if (_currentPage is not null)
@@ -212,6 +235,7 @@ public partial class MainWindow : FluentWindow
         if (_viewModel is not null)
         {
             _viewModel.LogEntries.CollectionChanged -= OnLogEntriesChanged;
+            _viewModel.NavigationRequested -= OnNavigationRequested;
             _viewModel = null;
         }
 

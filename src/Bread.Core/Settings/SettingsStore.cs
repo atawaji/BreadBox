@@ -108,6 +108,14 @@ public sealed class SettingsStore
     {
         var settings = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions)
             ?? throw new InvalidDataException("Settings document is empty.");
+        if (!DocumentHasUiMode(json))
+        {
+            // Profiles written before the Simple/Expert split keep their existing full
+            // navigation; only a brand-new profile (no settings file) starts in Simple.
+            settings.General ??= new GeneralSettings();
+            settings.General.UiMode = AppSettings.UiModeExpert;
+        }
+
         var errors = settings.Validate();
         if (errors.Count > 0)
         {
@@ -116,6 +124,38 @@ public sealed class SettingsStore
 
         settings.Normalize();
         return settings;
+    }
+
+    private static bool DocumentHasUiMode(string json)
+    {
+        using var document = JsonDocument.Parse(json, new JsonDocumentOptions
+        {
+            AllowTrailingCommas = true,
+            CommentHandling = JsonCommentHandling.Skip,
+        });
+        if (document.RootElement.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        foreach (var property in document.RootElement.EnumerateObject())
+        {
+            if (!string.Equals(property.Name, "general", StringComparison.OrdinalIgnoreCase)
+                || property.Value.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            foreach (var general in property.Value.EnumerateObject())
+            {
+                if (string.Equals(general.Name, "uiMode", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private static JsonSerializerOptions CreateJsonOptions()

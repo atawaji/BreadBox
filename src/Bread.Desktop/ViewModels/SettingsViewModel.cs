@@ -264,6 +264,8 @@ public sealed class SettingsViewModel : ObservableObject
                 CloseToTray = CloseToTray,
                 Theme = Theme,
                 Language = AppSettings.DefaultLanguage,
+                // Owned by the shell toggle; a stale settings draft must not revert it.
+                UiMode = _service.Current.General.UiMode,
             },
             Performance = new PerformanceSettings
             {

@@ -143,6 +143,80 @@ public sealed class SettingsPhase8Tests
     }
 
     [Fact]
+    public void UiModeDefaultsToSimpleForFreshProfilesAndClones()
+    {
+        var settings = new AppSettings();
+
+        Assert.Equal(AppSettings.UiModeSimple, settings.General.UiMode);
+        Assert.Empty(settings.Validate());
+
+        settings.General.UiMode = AppSettings.UiModeExpert;
+        var clone = settings.Clone();
+        clone.General.UiMode = AppSettings.UiModeSimple;
+        Assert.Equal(AppSettings.UiModeExpert, settings.General.UiMode);
+    }
+
+    [Fact]
+    public void StoreUpgradesLegacyProfileWithoutUiModeToExpert()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "bread-uimode-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, SettingsStore.FileName);
+            File.WriteAllText(path, "{ \"schemaVersion\": 1, \"general\": { \"theme\": \"Dark\" } }");
+            var store = new SettingsStore(path);
+
+            var loaded = store.Load();
+
+            Assert.Equal(AppSettings.UiModeExpert, loaded.General.UiMode);
+            Assert.Equal("Dark", loaded.General.Theme);
+            Assert.Null(store.LastLoadError);
+
+            // Also applies when an old document has no general object at all.
+            File.WriteAllText(path, "{ \"schemaVersion\": 1 }");
+            Assert.Equal(AppSettings.UiModeExpert, store.Load().General.UiMode);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void StoreRoundTripsExplicitUiModeAndValidatesUnknownValues()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "bread-uimode-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, SettingsStore.FileName);
+            var store = new SettingsStore(path);
+
+            // Saving a brand-new Simple profile writes the field, so reload keeps Simple.
+            store.Save(new AppSettings());
+            Assert.Contains("\"uiMode\": \"Simple\"", File.ReadAllText(path));
+            Assert.Equal(AppSettings.UiModeSimple, store.Load().General.UiMode);
+
+            var expert = new AppSettings();
+            expert.General.UiMode = "expert";
+            Assert.Empty(expert.Validate());
+            expert.Normalize();
+            Assert.Equal(AppSettings.UiModeExpert, expert.General.UiMode);
+            store.Save(expert);
+            Assert.Equal(AppSettings.UiModeExpert, store.Load().General.UiMode);
+
+            var invalid = new AppSettings();
+            invalid.General.UiMode = "Compact";
+            Assert.Contains(invalid.Validate(), error => error.Contains("UI mode"));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
     public void BuildSplitterOptionsUsesPersistedPerformanceValues()
     {
         var settings = new AppSettings();

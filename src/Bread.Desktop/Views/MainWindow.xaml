@@ -45,10 +45,17 @@
                            PaneDisplayMode="Left"
                            TitleBar="{Binding ElementName=TitleBar}"
                            Transition="FadeInWithSlide">
+            <!-- The same MenuItems list serves both modes; visibility is bound to the shell mode.
+                 Simple shows the everyday pages, Expert shows the full set. -->
             <ui:NavigationView.MenuItems>
+                <ui:NavigationViewItem Content="Home"
+                                       Icon="{ui:SymbolIcon Home24}"
+                                       TargetPageType="{x:Type pages:HomePage}"
+                                       Visibility="{Binding IsSimpleMode, Converter={StaticResource BoolToVisibility}}" />
                 <ui:NavigationViewItem Content="Controllers"
                                        Icon="{ui:SymbolIcon Games24}"
-                                       TargetPageType="{x:Type pages:ControllersPage}" />
+                                       TargetPageType="{x:Type pages:ControllersPage}"
+                                       Visibility="{Binding IsExpertMode, Converter={StaticResource BoolToVisibility}}" />
                 <ui:NavigationViewItem Content="Devices"
                                        Icon="{ui:SymbolIcon UsbStick24}"
                                        TargetPageType="{x:Type pages:DevicesPage}" />
@@ -60,32 +67,52 @@
                                        TargetPageType="{x:Type pages:PresetsPage}" />
                 <ui:NavigationViewItem Content="Game Profiles"
                                        Icon="{ui:SymbolIcon Apps24}"
-                                       TargetPageType="{x:Type pages:GameProfilesPage}" />
+                                       TargetPageType="{x:Type pages:GameProfilesPage}"
+                                       Visibility="{Binding IsExpertMode, Converter={StaticResource BoolToVisibility}}" />
                 <ui:NavigationViewItem Content="Masking"
                                        Icon="{ui:SymbolIcon Shield24}"
-                                       TargetPageType="{x:Type pages:MaskingPage}" />
+                                       TargetPageType="{x:Type pages:MaskingPage}"
+                                       Visibility="{Binding IsExpertMode, Converter={StaticResource BoolToVisibility}}" />
                 <ui:NavigationViewItem Content="Diagnostics"
                                        Icon="{ui:SymbolIcon Pulse24}"
-                                       TargetPageType="{x:Type pages:DiagnosticsPage}" />
+                                       TargetPageType="{x:Type pages:DiagnosticsPage}"
+                                       Visibility="{Binding IsExpertMode, Converter={StaticResource BoolToVisibility}}" />
                 <ui:NavigationViewItem Content="Diagnostics Lab"
                                        Icon="{ui:SymbolIcon Wrench24}"
-                                       TargetPageType="{x:Type pages:DiagnosticsLabPage}"
-                                       Visibility="{Binding IsDeveloperModeEnabled, Converter={StaticResource BoolToVisibility}}" />
+                                       TargetPageType="{x:Type pages:DiagnosticsLabPage}">
+                    <ui:NavigationViewItem.Style>
+                        <Style TargetType="{x:Type ui:NavigationViewItem}"
+                               BasedOn="{StaticResource NavigationViewItemDefaultStyle}">
+                            <Setter Property="Visibility"
+                                    Value="{Binding IsExpertMode, Converter={StaticResource BoolToVisibility}}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsDeveloperModeEnabled}" Value="False">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ui:NavigationViewItem.Style>
+                </ui:NavigationViewItem>
                 <ui:NavigationViewItem Content="Visual Mapper"
                                        Icon="{ui:SymbolIcon Keyboard24}"
-                                       TargetPageType="{x:Type pages:VisualMapperPage}" />
+                                       TargetPageType="{x:Type pages:VisualMapperPage}"
+                                       Visibility="{Binding IsExpertMode, Converter={StaticResource BoolToVisibility}}" />
                 <ui:NavigationViewItem Content="Analog Lab"
                                        Icon="{ui:SymbolIcon Options24}"
-                                       TargetPageType="{x:Type pages:AnalogLabPage}" />
+                                       TargetPageType="{x:Type pages:AnalogLabPage}"
+                                       Visibility="{Binding IsExpertMode, Converter={StaticResource BoolToVisibility}}" />
                 <ui:NavigationViewItem Content="Trajectories"
                                        Icon="{ui:SymbolIcon ArrowRouting24}"
-                                       TargetPageType="{x:Type pages:TrajectoryEditorPage}" />
+                                       TargetPageType="{x:Type pages:TrajectoryEditorPage}"
+                                       Visibility="{Binding IsExpertMode, Converter={StaticResource BoolToVisibility}}" />
                 <ui:NavigationViewItem Content="Timeline"
                                        Icon="{ui:SymbolIcon History24}"
-                                       TargetPageType="{x:Type pages:TimelinePage}" />
+                                       TargetPageType="{x:Type pages:TimelinePage}"
+                                       Visibility="{Binding IsExpertMode, Converter={StaticResource BoolToVisibility}}" />
                 <ui:NavigationViewItem Content="Macros"
                                        Icon="{ui:SymbolIcon Flash24}"
-                                       TargetPageType="{x:Type pages:MacroStudioPage}" />
+                                       TargetPageType="{x:Type pages:MacroStudioPage}"
+                                       Visibility="{Binding IsExpertMode, Converter={StaticResource BoolToVisibility}}" />
                 <ui:NavigationViewItem Content="Install &amp; Update"
                                        Icon="{ui:SymbolIcon ArrowDownload24}"
                                        TargetPageType="{x:Type pages:InstallAndUpdatePage}" />
@@ -94,8 +121,31 @@
                                        TargetPageType="{x:Type pages:SettingsPage}" />
                 <ui:NavigationViewItem Content="About"
                                        Icon="{ui:SymbolIcon Info24}"
-                                       TargetPageType="{x:Type pages:AboutPage}" />
+                                       TargetPageType="{x:Type pages:AboutPage}"
+                                       Visibility="{Binding IsExpertMode, Converter={StaticResource BoolToVisibility}}" />
             </ui:NavigationView.MenuItems>
+
+            <!-- View switcher: persisted UiMode, applies without restart. -->
+            <ui:NavigationView.PaneFooter>
+                <StackPanel Margin="16,8,16,16">
+                    <ui:TextBlock Style="{StaticResource FieldLabel}" Text="View" />
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton Content="Simple"
+                                     GroupName="UiMode"
+                                     Margin="0,0,16,0"
+                                     IsChecked="{Binding IsSimpleMode, Mode=OneWay}"
+                                     Command="{Binding SetUiModeCommand}"
+                                     CommandParameter="Simple"
+                                     ToolTip="Everyday pages only." />
+                        <RadioButton Content="Expert"
+                                     GroupName="UiMode"
+                                     IsChecked="{Binding IsExpertMode, Mode=OneWay}"
+                                     Command="{Binding SetUiModeCommand}"
+                                     CommandParameter="Expert"
+                                     ToolTip="Show every page, including the advanced editors." />
+                    </StackPanel>
+                </StackPanel>
+            </ui:NavigationView.PaneFooter>
 
             <ui:NavigationView.Header>
                 <Border Padding="24,12,24,12"

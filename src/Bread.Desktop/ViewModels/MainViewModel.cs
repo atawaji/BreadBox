@@ -47,6 +47,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private bool _isEmulationStarted;
     private bool _circularDiagnosticsEnabled;
     private bool _isDeveloperModeEnabled;
+    private bool _isSimpleMode;
     private bool _disposed;
 
     public MainViewModel(
@@ -77,12 +78,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
 
         _settingsService = settingsService;
+        _isSimpleMode = IsSimpleMode;
         _diagnosticsIntervalMs = _settingsService.Current.Diagnostics.RefreshIntervalMs;
         Settings = new SettingsViewModel(
             _settingsService,
             _host,
             startupRegistration ?? new RegistryStartupRegistration());
-        Settings.Saved += OnSettingsSaved;
+        // Subscribe to the service rather than the Settings page so shell-driven saves
+        // (for example the Simple/Expert toggle) run the same live-apply path.
+        _settingsService.Changed += OnSettingsSaved;
         _isDeveloperModeEnabled = _settingsService.Current.Diagnostics.DeveloperMode;
         LabService = new DiagnosticsLabService(host, logHub, appVersion: AboutViewModel.ResolveBuildVersion());
         Lab = new DiagnosticsLabViewModel(LabService, _dispatch, () => _isDeveloperModeEnabled);
@@ -145,6 +149,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         ClearCircularDiagnosticsCommand = new RelayCommand(ClearCircularDiagnostics);
         ClearLogsCommand = new RelayCommand(ClearLogs);
         InstallDriverCommand = new RelayCommand(InstallDriver, () => !IsDriverInstalled);
+        NavigateCommand = new RelayCommand<string>(key => RequestNavigation(key ?? string.Empty));
+        SetUiModeCommand = new RelayCommand<string>(mode => SetUiMode(mode ?? AppSettings.DefaultUiMode));
 
         foreach (var entry in logHub.Snapshot())
         {
@@ -212,6 +218,24 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>Current persisted settings snapshot, read by shell window behavior.</summary>
     public AppSettings CurrentSettings => _settingsService.Current;
 
+    /// <summary>True when the shell shows only the everyday Simple pages.</summary>
+    public bool IsSimpleMode => string.Equals(
+        _settingsService.Current.General.UiMode,
+        AppSettings.UiModeSimple,
+        StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>True when the shell shows the full Expert navigation.</summary>
+    public bool IsExpertMode => !IsSimpleMode;
+
+    /// <summary>Shell-level navigation key for the Simple landing page.</summary>
+    public const string HomeNavigationKey = "Home";
+
+    /// <summary>Shell-level navigation key for the Expert landing page.</summary>
+    public const string ControllersNavigationKey = "Controllers";
+
+    /// <summary>Raised when the shell should navigate to a page named by its navigation key.</summary>
+    public event EventHandler<string>? NavigationRequested;
+
     /// <summary>Raised after settings are successfully saved and live host effects applied.</summary>
     public event EventHandler<AppSettings>? SettingsApplied;
 
@@ -247,6 +271,23 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public RelayCommand ClearLogsCommand { get; }
 
     public RelayCommand InstallDriverCommand { get; }
+
+    /// <summary>Requests shell navigation by page key (for example "Devices" or "Home").</summary>
+    public RelayCommand<string> NavigateCommand { get; }
+
+    /// <summary>Switches the shell between Simple and Expert ("Simple" / "Expert").</summary>
+    public RelayCommand<string> SetUiModeCommand { get; }
+
+    /// <summary>Raises <see cref="NavigationRequested"/> for the given page key.</summary>
+    public void RequestNavigation(string pageKey)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(pageKey))
+        {
+            return;
+        }
+
+        NavigationRequested?.Invoke(this, pageKey);
+    }
 
     public int MaxSlots => _host.Options.EmulationManagerOptions.MaxSlotsCount;
 
@@ -595,7 +636,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _host.DeviceAssignmentsChanged -= OnHostDeviceAssignmentsChanged;
         _host.PresetLoadFailed -= OnHostPresetLoadFailed;
         _host.PropertyChanged -= OnHostPropertyChanged;
-        Settings.Saved -= OnSettingsSaved;
+        _settingsService.Changed -= OnSettingsSaved;
         Presets.PresetsChanged -= OnPresetsChanged;
         Presets.MappingProfileCopied -= OnMappingProfileCopied;
         VisualMapper.PresetsChanged -= OnVisualMapperPresetsChanged;
@@ -841,8 +882,52 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         });
     }
 
-    private void OnSettingsSaved(object? sender, AppSettings settings)
+    /// <summary>
+    /// Switches the shell between Simple and Expert, persisting the choice. Returns false when
+    /// the save fails; the current mode is left untouched in that case. Changing mode raises
+    /// <see cref="NavigationRequested"/> with the new mode's landing page.
+    /// </summary>
+    public bool SetUiMode(string mode)
     {
+        if (_disposed)
+        {
+            return false;
+        }
+
+        var normalized = string.Equals(mode, AppSettings.UiModeSimple, StringComparison.OrdinalIgnoreCase)
+            ? AppSettings.UiModeSimple
+            : AppSettings.UiModeExpert;
+        if (string.Equals(_settingsService.Current.General.UiMode, normalized, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var candidate = _settingsService.Current.Clone();
+        candidate.General.UiMode = normalized;
+        var result = _settingsService.Save(candidate, _host);
+        if (!result.Success)
+        {
+            SetStatus(result.Message, true);
+            return false;
+        }
+
+        // SettingsService.Changed ran ApplySettingsSnapshot synchronously during Save, which
+        // updated the mode properties and raised the landing-page navigation request.
+        SetStatus(IsSimpleMode
+            ? "Simple mode on. Everyday pages only."
+            : "Expert mode on. Every page is available.");
+        return true;
+    }
+
+    private void OnSettingsSaved(object? sender, AppSettings settings) => ApplySettingsSnapshot(settings);
+
+    private void ApplySettingsSnapshot(AppSettings settings)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
         _diagnosticsIntervalMs = settings.Diagnostics.RefreshIntervalMs;
         if (_diagnosticsTimer is not null)
         {
@@ -855,7 +940,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(IsDeveloperModeEnabled));
         }
 
+        var wasSimple = _isSimpleMode;
+        _isSimpleMode = IsSimpleMode;
         OnPropertyChanged(nameof(DiagnosticsRefreshIntervalMs));
+        OnPropertyChanged(nameof(IsSimpleMode));
+        OnPropertyChanged(nameof(IsExpertMode));
+        if (wasSimple != _isSimpleMode)
+        {
+            NavigationRequested?.Invoke(this, _isSimpleMode ? HomeNavigationKey : ControllersNavigationKey);
+        }
+
         Updates.RefreshSettings();
         RefreshFromHost();
         SettingsApplied?.Invoke(this, settings);

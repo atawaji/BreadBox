@@ -18,6 +18,13 @@ public sealed class GeneralSettings
 
     /// <summary>UI language tag. Only <c>en-US</c> ships in this build.</summary>
     public string Language { get; set; } = AppSettings.DefaultLanguage;
+
+    /// <summary>
+    /// Shell density: <c>Simple</c> (guided navigation for new users) or <c>Expert</c>
+    /// (every page). Fresh profiles start Simple; profiles written before this field existed
+    /// are upgraded to Expert by <see cref="SettingsStore"/>.
+    /// </summary>
+    public string UiMode { get; set; } = AppSettings.DefaultUiMode;
 }
 
 /// <summary>Translation pipeline settings applied when the host is composed.</summary>
@@ -89,6 +96,9 @@ public sealed class AppSettings
     public const int CurrentSchemaVersion = 1;
     public const string DefaultLanguage = "en-US";
     public const string DefaultUpdateChannel = "Stable";
+    public const string UiModeSimple = "Simple";
+    public const string UiModeExpert = "Expert";
+    public const string DefaultUiMode = UiModeSimple;
     public const int MinInputQueueCapacity = 16;
     public const int MaxInputQueueCapacity = 65536;
     public const int MinMovementQueueCapacity = 4;
@@ -130,6 +140,7 @@ public sealed class AppSettings
             CloseToTray = General.CloseToTray,
             Theme = General.Theme,
             Language = General.Language,
+            UiMode = General.UiMode,
         },
         Performance = new PerformanceSettings
         {
@@ -194,6 +205,12 @@ public sealed class AppSettings
         if (!string.Equals(General.Language, DefaultLanguage, StringComparison.OrdinalIgnoreCase))
         {
             errors.Add($"Language '{General.Language}' is not supported; this build ships {DefaultLanguage}.");
+        }
+
+        if (!string.Equals(General.UiMode, UiModeSimple, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(General.UiMode, UiModeExpert, StringComparison.OrdinalIgnoreCase))
+        {
+            errors.Add("UI mode must be Simple or Expert.");
         }
 
         if (Performance.InputQueueCapacity is < MinInputQueueCapacity or > MaxInputQueueCapacity)
@@ -272,6 +289,9 @@ public sealed class AppSettings
     /// <summary>Normalizes dictionary keys and gesture spellings after successful validation.</summary>
     public void Normalize()
     {
+        General.UiMode = string.Equals(General.UiMode, UiModeSimple, StringComparison.OrdinalIgnoreCase)
+            ? UiModeSimple
+            : UiModeExpert;
         Hotkeys.Bindings = new Dictionary<string, string>(Hotkeys.Bindings, StringComparer.OrdinalIgnoreCase);
         foreach (var key in Hotkeys.Bindings.Keys.ToList())
         {
