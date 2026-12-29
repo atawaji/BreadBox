@@ -27,6 +27,15 @@ public sealed class MappingProfileStoreDocument
 
     /// <summary>Reusable analogue configurations available to profiles through <see cref="MappingProfile.AnalogConfigId"/>.</summary>
     public List<AnalogConfigDefinition> AnalogConfigs { get; set; } = new();
+
+    /// <summary>Multi-device bindings per virtual controller slot (schema 7).</summary>
+    public List<SlotDeviceAssignment> DeviceAssignments { get; set; } = new();
+
+    /// <summary>Reusable named device groups (schema 7).</summary>
+    public List<DeviceGroup> DeviceGroups { get; set; } = new();
+
+    /// <summary>Reusable named multi-device assignment configurations (schema 7).</summary>
+    public List<DeviceAssignmentConfiguration> DeviceAssignmentConfigurations { get; set; } = new();
 }
 
 /// <summary>
@@ -45,10 +54,12 @@ public sealed class MappingProfileStore
     /// and the mouse model layout correction layer; version 5 added mapping contexts (layers)
     /// with modifier, toggle and documented application-state activation; version 6 adds
     /// reusable mapping groups, reusable analogue configurations and per-profile parent,
-    /// group and analogue configuration references. Older files migrate on load with safe
-    /// defaults (no contexts, no libraries, no inheritance).
+    /// group and analogue configuration references; version 7 adds multi-device slot
+    /// assignments with sharing/enable flags, device-specific mapping layers, device groups
+    /// and reusable assignment configurations. Older files migrate on load with safe
+    /// defaults (no contexts, no libraries, no inheritance, no multi-device bindings).
     /// </summary>
-    public const int CurrentSchemaVersion = 6;
+    public const int CurrentSchemaVersion = 7;
 
     private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
 
@@ -268,6 +279,15 @@ public sealed class MappingProfileStore
             AnalogConfigs = document.AnalogConfigs is { Count: > 0 }
                 ? document.AnalogConfigs.Select(AnalogConfigDto.FromModel).ToList()
                 : null,
+            DeviceAssignments = document.DeviceAssignments is { Count: > 0 }
+                ? document.DeviceAssignments.Select(SlotDeviceAssignmentDto.FromModel).ToList()
+                : null,
+            DeviceGroups = document.DeviceGroups is { Count: > 0 }
+                ? document.DeviceGroups.Select(DeviceGroupDto.FromModel).ToList()
+                : null,
+            DeviceAssignmentConfigurations = document.DeviceAssignmentConfigurations is { Count: > 0 }
+                ? document.DeviceAssignmentConfigurations.Select(DeviceAssignmentConfigurationDto.FromModel).ToList()
+                : null,
             Profiles = document.Profiles.Select(MappingProfileDto.FromModel).ToList(),
         };
         return JsonSerializer.Serialize(dto, JsonOptions);
@@ -348,6 +368,19 @@ public sealed class MappingProfileStore
             }
         }
 
+        if (documentSchema >= 7)
+        {
+            var deviceSet = new DeviceAssignmentSet(
+                dto.DeviceAssignments?.Select(slot => slot?.ToModel()).OfType<SlotDeviceAssignment>(),
+                dto.DeviceGroups?.Select(group => group?.ToModel()).OfType<DeviceGroup>(),
+                dto.DeviceAssignmentConfigurations?.Select(configuration => configuration?.ToModel()).OfType<DeviceAssignmentConfiguration>());
+            document.DeviceAssignments = deviceSet.Slots.Select(slot => slot.Clone()).ToList();
+            document.DeviceGroups = deviceSet.Groups.Select(group => group.Clone()).ToList();
+            document.DeviceAssignmentConfigurations = deviceSet.Configurations
+                .Select(configuration => configuration.Clone())
+                .ToList();
+        }
+
         return document;
     }
 
@@ -378,7 +411,135 @@ public sealed class MappingProfileStore
 
         public List<AnalogConfigDto>? AnalogConfigs { get; set; }
 
+        public List<SlotDeviceAssignmentDto>? DeviceAssignments { get; set; }
+
+        public List<DeviceGroupDto>? DeviceGroups { get; set; }
+
+        public List<DeviceAssignmentConfigurationDto>? DeviceAssignmentConfigurations { get; set; }
+
         public List<MappingProfileDto> Profiles { get; set; } = new();
+    }
+
+    internal sealed class DeviceAssignmentDto
+    {
+        public string DeviceKey { get; set; } = string.Empty;
+        public string DeviceName { get; set; } = string.Empty;
+        public InputDeviceKind Kind { get; set; }
+        public bool Enabled { get; set; } = true;
+        public bool Shared { get; set; }
+        public string? MappingProfileId { get; set; }
+
+        public static DeviceAssignmentDto FromModel(DeviceAssignment device) => new()
+        {
+            DeviceKey = device.DeviceKey,
+            DeviceName = device.DeviceName,
+            Kind = device.Kind,
+            Enabled = device.Enabled,
+            Shared = device.Shared,
+            MappingProfileId = string.IsNullOrWhiteSpace(device.MappingProfileId) ? null : device.MappingProfileId,
+        };
+
+        public DeviceAssignment ToModel() => new()
+        {
+            DeviceKey = DeviceKey ?? string.Empty,
+            DeviceName = DeviceName ?? string.Empty,
+            Kind = Kind,
+            Enabled = Enabled,
+            Shared = Shared,
+            MappingProfileId = string.IsNullOrWhiteSpace(MappingProfileId) ? null : MappingProfileId.Trim(),
+        };
+    }
+
+    internal sealed class SlotDeviceAssignmentDto
+    {
+        public uint SlotNumber { get; set; }
+        public List<DeviceAssignmentDto>? Devices { get; set; }
+
+        public static SlotDeviceAssignmentDto FromModel(SlotDeviceAssignment slot) => new()
+        {
+            SlotNumber = slot.SlotNumber,
+            Devices = slot.Devices.Select(DeviceAssignmentDto.FromModel).ToList(),
+        };
+
+        public SlotDeviceAssignment? ToModel()
+        {
+            if (SlotNumber is < DeviceAssignmentSet.MinSlot or > DeviceAssignmentSet.MaxSlot)
+            {
+                return null;
+            }
+
+            return new SlotDeviceAssignment
+            {
+                SlotNumber = SlotNumber,
+                Devices = Devices?.Where(device => device is not null)
+                    .Select(device => device!.ToModel())
+                    .ToList() ?? new List<DeviceAssignment>(),
+            };
+        }
+    }
+
+    internal sealed class DeviceGroupDto
+    {
+        public string Id { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public List<DeviceAssignmentDto>? Devices { get; set; }
+
+        public static DeviceGroupDto FromModel(DeviceGroup group) => new()
+        {
+            Id = group.Id,
+            Name = group.Name,
+            Devices = group.Devices.Select(DeviceAssignmentDto.FromModel).ToList(),
+        };
+
+        public DeviceGroup? ToModel()
+        {
+            if (string.IsNullOrWhiteSpace(Id))
+            {
+                return null;
+            }
+
+            return new DeviceGroup
+            {
+                Id = Id,
+                Name = Name ?? string.Empty,
+                Devices = Devices?.Where(device => device is not null)
+                    .Select(device => device!.ToModel())
+                    .ToList() ?? new List<DeviceAssignment>(),
+            };
+        }
+    }
+
+    internal sealed class DeviceAssignmentConfigurationDto
+    {
+        public string Id { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public List<SlotDeviceAssignmentDto>? Slots { get; set; }
+
+        public static DeviceAssignmentConfigurationDto FromModel(DeviceAssignmentConfiguration configuration) => new()
+        {
+            Id = configuration.Id,
+            Name = configuration.Name,
+            Slots = configuration.Slots.Select(SlotDeviceAssignmentDto.FromModel).ToList(),
+        };
+
+        public DeviceAssignmentConfiguration? ToModel()
+        {
+            if (string.IsNullOrWhiteSpace(Id))
+            {
+                return null;
+            }
+
+            return new DeviceAssignmentConfiguration
+            {
+                Id = Id,
+                Name = Name ?? string.Empty,
+                Slots = Slots?.Where(slot => slot is not null)
+                    .Select(slot => slot!.ToModel())
+                    .Where(slot => slot is not null)
+                    .Select(slot => slot!)
+                    .ToList() ?? new List<SlotDeviceAssignment>(),
+            };
+        }
     }
 
     internal sealed class MappingGroupDto
