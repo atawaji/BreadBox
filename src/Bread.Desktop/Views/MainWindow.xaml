@@ -49,6 +49,9 @@
                 <ui:NavigationViewItem Content="Controllers"
                                        Icon="{ui:SymbolIcon Games24}"
                                        TargetPageType="{x:Type pages:ControllersPage}" />
+                <ui:NavigationViewItem Content="Devices"
+                                       Icon="{ui:SymbolIcon UsbStick24}"
+                                       TargetPageType="{x:Type pages:DevicesPage}" />
                 <ui:NavigationViewItem Content="Presets"
                                        Icon="{ui:SymbolIcon DocumentText24}"
                                        TargetPageType="{x:Type pages:PresetsPage}" />

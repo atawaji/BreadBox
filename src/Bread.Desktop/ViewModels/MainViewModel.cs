@@ -83,6 +83,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Trajectories = new TrajectoryEditorViewModel(host, SetStatus, discardPrompt, _dispatch);
         Timeline = new TimelineViewModel(host, SetStatus);
         Macros = new MacroStudioViewModel(host, SetStatus, discardPrompt, _dispatch);
+        Devices = new DeviceAssignmentsViewModel(host, SetStatus, _dispatch);
 
         StartEmulationCommand = new RelayCommand(StartEmulation, () => !_isEmulationStarted);
         StopEmulationCommand = new RelayCommand(StopEmulation, () => _isEmulationStarted);
@@ -104,6 +105,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _host.StateChanged += OnHostStateChanged;
         _host.PresetsChanged += OnHostPresetsChanged;
         _host.ProfilesChanged += OnHostProfilesChanged;
+        _host.DeviceAssignmentsChanged += OnHostDeviceAssignmentsChanged;
         _host.PresetLoadFailed += OnHostPresetLoadFailed;
         _host.PropertyChanged += OnHostPropertyChanged;
         Presets.PresetsChanged += OnPresetsChanged;
@@ -133,6 +135,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public TimelineViewModel Timeline { get; }
 
     public MacroStudioViewModel Macros { get; }
+
+    public DeviceAssignmentsViewModel Devices { get; }
 
     public AboutViewModel About { get; }
 
@@ -363,6 +367,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         GameProfiles.RefreshActiveState();
         Masking.RefreshStatus();
+        Devices.RefreshFromHost();
         Presets.RefreshTargetsFromHost();
         VisualMapper.RefreshTargetOptions();
         RefreshDiagnostics();
@@ -388,6 +393,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _host.StateChanged -= OnHostStateChanged;
         _host.PresetsChanged -= OnHostPresetsChanged;
         _host.ProfilesChanged -= OnHostProfilesChanged;
+        _host.DeviceAssignmentsChanged -= OnHostDeviceAssignmentsChanged;
         _host.PresetLoadFailed -= OnHostPresetLoadFailed;
         _host.PropertyChanged -= OnHostPropertyChanged;
         Presets.PresetsChanged -= OnPresetsChanged;
@@ -400,6 +406,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Trajectories.Dispose();
         Timeline.Dispose();
         Macros.Dispose();
+        Devices.Dispose();
 
         foreach (var slot in Slots)
         {
@@ -497,6 +504,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
             GameProfiles.RefreshFromHost();
             RefreshFromHost();
+        });
+
+    private void OnHostDeviceAssignmentsChanged(object? sender, EventArgs e) =>
+        _dispatch(() =>
+        {
+            if (!_disposed)
+            {
+                Devices.RefreshFromHost();
+            }
         });
 
     private void OnHostPresetLoadFailed(object? sender, PresetLoadFailedEventArgs e)
