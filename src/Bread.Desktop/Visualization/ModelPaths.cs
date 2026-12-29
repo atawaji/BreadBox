@@ -8,6 +8,7 @@ using System.IO;
 public static class ModelPaths
 {
     public const string Keyboard = "Keyboard";
+    public const string Mouse = "Mouse";
     public const string XboxOne = "XboxOne";
     public const string DualSense = "DualSense";
 

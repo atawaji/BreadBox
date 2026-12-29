@@ -2,8 +2,10 @@ namespace Bread.Desktop.ViewModels;
 
 using System.Collections.ObjectModel;
 using Bread.Application;
+using Bread.Core.Analog;
 using Bread.Core.Common;
 using Bread.Core.Domain;
+using Bread.Core.Input;
 using Bread.Core.Preset;
 using Bread.Desktop.Commands;
 
@@ -58,6 +60,7 @@ public sealed class PresetItemViewModel : ObservableObject
                 }
 
                 Model.Name = next;
+                _owner.NotifyPresetEdited();
                 _owner.NotifyPresetsChanged();
             }
 
@@ -109,20 +112,38 @@ public sealed record PresetOtherBindingViewModel(string Category, string Descrip
 /// <summary>
 /// View model for the Presets tab: browsing, renaming, duplicating, deleting and
 /// editing button bindings (plus SOCD mode and persistence) of the loaded presets.
+/// The selected controller slot and mapping profile are always shown, and bindings can be
+/// copied between presets and mapping profiles.
 /// </summary>
 public sealed class PresetsViewModel : ObservableObject
 {
     private readonly BreadHost _host;
     private readonly StatusReporter _setStatus;
+    private readonly Func<string, bool> _confirmDiscard;
     private PresetItemViewModel? _selectedItem;
     private string _newPresetName = string.Empty;
     private XboxButton _newButton = XboxButton.A;
     private InputKey _newKey = InputKey.Space;
+    private string? _presetClipboardJson;
+    private bool _hasUnsavedChanges;
+    private bool _isSwitchingTarget;
+    private uint _lastObservedSlot;
+    private SlotTargetOption? _selectedSlotOption;
+    private MappingProfileOption? _selectedMappingProfileOption;
 
-    public PresetsViewModel(BreadHost host, StatusReporter setStatus)
+    public PresetsViewModel(
+        BreadHost host,
+        StatusReporter setStatus,
+        PresetCircularMotionViewModel? circular = null,
+        Func<string, bool>? confirmDiscard = null)
     {
         _host = host ?? throw new ArgumentNullException(nameof(host));
         _setStatus = setStatus ?? throw new ArgumentNullException(nameof(setStatus));
+        _confirmDiscard = confirmDiscard ?? (_ => true);
+        _lastObservedSlot = host.SelectedSlot;
+        Circular = circular ?? new PresetCircularMotionViewModel(host);
+        Circular.PresetSelectionChanged += OnCircularPresetSelectionChanged;
+        Circular.Edited += OnCircularEdited;
 
         AddPresetCommand = new RelayCommand(AddPreset, () => !string.IsNullOrWhiteSpace(NewPresetName));
         DuplicatePresetCommand = new RelayCommand(DuplicatePreset, () => SelectedPresetItem is not null);
@@ -133,8 +154,18 @@ public sealed class PresetsViewModel : ObservableObject
             binding => binding is not null && CanEditSelectedPreset);
         SavePresetsCommand = new RelayCommand(SavePresets);
         ReloadPresetsCommand = new RelayCommand(ReloadPresets);
+        AssignPresetToSlotCommand = new RelayCommand(AssignPresetToSlot, () => SelectedPresetItem is not null);
+        CopyPresetBindingsCommand = new RelayCommand(CopyPresetBindings, () => SelectedPresetItem is not null);
+        PastePresetBindingsCommand = new RelayCommand(PastePresetBindings, () => _presetClipboardJson is not null);
+        CopyPresetToProfileCommand = new RelayCommand(
+            CopyPresetToProfile,
+            () => SelectedPresetItem is not null && _selectedMappingProfileOption is not null);
+        CopyProfileToPresetCommand = new RelayCommand(
+            CopyProfileToPreset,
+            () => CanEditSelectedPreset && _selectedMappingProfileOption is not null);
 
         RefreshFromHost();
+        RefreshTargetOptions();
     }
 
     /// <summary>
@@ -143,11 +174,24 @@ public sealed class PresetsViewModel : ObservableObject
     /// </summary>
     public event EventHandler? PresetsChanged;
 
+    /// <summary>Raised after preset bindings are copied into a mapping profile and saved.</summary>
+    public event EventHandler? MappingProfileCopied;
+
     public ObservableCollection<PresetItemViewModel> PresetItems { get; } = new();
+
+    /// <summary>
+    /// Shared circular-motion and full-rotation editor. In the running application this is the
+    /// same instance used by the Visual Mapper tab, so both tabs edit one saved preset setting.
+    /// </summary>
+    public PresetCircularMotionViewModel Circular { get; }
 
     public ObservableCollection<PresetButtonBindingViewModel> ButtonBindings { get; } = new();
 
     public ObservableCollection<PresetOtherBindingViewModel> OtherBindings { get; } = new();
+
+    public ObservableCollection<SlotTargetOption> SlotOptions { get; } = new();
+
+    public ObservableCollection<MappingProfileOption> MappingProfileOptions { get; } = new();
 
     public IReadOnlyList<SocdMode> SocdModes { get; } = Enum.GetValues<SocdMode>();
 
@@ -171,22 +215,154 @@ public sealed class PresetsViewModel : ObservableObject
 
     public RelayCommand ReloadPresetsCommand { get; }
 
+    public RelayCommand AssignPresetToSlotCommand { get; }
+
+    public RelayCommand CopyPresetBindingsCommand { get; }
+
+    public RelayCommand PastePresetBindingsCommand { get; }
+
+    public RelayCommand CopyPresetToProfileCommand { get; }
+
+    public RelayCommand CopyProfileToPresetCommand { get; }
+
+    /// <summary>True when the selected preset has edits not yet written to the presets file.</summary>
+    public bool HasUnsavedChanges => _hasUnsavedChanges;
+
+    public string SaveStateText => _hasUnsavedChanges ? "Unsaved changes" : "No unsaved changes";
+
+    public bool HasClipboard => _presetClipboardJson is not null;
+
+    public SlotTargetOption? SelectedSlotOption
+    {
+        get => _selectedSlotOption;
+        set
+        {
+            if (value is null || ReferenceEquals(_selectedSlotOption, value) || _isSwitchingTarget)
+            {
+                return;
+            }
+
+            var currentSlot = _selectedSlotOption?.SlotNumber ?? _host.SelectedSlot;
+            if (value.SlotNumber == currentSlot)
+            {
+                return;
+            }
+
+            if (HasUnsavedChanges
+                && !_confirmDiscard($"Discard unsaved changes to preset '{SelectedPreset?.Name ?? _selectedItem?.DisplayName ?? "(none)"}' before switching controllers?"))
+            {
+                OnPropertyChanged();
+                return;
+            }
+
+            var previous = _selectedSlotOption;
+            bool switched;
+            _isSwitchingTarget = true;
+            try
+            {
+                switched = _host.SetSelectedSlot(value.SlotNumber);
+            }
+            finally
+            {
+                _isSwitchingTarget = false;
+            }
+
+            if (!switched)
+            {
+                _selectedSlotOption = previous;
+                OnPropertyChanged();
+                return;
+            }
+
+            _selectedSlotOption = SlotOptions.FirstOrDefault(option => option.SlotNumber == value.SlotNumber) ?? value;
+            _lastObservedSlot = value.SlotNumber;
+            ClearDirty();
+            var slotPreset = _host.SelectedPreset;
+            if (slotPreset is not null)
+            {
+                var item = FindItem(slotPreset);
+                if (item is not null)
+                {
+                    SetSelectionInternal(item);
+                }
+            }
+
+            RefreshTargetOptions();
+            _setStatus($"Editing Controller {value.SlotNumber} · preset '{SelectedPreset?.Name ?? "(none)"}'.");
+        }
+    }
+
+    public MappingProfileOption? SelectedMappingProfileOption
+    {
+        get => _selectedMappingProfileOption;
+        set
+        {
+            if (value is null || ReferenceEquals(_selectedMappingProfileOption, value) || _isSwitchingTarget)
+            {
+                return;
+            }
+
+            var currentId = _selectedMappingProfileOption?.ProfileId
+                ?? _host.GetMappingProfileForSlot(_host.SelectedSlot).ProfileId;
+            if (string.Equals(value.ProfileId, currentId, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            var previous = _selectedMappingProfileOption;
+            var slotNumber = _host.SelectedSlot;
+            bool assigned;
+            _isSwitchingTarget = true;
+            try
+            {
+                assigned = _host.AssignMappingProfileToSlot(slotNumber, value.ProfileId);
+            }
+            finally
+            {
+                _isSwitchingTarget = false;
+            }
+
+            if (!assigned)
+            {
+                _selectedMappingProfileOption = previous;
+                OnPropertyChanged();
+                return;
+            }
+
+            RefreshTargetOptions();
+            _setStatus($"Mapping profile '{value.Name}' assigned to Controller {slotNumber}.");
+        }
+    }
+
+    public uint SelectedSlotNumber => _selectedSlotOption?.SlotNumber ?? _host.SelectedSlot;
+
+    public string SelectedSlotDisplay => $"Controller {(int)SelectedSlotNumber}";
+
+    public string SelectedSlotPresetName => _host.SelectedPreset?.Name ?? "(none)";
+
+    /// <summary>Always-visible summary of the active editing target: controller, slot preset, profile.</summary>
+    public string TargetSummary =>
+        $"Controller {(int)SelectedSlotNumber} · slot preset '{SelectedSlotPresetName}' · profile '{_host.GetMappingProfileForSlot(SelectedSlotNumber).Name}'";
+
     public PresetItemViewModel? SelectedPresetItem
     {
         get => _selectedItem;
         set
         {
-            if (!SetProperty(ref _selectedItem, value))
+            if (ReferenceEquals(_selectedItem, value))
             {
                 return;
             }
 
-            OnPropertyChanged(nameof(SelectedPreset));
-            OnPropertyChanged(nameof(HasSelectedPreset));
-            OnPropertyChanged(nameof(CanEditSelectedPreset));
-            OnPropertyChanged(nameof(SelectedPresetSocd));
-            RefreshDetails();
-            RaiseCommandStates();
+            if (_hasUnsavedChanges
+                && !_confirmDiscard($"Discard unsaved changes to preset '{SelectedPreset?.Name ?? _selectedItem?.DisplayName ?? "(none)"}' before switching presets?"))
+            {
+                OnPropertyChanged();
+                return;
+            }
+
+            SetSelectionInternal(value);
+            ClearDirty();
         }
     }
 
@@ -217,6 +393,7 @@ public sealed class PresetsViewModel : ObservableObject
             _selectedItem.Model.SocdMode = value;
             OnPropertyChanged();
             _selectedItem.Refresh();
+            MarkDirty();
         }
     }
 
@@ -269,6 +446,78 @@ public sealed class PresetsViewModel : ObservableObject
 
     internal void NotifyPresetsChanged() => PresetsChanged?.Invoke(this, EventArgs.Empty);
 
+    internal void NotifyPresetEdited() => MarkDirty();
+
+    private PresetItemViewModel? FindItem(Preset preset) =>
+        PresetItems.FirstOrDefault(item => ReferenceEquals(item.Model, preset));
+
+    private void SetSelectionInternal(PresetItemViewModel? value)
+    {
+        if (ReferenceEquals(_selectedItem, value))
+        {
+            return;
+        }
+
+        _selectedItem = value;
+        OnPropertyChanged(nameof(SelectedPresetItem));
+        OnPropertyChanged(nameof(SelectedPreset));
+        OnPropertyChanged(nameof(HasSelectedPreset));
+        OnPropertyChanged(nameof(CanEditSelectedPreset));
+        OnPropertyChanged(nameof(SelectedPresetSocd));
+        RefreshDetails();
+        Circular.Attach(SelectedPreset);
+        RaiseCommandStates();
+    }
+
+    private void MarkDirty()
+    {
+        if (_hasUnsavedChanges)
+        {
+            return;
+        }
+
+        _hasUnsavedChanges = true;
+        OnPropertyChanged(nameof(HasUnsavedChanges));
+        OnPropertyChanged(nameof(SaveStateText));
+    }
+
+    private void ClearDirty()
+    {
+        if (!_hasUnsavedChanges)
+        {
+            return;
+        }
+
+        _hasUnsavedChanges = false;
+        OnPropertyChanged(nameof(HasUnsavedChanges));
+        OnPropertyChanged(nameof(SaveStateText));
+    }
+
+    private void OnCircularPresetSelectionChanged(object? sender, EventArgs e)
+    {
+        // The Visual Mapper may have attached a different preset to the shared editor.
+        if (Circular.Preset is not { } preset)
+        {
+            return;
+        }
+
+        var matching = FindItem(preset);
+        if (matching is not null && !ReferenceEquals(matching, SelectedPresetItem))
+        {
+            SetSelectionInternal(matching);
+            ClearDirty();
+        }
+    }
+
+    private void OnCircularEdited(object? sender, EventArgs e)
+    {
+        SelectedPresetItem?.Refresh();
+        if (Circular.IsEditable)
+        {
+            MarkDirty();
+        }
+    }
+
     /// <summary>
     /// Rebuilds the list from the host's presets and selects <paramref name="select"/> when
     /// supplied, otherwise the previously selected preset when it still exists.
@@ -294,7 +543,99 @@ public sealed class PresetsViewModel : ObservableObject
             ? PresetItems.FirstOrDefault(item => string.Equals(item.Model.Name, previousName, StringComparison.OrdinalIgnoreCase))
             : null;
 
-        SelectedPresetItem = next ?? PresetItems.FirstOrDefault();
+        SetSelectionInternal(next ?? PresetItems.FirstOrDefault());
+        ClearDirty();
+        RaiseCommandStates();
+    }
+
+    /// <summary>Rebuilds the controller and mapping profile pickers without prompting.</summary>
+    public void RefreshTargetOptions()
+    {
+        var slots = _host.EmulationManager.Slots
+            .Select(slot => new SlotTargetOption(slot.SlotNumber))
+            .ToList();
+        if (!SlotOptions.SequenceEqual(slots))
+        {
+            SlotOptions.Clear();
+            foreach (var slot in slots)
+            {
+                SlotOptions.Add(slot);
+            }
+        }
+
+        var hostSlot = _host.SelectedSlot;
+        var slotOption = SlotOptions.FirstOrDefault(option => option.SlotNumber == hostSlot);
+        if (!ReferenceEquals(_selectedSlotOption, slotOption))
+        {
+            _selectedSlotOption = slotOption;
+            OnPropertyChanged(nameof(SelectedSlotOption));
+        }
+
+        var profileOptions = _host.MappingProfiles
+            .Select(profile => new MappingProfileOption(profile.ProfileId, profile.Name))
+            .ToList();
+        if (!MappingProfileOptions.SequenceEqual(profileOptions))
+        {
+            MappingProfileOptions.Clear();
+            foreach (var option in profileOptions)
+            {
+                MappingProfileOptions.Add(option);
+            }
+        }
+
+        var assignedProfile = _host.GetMappingProfileForSlot(hostSlot);
+        var profileOption = MappingProfileOptions.FirstOrDefault(option =>
+            string.Equals(option.ProfileId, assignedProfile.ProfileId, StringComparison.OrdinalIgnoreCase));
+        if (!ReferenceEquals(_selectedMappingProfileOption, profileOption))
+        {
+            _selectedMappingProfileOption = profileOption;
+            OnPropertyChanged(nameof(SelectedMappingProfileOption));
+        }
+
+        _lastObservedSlot = hostSlot;
+        NotifyTargetProperties();
+    }
+
+    /// <summary>
+    /// Reconciles the target pickers after a host-side slot or profile change. Never prompts
+    /// and preserves unsaved edits; when a slot change arrives outside a prompt and the
+    /// selected preset is clean, it adopts the slot's active preset.
+    /// </summary>
+    public void RefreshTargetsFromHost()
+    {
+        if (_isSwitchingTarget)
+        {
+            return;
+        }
+
+        var hostSlot = _host.SelectedSlot;
+        var slotChangedBefore = hostSlot != _lastObservedSlot;
+        RefreshTargetOptions();
+
+        if (slotChangedBefore && !_hasUnsavedChanges)
+        {
+            var slotPreset = _host.SelectedPreset;
+            if (slotPreset is not null)
+            {
+                var item = FindItem(slotPreset);
+                if (item is not null)
+                {
+                    SetSelectionInternal(item);
+                }
+            }
+        }
+
+        NotifyTargetProperties();
+        RaiseCommandStates();
+    }
+
+    private void NotifyTargetProperties()
+    {
+        OnPropertyChanged(nameof(SelectedSlotNumber));
+        OnPropertyChanged(nameof(SelectedSlotDisplay));
+        OnPropertyChanged(nameof(SelectedSlotPresetName));
+        OnPropertyChanged(nameof(TargetSummary));
+        RaiseCommandStates();
     }
 
     private void RefreshDetails()
@@ -372,6 +713,7 @@ public sealed class PresetsViewModel : ObservableObject
         OnPropertyChanged(nameof(HasOtherBindings));
         OnPropertyChanged(nameof(SelectedPresetSocd));
         OnPropertyChanged(nameof(CanAddButtonBinding));
+        OnPropertyChanged(nameof(TargetSummary));
     }
 
     private void AddPreset()
@@ -396,6 +738,7 @@ public sealed class PresetsViewModel : ObservableObject
             NewPresetName = string.Empty;
             RefreshFromHost(preset);
             NotifyPresetsChanged();
+            MarkDirty();
             _setStatus($"Preset '{name}' created. Add button bindings and save the presets file.");
         }
         catch (Exception exception)
@@ -421,6 +764,7 @@ public sealed class PresetsViewModel : ObservableObject
             _host.PresetManager.AddPreset(copy);
             RefreshFromHost(copy);
             NotifyPresetsChanged();
+            MarkDirty();
             _setStatus($"Preset '{source.Name}' duplicated as '{copy.Name}'.");
         }
         catch (Exception exception)
@@ -446,6 +790,7 @@ public sealed class PresetsViewModel : ObservableObject
 
             RefreshFromHost();
             NotifyPresetsChanged();
+            MarkDirty();
             _setStatus($"Preset '{item.Model.Name}' deleted. Save presets to persist the change.");
         }
         catch (Exception exception)
@@ -467,6 +812,7 @@ public sealed class PresetsViewModel : ObservableObject
             item.Model.Buttons.Add(binding);
             item.Refresh();
             RefreshDetails();
+            MarkDirty();
             _setStatus($"Bound {PresetFormatting.FormatButton(binding.Button)} to {PresetFormatting.FormatKey(binding.Key)} in '{item.Model.Name}'.");
         }
         catch (Exception exception)
@@ -488,6 +834,7 @@ public sealed class PresetsViewModel : ObservableObject
             {
                 item.Refresh();
                 RefreshDetails();
+                MarkDirty();
                 _setStatus($"Removed {binding.Description} from '{item.Model.Name}'.");
             }
         }
@@ -502,6 +849,7 @@ public sealed class PresetsViewModel : ObservableObject
         try
         {
             _host.SavePresets();
+            ClearDirty();
             _setStatus($"Presets saved to {PresetsFilePath}.");
         }
         catch (Exception exception)
@@ -512,6 +860,12 @@ public sealed class PresetsViewModel : ObservableObject
 
     private void ReloadPresets()
     {
+        if (_hasUnsavedChanges
+            && !_confirmDiscard("Discard unsaved changes before reloading presets from disk?"))
+        {
+            return;
+        }
+
         try
         {
             if (_host.ReloadPresets())
@@ -535,6 +889,221 @@ public sealed class PresetsViewModel : ObservableObject
         }
     }
 
+    private void AssignPresetToSlot()
+    {
+        if (SelectedPresetItem is not { } item)
+        {
+            return;
+        }
+
+        var slotNumber = _host.SelectedSlot;
+        try
+        {
+            if (!_host.SelectPresetForSlot(slotNumber, item.Model))
+            {
+                _setStatus($"Preset '{item.Model.Name}' could not be assigned to Controller {slotNumber}.", true);
+                return;
+            }
+
+            RefreshTargetOptions();
+            _setStatus($"Preset '{item.Model.Name}' assigned to Controller {slotNumber}.");
+        }
+        catch (Exception exception)
+        {
+            _setStatus($"Assigning the preset to the controller failed: {exception.Message}", true);
+        }
+    }
+
+    private void CopyPresetBindings()
+    {
+        if (SelectedPreset is not { } preset)
+        {
+            return;
+        }
+
+        try
+        {
+            _presetClipboardJson = PresetJsonSerializer.ToJson(preset);
+            OnPropertyChanged(nameof(HasClipboard));
+            RaiseCommandStates();
+            _setStatus($"Copied preset '{preset.Name}'.");
+        }
+        catch (Exception exception)
+        {
+            _setStatus($"Copying preset bindings failed: {exception.Message}", true);
+        }
+    }
+
+    private void PastePresetBindings()
+    {
+        if (_presetClipboardJson is null)
+        {
+            return;
+        }
+
+        Preset clipboard;
+        try
+        {
+            clipboard = PresetJsonSerializer.FromJson(_presetClipboardJson);
+        }
+        catch (Exception exception)
+        {
+            _setStatus($"Pasting preset bindings failed: {exception.Message}", true);
+            return;
+        }
+
+        if (SelectedPresetItem is { } item && !item.IsProtected)
+        {
+            if (_hasUnsavedChanges
+                && !_confirmDiscard($"Discard unsaved changes to preset '{item.Model.Name}' before pasting bindings?"))
+            {
+                return;
+            }
+
+            try
+            {
+                ApplyPresetContentInPlace(item.Model, clipboard);
+                item.Refresh();
+                RefreshDetails();
+                Circular.RefreshFromModel();
+                MarkDirty();
+                _setStatus($"Pasted bindings from '{clipboard.Name}' into preset '{item.Model.Name}'.");
+            }
+            catch (Exception exception)
+            {
+                _setStatus($"Pasting preset bindings failed: {exception.Message}", true);
+            }
+
+            return;
+        }
+
+        try
+        {
+            var name = string.IsNullOrWhiteSpace(clipboard.Name) ? "Pasted preset" : clipboard.Name.Trim();
+            if (_host.PresetManager.FindPreset(name) is not null)
+            {
+                name = MakeUniqueName($"{name} copy");
+            }
+
+            clipboard.Name = name;
+            _host.PresetManager.AddPreset(clipboard);
+            RefreshFromHost(clipboard);
+            NotifyPresetsChanged();
+            MarkDirty();
+            _setStatus($"Pasted preset '{clipboard.Name}' as a new custom preset.");
+        }
+        catch (Exception exception)
+        {
+            _setStatus($"Pasting preset bindings failed: {exception.Message}", true);
+        }
+    }
+
+    private static void ApplyPresetContentInPlace(Preset target, Preset source)
+    {
+        // Keep the target object identity and its name so references held by the
+        // Visual Mapper and slot presets remain valid after pasting.
+        target.SocdMode = source.SocdMode;
+        target.Buttons = new ObservableCollection<PresetButton>(source.Buttons);
+        target.Triggers = new ObservableCollection<PresetTrigger>(source.Triggers);
+        target.Axes = new ObservableCollection<PresetAxis>(source.Axes);
+        target.Dpads = new ObservableCollection<PresetDpad>(source.Dpads);
+        target.CustomFunctions = new ObservableCollection<PresetCustom>(source.CustomFunctions);
+        target.Chords = new ObservableCollection<PresetChord>(source.Chords);
+        target.Toggles = new ObservableCollection<PresetToggle>(source.Toggles);
+        target.Macros = new ObservableCollection<PresetMacro>(source.Macros);
+        target.CircularMotion = source.CircularMotion ?? new AnalogCircularMotionProfile();
+        target.FullRotations = new ObservableCollection<PresetFullRotation>(source.FullRotations);
+    }
+
+    private void CopyPresetToProfile()
+    {
+        if (SelectedPreset is not { } preset)
+        {
+            return;
+        }
+
+        if (FindSelectedMappingProfile() is not { } profile)
+        {
+            _setStatus("Select a mapping profile to copy the preset bindings to.", true);
+            return;
+        }
+
+        try
+        {
+            var clone = CloneProfile(profile);
+            var imported = PresetMappingAdapter.ApplyPresetToProfile(preset, clone);
+            var errors = clone.Validate();
+            if (errors.Count > 0)
+            {
+                _setStatus($"Copying preset bindings failed: {string.Join("; ", errors)}", true);
+                return;
+            }
+
+            PresetMappingAdapter.ApplyPresetToProfile(preset, profile);
+            _host.SaveMappingProfile(profile);
+            RefreshTargetOptions();
+            MappingProfileCopied?.Invoke(this, EventArgs.Empty);
+            _setStatus($"Copied {imported} binding(s) from preset '{preset.Name}' to mapping profile '{profile.Name}'.");
+        }
+        catch (Exception exception)
+        {
+            _setStatus($"Copying preset bindings to the mapping profile failed: {exception.Message}", true);
+        }
+    }
+
+    private void CopyProfileToPreset()
+    {
+        if (SelectedPresetItem is not { } item || item.IsProtected)
+        {
+            _setStatus("Select a custom preset before copying profile bindings.", true);
+            return;
+        }
+
+        if (FindSelectedMappingProfile() is not { } profile)
+        {
+            _setStatus("Select a mapping profile to copy bindings from.", true);
+            return;
+        }
+
+        if (_hasUnsavedChanges
+            && !_confirmDiscard($"Discard unsaved changes to preset '{item.Model.Name}' before copying bindings from mapping profile '{profile.Name}'?"))
+        {
+            return;
+        }
+
+        try
+        {
+            var count = PresetMappingAdapter.ApplyProfileToPreset(profile, item.Model);
+            item.Refresh();
+            RefreshDetails();
+            Circular.RefreshFromModel();
+            MarkDirty();
+            NotifyPresetsChanged();
+            _setStatus($"Copied {count} binding(s) from mapping profile '{profile.Name}' into preset '{item.Model.Name}'.");
+        }
+        catch (Exception exception)
+        {
+            _setStatus($"Copying profile bindings into the preset failed: {exception.Message}", true);
+        }
+    }
+
+    private MappingProfile? FindSelectedMappingProfile()
+    {
+        if (_selectedMappingProfileOption is not { } option)
+        {
+            return null;
+        }
+
+        return _host.MappingProfiles.FirstOrDefault(profile =>
+            string.Equals(profile.ProfileId, option.ProfileId, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static MappingProfile CloneProfile(MappingProfile profile)
+    {
+        var documentJson = MappingProfileStore.ToJson(new[] { profile });
+        return MappingProfileStore.FromJson(documentJson).Single();
+    }
+
     private string MakeUniqueName(string baseName)
     {
         var candidate = baseName;
@@ -552,5 +1121,10 @@ public sealed class PresetsViewModel : ObservableObject
         DeletePresetCommand.RaiseCanExecuteChanged();
         AddButtonBindingCommand.RaiseCanExecuteChanged();
         RemoveButtonBindingCommand.RaiseCanExecuteChanged();
+        AssignPresetToSlotCommand?.RaiseCanExecuteChanged();
+        CopyPresetBindingsCommand?.RaiseCanExecuteChanged();
+        PastePresetBindingsCommand?.RaiseCanExecuteChanged();
+        CopyPresetToProfileCommand?.RaiseCanExecuteChanged();
+        CopyProfileToPresetCommand?.RaiseCanExecuteChanged();
     }
 }

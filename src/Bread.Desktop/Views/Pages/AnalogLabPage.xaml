@@ -379,7 +379,7 @@
                 <ui:Card Padding="16" Margin="0,0,0,12">
                     <StackPanel>
                         <StackPanel Orientation="Horizontal">
-                            <ui:SymbolIcon Symbol="MousePointer24"
+                            <ui:SymbolIcon Symbol="Cursor24"
                                            FontSize="18"
                                            Margin="0,0,8,0"
                                            VerticalAlignment="Center"

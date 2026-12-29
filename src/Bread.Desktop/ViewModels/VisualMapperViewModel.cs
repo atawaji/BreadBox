@@ -1,11 +1,15 @@
 namespace Bread.Desktop.ViewModels;
 
 using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.IO;
 using Bread.Application;
 using Bread.Core.Common;
 using Bread.Core.Domain;
 using Bread.Core.Input;
+using Bread.Core.Preset;
 using Bread.Desktop.Commands;
+using Bread.Desktop.Visualization;
 
 /// <summary>Which stick axis a mapper click targets when a stick control is selected.</summary>
 public enum StickAxisTarget
@@ -14,46 +18,128 @@ public enum StickAxisTarget
     Y,
 }
 
+/// <summary>Filter applied to the binding list below the visual models.</summary>
+public enum BindingFilterMode
+{
+    All,
+    Assigned,
+    Unassigned,
+}
+
+/// <summary>Selectable controller slot shown in the mapper target selector.</summary>
+public sealed record SlotTargetOption(uint SlotNumber)
+{
+    public string DisplayName => $"Controller {SlotNumber}";
+}
+
+/// <summary>Selectable mapping profile shown in the mapper target selector.</summary>
+public sealed record MappingProfileOption(string ProfileId, string Name)
+{
+    public string DisplayName => string.IsNullOrWhiteSpace(Name) ? ProfileId : Name;
+}
+
+/// <summary>Selectable physical mouse for live highlighting and mapping identity.</summary>
+public sealed record MouseDeviceOption(string DeviceId, string DeviceKey, string DisplayName, bool IsAny);
+
+/// <summary>A mesh file that can be assigned to a mouse control in the correction UI.</summary>
+public sealed record ModelPartOption(string FileName)
+{
+    public string DisplayLabel => string.IsNullOrEmpty(FileName) ? "(none)" : FileName;
+}
+
+/// <summary>A searchable binding-list filter entry.</summary>
+public sealed record BindingFilterOption(string Label, BindingFilterMode Mode);
+
 /// <summary>
-/// View model for the visual keyboard/mapper workspace.
-/// Drives the real 3D keyboard and controller models side by side, exposes per-key and
-/// per-control visual states (hover, selected, pressed, mapped), and implements the
-/// click-to-map workflow in both directions.
+/// View model for the three-model visual mapper workspace (keyboard, mouse and controller).
+/// Drives the real 3D models, exposes per-control visual states, live mouse movement feedback,
+/// the click-to-map workflow in all directions, layout correction, undo/redo and binding tools.
 /// </summary>
 public sealed class VisualMapperViewModel : ObservableObject, IDisposable
 {
+    private const int MaxUndoDepth = 100;
+
     private readonly BreadHost _host;
     private readonly StatusReporter _setStatus;
     private readonly InputStateStore _inputStateStore;
     private readonly VisualLayoutRegistry _layoutRegistry;
-    private readonly MappingProfile _profile;
-    private readonly MappingEditorState _editor;
+    private readonly PresetCircularMotionViewModel _circular;
+    private readonly Func<string, bool> _confirmDiscard;
+
+    private MappingProfile _profile;
+    private MappingEditorState _editor;
 
     private readonly ObservableCollection<VisualKeyState> _keyStates = new();
     private readonly ObservableCollection<VisualControlState> _controlStates = new();
+    private readonly ObservableCollection<VisualMouseState> _mouseStates = new();
+    private readonly ObservableCollection<VisualMouseState> _visibleMouseControls = new();
+    private readonly ObservableCollection<MouseLayoutRowViewModel> _mouseLayoutRows = new();
+    private readonly ObservableCollection<BindingRowViewModel> _bindingRows = new();
+    private readonly ObservableCollection<string> _conflictPreview = new();
     private readonly Dictionary<InputKey, VisualKeyState> _keysByInputKey = new();
     private readonly Dictionary<string, VisualControlState> _controlsById = new();
+    private readonly Dictionary<string, VisualMouseState> _mouseByControlId = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<VisualKeyState> _extraKeyStates = new();
+    private readonly List<InputMapping> _clipboard = new();
+    private readonly Stack<ProfileSnapshot> _undoStack = new();
+    private readonly Stack<ProfileSnapshot> _redoStack = new();
+    private readonly List<ModelPartOption> _partFileOptions = new();
 
     private VisualKeyState? _selectedKey;
     private VisualControlState? _selectedControl;
+    private VisualMouseState? _selectedMouseControl;
     private string _searchText = string.Empty;
     private string _statusMessage = "Ready.";
     private bool _isDetecting;
     private string _detectPrompt = "Select a control to begin mapping.";
     private StickAxisTarget _selectedStickAxis = StickAxisTarget.X;
+    private bool _showAllMouseControls;
+    private int _mouseLayoutRevision;
+    private string _savedSignature = string.Empty;
+    private ProfileDiscardState? _discardState;
+    private bool _disposed;
+
+    // Mouse device selection
+    private MouseDeviceOption? _selectedMouseOption;
+    private string _selectedMouseDeviceId = MouseControls.DeviceId;
+    private bool _suppressDeviceStatus;
+
+    // Live mouse movement feedback
+    private int _lastMouseDeltaX;
+    private int _lastMouseDeltaY;
+    private double _mouseVectorX;
+    private double _mouseVectorY;
+    private bool _isMouseMoving;
+    private CancellationTokenSource? _movementCts;
+
+    // Targets
+    private bool _isSwitchingTarget;
+    private SlotTargetOption? _selectedSlotOption;
+    private MappingProfileOption? _selectedMappingProfileOption;
+
+    // Binding list
+    private BindingFilterMode _bindingFilter = BindingFilterMode.All;
+    private string _bindingSearchText = string.Empty;
+    private BindingRowViewModel? _selectedBindingRow;
+    private bool _suppressBindingSelection;
 
     public VisualMapperViewModel(
         BreadHost host,
         StatusReporter setStatus,
         InputStateStore inputStateStore,
         VisualLayoutRegistry layoutRegistry,
-        MappingProfile profile)
+        MappingProfile profile,
+        PresetCircularMotionViewModel? circular = null,
+        Func<string, bool>? confirmDiscard = null)
     {
         _host = host ?? throw new ArgumentNullException(nameof(host));
         _setStatus = setStatus ?? throw new ArgumentNullException(nameof(setStatus));
         _inputStateStore = inputStateStore ?? throw new ArgumentNullException(nameof(inputStateStore));
         _layoutRegistry = layoutRegistry ?? throw new ArgumentNullException(nameof(layoutRegistry));
         _profile = profile ?? throw new ArgumentNullException(nameof(profile));
+        _confirmDiscard = confirmDiscard ?? (_ => true);
+        _circular = circular ?? new PresetCircularMotionViewModel(host);
+        _circular.PresetSelectionChanged += OnCircularPresetSelectionChanged;
 
         _editor = new MappingEditorState(_profile, _layoutRegistry);
 
@@ -63,32 +149,137 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         _layoutRegistry.Register(XboxControllerLayout.Create());
         _layoutRegistry.Register(DualSenseControllerLayout.Create());
 
-        var initialKeyboardLayout = _layoutRegistry.GetKeyboardLayout(profile.KeyboardLayoutId)
-            ?? _layoutRegistry.GetKeyboardLayout(AnsiKeyboardLayout.LayoutId)!;
-        SelectedKeyboardLayout = initialKeyboardLayout;
-        var initialControllerLayout = _layoutRegistry.GetControllerLayout(profile.ControllerVisualLayoutId)
-            ?? _layoutRegistry.GetControllerLayout(XboxControllerLayout.LayoutId)!;
-        SelectedControllerLayout = initialControllerLayout;
-        StatusMessage = "Ready.";
+        InitializeMouseStates();
+        InitializePartFileOptions();
 
-        // Subscribe to live input
-        _host.InputManager.InputActivity += OnInputActivity;
-        _inputStateStore.StateChanged += OnInputStateChanged;
+        _selectedKeyboardLayout = _layoutRegistry.GetKeyboardLayout(_profile.KeyboardLayoutId)
+            ?? _layoutRegistry.GetKeyboardLayout(AnsiKeyboardLayout.LayoutId)!;
+        _selectedControllerLayout = _layoutRegistry.GetControllerLayout(_profile.ControllerVisualLayoutId)
+            ?? _layoutRegistry.GetControllerLayout(XboxControllerLayout.LayoutId)!;
 
         // Commands
         SelectKeyCommand = new RelayCommand<InputKey>(key => SelectKey(key));
         SelectControlCommand = new RelayCommand<string>(id => SelectControl(id));
+        SelectMouseControlCommand = new RelayCommand<string>(id => SelectMouseControl(id));
         DetectInputCommand = new RelayCommand(() => StartDetect(), () => !_isDetecting);
         CancelCommand = new RelayCommand(CancelMapping);
         ClearMappingCommand = new RelayCommand<InputKey>(key => ClearKeyMapping(key),
             key => _selectedKey is not null);
         ClearSelectedMappingCommand = new RelayCommand(() => ClearSelectedMapping(),
-            () => _selectedKey is not null || _selectedControl is not null);
-        ClearAllMappingsCommand = new RelayCommand(ClearAllMappings, () => _profile.Mappings.Count > 0);
+            () => _selectedKey is not null || _selectedControl is not null || _selectedMouseControl is not null);
+        ClearSelectedMappingWithConfirmCommand = new RelayCommand(ClearSelectedMappingWithConfirm,
+            () => _selectedKey is not null || _selectedControl is not null || _selectedMouseControl is not null);
+        ClearAllMappingsCommand = new RelayCommand(() => ClearAllMappings(recordUndo: true), () => _profile.Mappings.Count > 0);
+        ClearAllMappingsWithConfirmCommand = new RelayCommand(ClearAllMappingsWithConfirm, () => _profile.Mappings.Count > 0);
         SaveProfileCommand = new RelayCommand(SaveProfile);
         StartKeyboardToGamepadCommand = new RelayCommand(() => StartMapping(MappingDirection.KeyboardToGamepad));
         StartGamepadToKeyboardCommand = new RelayCommand(() => StartMapping(MappingDirection.GamepadToKeyboard));
+        StartMouseToGamepadCommand = new RelayCommand(() => StartMapping(MappingDirection.MouseToGamepad));
+        ApplyPresetBindingsCommand = new RelayCommand(ApplyPresetBindings);
+        UndoCommand = new RelayCommand(Undo, () => _undoStack.Count > 0);
+        RedoCommand = new RelayCommand(Redo, () => _redoStack.Count > 0);
+        CopyBindingsCommand = new RelayCommand(CopyBindings);
+        PasteBindingsCommand = new RelayCommand(PasteBindings, () => _clipboard.Count > 0);
+        ResetMouseLayoutCommand = new RelayCommand(ResetMouseLayout);
+        SelectBindingRowCommand = new RelayCommand<BindingRowViewModel>(row => SelectBindingRow(row));
+
+        // Subscribe to live input
+        _host.InputManager.InputActivity += OnInputActivity;
+        _host.InputManager.InputDeviceChanged += OnInputDeviceChanged;
+        _host.MouseMovementObserved += OnMouseMovementObserved;
+        _host.PropertyChanged += OnHostPropertyChanged;
+        _inputStateStore.StateChanged += OnInputStateChanged;
+
+        // Collections feeding the views
+        FillMouseDevices(suppressStatus: true);
+        RebuildKeyboardKeys();
+        RebuildControllerControls();
+        ApplyHiddenMouseStatesFromProfile();
+        RebuildVisibleMouseControls();
+        BuildMouseLayoutRows();
+        RefreshTargetOptions();
+        RefreshAfterProfileMutation(rebuildLayoutRows: false);
+        RefreshCircularPresets();
+        _savedSignature = ComputeProfileSignature();
+        _discardState = CaptureDiscardState();
+        OnPropertyChanged(nameof(HasUnsavedChanges));
+        OnPropertyChanged(nameof(SelectedPresetName));
+        OnPropertyChanged(nameof(TargetSummary));
+        StatusMessage = "Ready.";
     }
+
+    /// <summary>
+    /// Shared circular-motion and full-rotation editor for the selected preset. In the running
+    /// application this is the same instance as <see cref="PresetsViewModel.Circular"/>.
+    /// </summary>
+    public PresetCircularMotionViewModel Circular => _circular;
+
+    public ObservableCollection<Preset> CircularPresets { get; } = new();
+
+    /// <summary>Raised after the mapper saves and synchronises preset bindings.</summary>
+    public event EventHandler? PresetsChanged;
+
+    /// <summary>
+    /// Preset being edited by the circular-motion panel in the Visual Mapper. This is the same
+    /// canonical <see cref="Preset"/> instance stored by the host, so edits persist and appear
+    /// in the Presets tab editor too.
+    /// </summary>
+    public Preset? SelectedCircularPreset
+    {
+        get => _circular.Preset;
+        set
+        {
+            if (value is null || ReferenceEquals(_circular.Preset, value))
+            {
+                return;
+            }
+
+            _circular.Attach(value);
+            OnPropertyChanged();
+            if (_host.Presets.Any(preset => ReferenceEquals(preset, value)))
+            {
+                _host.SelectPresetForSlot(_host.SelectedSlot, value);
+            }
+
+            OnPropertyChanged(nameof(SelectedPresetName));
+            OnPropertyChanged(nameof(TargetSummary));
+        }
+    }
+
+    /// <summary>
+    /// Rebuilds the circular-motion preset selector from the host's presets while keeping the
+    /// current selection (or rematching it by name after a reload).
+    /// </summary>
+    public void RefreshCircularPresets()
+    {
+        var current = _circular.Preset;
+        var presets = _host.Presets;
+        Preset? selected = current is not null
+            ? presets.FirstOrDefault(preset => ReferenceEquals(preset, current))
+                ?? presets.FirstOrDefault(preset => string.Equals(preset.Name, current.Name, StringComparison.OrdinalIgnoreCase))
+            : null;
+        selected ??= presets.FirstOrDefault();
+
+        if (CircularPresets.Count != presets.Count
+            || presets.Where((preset, index) => !ReferenceEquals(CircularPresets[index], preset)).Any())
+        {
+            CircularPresets.Clear();
+            foreach (var preset in presets)
+            {
+                CircularPresets.Add(preset);
+            }
+        }
+
+        if (selected is not null && !ReferenceEquals(_circular.Preset, selected))
+        {
+            _circular.Attach(selected);
+        }
+
+        OnPropertyChanged(nameof(SelectedCircularPreset));
+    }
+
+    private void OnCircularPresetSelectionChanged(object? sender, EventArgs e) =>
+        OnPropertyChanged(nameof(SelectedCircularPreset));
 
     // Layouts
     private KeyboardLayoutDefinition? _selectedKeyboardLayout;
@@ -102,10 +293,19 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
                 return;
             }
 
+            if (_disposed)
+            {
+                return;
+            }
+
+            var before = CaptureSnapshot();
             if (SetProperty(ref _selectedKeyboardLayout, value))
             {
                 _profile.KeyboardLayoutId = value.LayoutId;
                 RebuildKeyboardKeys();
+                RebuildBindingRows();
+                RecordUndo(before);
+                MarkProfileChanged();
                 StatusMessage = $"Keyboard layout: {value.DisplayName}";
             }
         }
@@ -122,10 +322,19 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
                 return;
             }
 
+            if (_disposed)
+            {
+                return;
+            }
+
+            var before = CaptureSnapshot();
             if (SetProperty(ref _selectedControllerLayout, value))
             {
                 _profile.ControllerVisualLayoutId = value.LayoutId;
                 RebuildControllerControls();
+                RebuildBindingRows();
+                RecordUndo(before);
+                MarkProfileChanged();
                 StatusMessage = $"Controller layout: {value.DisplayName}";
             }
         }
@@ -137,9 +346,114 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
     public IReadOnlyList<ControllerLayoutDefinition> ControllerLayouts =>
         _layoutRegistry.ControllerLayouts;
 
+    /// <summary>Compact label for the bundled keyboard model (no numpad on the 3D model).</summary>
+    public string CurrentKeyboardModelLabel => SelectedKeyboardLayout is null
+        ? "Compact keyboard model (no numpad)"
+        : $"Compact keyboard model · {SelectedKeyboardLayout.DisplayName} (no numpad)";
+
+    // Source model visibility: the controller model is always shown; the keyboard/mouse switch
+    // picks which source model sits beside it on narrow windows, and wide windows show all
+    // three models at once.
+    private bool _isWideLayout;
+    private bool _showMouseSourceModel;
+
+    public bool IsWideLayout => _isWideLayout;
+
+    public bool ShowKeyboardSourceSwitch => !_isWideLayout;
+
+    public bool ShowKeyboardModel => _isWideLayout || !_showMouseSourceModel;
+
+    public bool ShowMouseModel => _isWideLayout || _showMouseSourceModel;
+
+    public bool IsKeyboardSourceModelSelected
+    {
+        get => !_showMouseSourceModel;
+        set
+        {
+            if (value)
+            {
+                SetSourceModel(showMouse: false);
+            }
+        }
+    }
+
+    public bool IsMouseSourceModelSelected
+    {
+        get => _showMouseSourceModel;
+        set
+        {
+            if (value)
+            {
+                SetSourceModel(showMouse: true);
+            }
+        }
+    }
+
+    private void SetSourceModel(bool showMouse)
+    {
+        if (_showMouseSourceModel == showMouse)
+        {
+            return;
+        }
+
+        _showMouseSourceModel = showMouse;
+        OnPropertyChanged(nameof(IsKeyboardSourceModelSelected));
+        OnPropertyChanged(nameof(IsMouseSourceModelSelected));
+        OnPropertyChanged(nameof(ShowKeyboardModel));
+        OnPropertyChanged(nameof(ShowMouseModel));
+    }
+
+    /// <summary>Called by the page when its available width crosses the three-model threshold.</summary>
+    public void SetWideLayout(bool wide)
+    {
+        if (_isWideLayout == wide)
+        {
+            return;
+        }
+
+        _isWideLayout = wide;
+        OnPropertyChanged(nameof(IsWideLayout));
+        OnPropertyChanged(nameof(ShowKeyboardSourceSwitch));
+        OnPropertyChanged(nameof(ShowKeyboardModel));
+        OnPropertyChanged(nameof(ShowMouseModel));
+    }
+
     // Visual states
     public ObservableCollection<VisualKeyState> KeyStates => _keyStates;
     public ObservableCollection<VisualControlState> ControlStates => _controlStates;
+    public ObservableCollection<VisualMouseState> MouseStates => _mouseStates;
+
+    /// <summary>Mouse controls currently represented on screen; unavailable/hidden controls are excluded.</summary>
+    public ObservableCollection<VisualMouseState> VisibleMouseControls => _visibleMouseControls;
+
+    public ObservableCollection<MouseLayoutRowViewModel> MouseLayoutRows => _mouseLayoutRows;
+
+    public IReadOnlyList<ModelPartOption> PartFileOptions => _partFileOptions;
+
+    public bool ShowAllMouseControls
+    {
+        get => _showAllMouseControls;
+        set
+        {
+            if (SetProperty(ref _showAllMouseControls, value))
+            {
+                foreach (var state in _mouseStates)
+                {
+                    state.SetShowAll(value);
+                }
+
+                RebuildVisibleMouseControls();
+            }
+        }
+    }
+
+    public MouseLayoutProfile MouseLayout => _profile.MouseLayout;
+
+    public int MouseLayoutRevision
+    {
+        get => _mouseLayoutRevision;
+        private set => SetProperty(ref _mouseLayoutRevision, value);
+    }
 
     // Selection
     public VisualKeyState? SelectedKey
@@ -151,6 +465,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
             {
                 ClearMappingCommand?.RaiseCanExecuteChanged();
                 ClearSelectedMappingCommand?.RaiseCanExecuteChanged();
+                ClearSelectedMappingWithConfirmCommand?.RaiseCanExecuteChanged();
                 UpdateMappingHighlights();
                 OnPropertyChanged(nameof(SelectionSummary));
             }
@@ -165,6 +480,22 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
             if (SetProperty(ref _selectedControl, value))
             {
                 ClearSelectedMappingCommand?.RaiseCanExecuteChanged();
+                ClearSelectedMappingWithConfirmCommand?.RaiseCanExecuteChanged();
+                UpdateMappingHighlights();
+                OnPropertyChanged(nameof(SelectionSummary));
+            }
+        }
+    }
+
+    public VisualMouseState? SelectedMouseControl
+    {
+        get => _selectedMouseControl;
+        set
+        {
+            if (SetProperty(ref _selectedMouseControl, value))
+            {
+                ClearSelectedMappingCommand?.RaiseCanExecuteChanged();
+                ClearSelectedMappingWithConfirmCommand?.RaiseCanExecuteChanged();
                 UpdateMappingHighlights();
                 OnPropertyChanged(nameof(SelectionSummary));
             }
@@ -186,6 +517,11 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
                 return _selectedControl.Definition.ControlType == ControllerControlType.Stick
                     ? $"Controller control: {_selectedControl.Label} ({GetSelectedAxisLabel(_selectedControl.Definition)})"
                     : $"Controller control: {_selectedControl.Label}";
+            }
+
+            if (_selectedMouseControl is not null)
+            {
+                return $"Mouse control: {_selectedMouseControl.Label}";
             }
 
             return "Nothing selected - click a key or controller control to inspect it.";
@@ -254,17 +590,341 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         ? "1 mapping"
         : $"{_profile.Mappings.Count} mappings";
 
+    // Targets
+    public ObservableCollection<SlotTargetOption> SlotOptions { get; } = new();
+    public ObservableCollection<MappingProfileOption> MappingProfileOptions { get; } = new();
+
+    public SlotTargetOption? SelectedSlotOption
+    {
+        get => _selectedSlotOption;
+        set
+        {
+            if (value is null || ReferenceEquals(_selectedSlotOption, value) || _isSwitchingTarget)
+            {
+                return;
+            }
+
+            if (value.SlotNumber == (_selectedSlotOption?.SlotNumber ?? _host.SelectedSlot))
+            {
+                return;
+            }
+
+            if (HasUnsavedChanges)
+            {
+                if (!_confirmDiscard($"Discard unsaved changes to mapping profile '{_profile.Name}' before switching controller?"))
+                {
+                    OnPropertyChanged();
+                    return;
+                }
+
+                DiscardUnsavedEdits();
+            }
+
+            var previous = _selectedSlotOption;
+            _isSwitchingTarget = true;
+            bool switched;
+            try
+            {
+                switched = _host.SetSelectedSlot(value.SlotNumber);
+            }
+            finally
+            {
+                _isSwitchingTarget = false;
+            }
+
+            if (!switched)
+            {
+                _selectedSlotOption = previous;
+                OnPropertyChanged();
+                return;
+            }
+
+            _selectedSlotOption = value;
+            OnPropertyChanged();
+            AdoptHostActiveProfileIfNeeded();
+            RefreshTargetOptions();
+            StatusMessage = $"Editing Controller {value.SlotNumber} · {_profile.Name}.";
+        }
+    }
+
+    public MappingProfileOption? SelectedMappingProfileOption
+    {
+        get => _selectedMappingProfileOption;
+        set
+        {
+            if (value is null || ReferenceEquals(_selectedMappingProfileOption, value) || _isSwitchingTarget)
+            {
+                return;
+            }
+
+            if (string.Equals(value.ProfileId, _profile.ProfileId, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            if (HasUnsavedChanges)
+            {
+                if (!_confirmDiscard($"Discard unsaved changes to mapping profile '{_profile.Name}' before switching profile?"))
+                {
+                    OnPropertyChanged();
+                    return;
+                }
+
+                DiscardUnsavedEdits();
+            }
+
+            var previous = _selectedMappingProfileOption;
+            _isSwitchingTarget = true;
+            bool assigned;
+            try
+            {
+                assigned = _host.AssignMappingProfileToSlot(_host.SelectedSlot, value.ProfileId);
+            }
+            finally
+            {
+                _isSwitchingTarget = false;
+            }
+
+            if (!assigned)
+            {
+                _selectedMappingProfileOption = previous;
+                OnPropertyChanged();
+                return;
+            }
+
+            AdoptHostActiveProfileIfNeeded();
+            RefreshTargetOptions();
+            StatusMessage = $"Mapping profile: {_profile.Name}.";
+        }
+    }
+
+    public string SelectedSlotDisplay => $"Controller {(int)(_selectedSlotOption?.SlotNumber ?? _host.SelectedSlot)}";
+
+    public string SelectedPresetName => _host.SelectedPreset?.Name ?? "(none)";
+
+    public string TargetSummary =>
+        $"Editing Controller {(int)(_selectedSlotOption?.SlotNumber ?? _host.SelectedSlot)} · profile '{_profile.Name}' · preset '{SelectedPresetName}'";
+
+    // Mouse devices and live feedback
+    public ObservableCollection<MouseDeviceOption> MouseDeviceOptions { get; } = new();
+
+    public MouseDeviceOption? SelectedMouseOption
+    {
+        get => _selectedMouseOption;
+        set
+        {
+            if (value is null || _selectedMouseOption is not null
+                && string.Equals(_selectedMouseOption.DeviceId, value.DeviceId, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            _selectedMouseOption = value;
+            _selectedMouseDeviceId = value.DeviceId;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(SelectedMouseDeviceId));
+            OnPropertyChanged(nameof(SelectedMouseDeviceLabel));
+            OnPropertyChanged(nameof(IsAnyMouseSelected));
+            ResetMouseLiveStates();
+            if (!_suppressDeviceStatus)
+            {
+                StatusMessage = $"Mouse device: {value.DisplayName}";
+            }
+        }
+    }
+
+    public string SelectedMouseDeviceId => _selectedMouseDeviceId;
+
+    public string SelectedMouseDeviceLabel => _selectedMouseOption?.DisplayName ?? "Any mouse";
+
+    public bool IsAnyMouseSelected => _selectedMouseOption?.IsAny ?? true;
+
+    public int LastMouseDeltaX
+    {
+        get => _lastMouseDeltaX;
+        private set
+        {
+            if (SetProperty(ref _lastMouseDeltaX, value))
+            {
+                OnPropertyChanged(nameof(MouseVectorReadout));
+            }
+        }
+    }
+
+    public int LastMouseDeltaY
+    {
+        get => _lastMouseDeltaY;
+        private set
+        {
+            if (SetProperty(ref _lastMouseDeltaY, value))
+            {
+                OnPropertyChanged(nameof(MouseVectorReadout));
+            }
+        }
+    }
+
+    public double MouseVectorX
+    {
+        get => _mouseVectorX;
+        private set
+        {
+            if (SetProperty(ref _mouseVectorX, value))
+            {
+                OnPropertyChanged(nameof(MouseVectorEndX));
+                OnPropertyChanged(nameof(MouseVectorReadout));
+            }
+        }
+    }
+
+    public double MouseVectorY
+    {
+        get => _mouseVectorY;
+        private set
+        {
+            if (SetProperty(ref _mouseVectorY, value))
+            {
+                OnPropertyChanged(nameof(MouseVectorEndY));
+                OnPropertyChanged(nameof(MouseVectorReadout));
+            }
+        }
+    }
+
+    public double MouseVectorEndX => 80.0 + (MouseVectorX * 58.0);
+    public double MouseVectorEndY => 80.0 + (MouseVectorY * 58.0);
+
+    public bool IsMouseMoving
+    {
+        get => _isMouseMoving;
+        private set => SetProperty(ref _isMouseMoving, value);
+    }
+
+    public string MouseDirectionLabel
+    {
+        get
+        {
+            var dx = MouseVectorX;
+            var dy = MouseVectorY;
+            if (Math.Abs(dx) < 0.05 && Math.Abs(dy) < 0.05)
+            {
+                return "Idle";
+            }
+
+            if (Math.Abs(dx) < 0.2)
+            {
+                return dy < 0 ? "Up" : "Down";
+            }
+
+            if (Math.Abs(dy) < 0.2)
+            {
+                return dx < 0 ? "Left" : "Right";
+            }
+
+            return (dy < 0 ? "Up" : "Down") + (dx < 0 ? "-Left" : "-Right");
+        }
+    }
+
+    public string MouseVectorReadout =>
+        $"{LastMouseDeltaX:+#;-#;0}, {LastMouseDeltaY:+#;-#;0} · {MouseDirectionLabel}";
+
+    // Undo / redo and dirty state
+    public bool HasUnsavedChanges => !string.Equals(ComputeProfileSignature(), _savedSignature, StringComparison.Ordinal);
+
+    public bool CanUndo => _undoStack.Count > 0;
+    public bool CanRedo => _redoStack.Count > 0;
+
+    // Conflicts
+    public ObservableCollection<string> ConflictPreview => _conflictPreview;
+    public bool HasConflicts => _conflictPreview.Count > 0;
+    public string ConflictSummary => _conflictPreview.Count == 0
+        ? "No conflicts"
+        : _conflictPreview.Count == 1 ? "1 conflict" : $"{_conflictPreview.Count} conflicts";
+
+    // Binding list
+    public ObservableCollection<BindingRowViewModel> BindingRows => _bindingRows;
+    public IReadOnlyList<BindingFilterOption> BindingFilterOptions { get; } = new[]
+    {
+        new BindingFilterOption("All", BindingFilterMode.All),
+        new BindingFilterOption("Assigned", BindingFilterMode.Assigned),
+        new BindingFilterOption("Unassigned", BindingFilterMode.Unassigned),
+    };
+
+    public BindingFilterMode BindingFilter
+    {
+        get => _bindingFilter;
+        set
+        {
+            if (SetProperty(ref _bindingFilter, value))
+            {
+                OnPropertyChanged(nameof(BindingFilterIndex));
+                RebuildBindingRows();
+            }
+        }
+    }
+
+    public int BindingFilterIndex
+    {
+        get => (int)_bindingFilter;
+        set => BindingFilter = (BindingFilterMode)Math.Clamp(value, 0, 2);
+    }
+
+    public string BindingSearchText
+    {
+        get => _bindingSearchText;
+        set
+        {
+            if (SetProperty(ref _bindingSearchText, value))
+            {
+                RebuildBindingRows();
+            }
+        }
+    }
+
+    public BindingRowViewModel? SelectedBindingRow
+    {
+        get => _selectedBindingRow;
+        set
+        {
+            if (SetProperty(ref _selectedBindingRow, value))
+            {
+                foreach (var row in _bindingRows)
+                {
+                    row.IsSelected = ReferenceEquals(row, value);
+                }
+
+                if (!_suppressBindingSelection && value is not null)
+                {
+                    SelectBindingRow(value);
+                }
+            }
+        }
+    }
+
+    public string BindingRowCountText => _bindingRows.Count == 1 ? "1 row" : $"{_bindingRows.Count} rows";
+
+    public bool CanPaste => _clipboard.Count > 0;
+
     // Commands
     public RelayCommand<InputKey> SelectKeyCommand { get; }
     public RelayCommand<string> SelectControlCommand { get; }
+    public RelayCommand<string> SelectMouseControlCommand { get; }
     public RelayCommand DetectInputCommand { get; }
     public RelayCommand CancelCommand { get; }
     public RelayCommand<InputKey> ClearMappingCommand { get; }
     public RelayCommand ClearSelectedMappingCommand { get; }
+    public RelayCommand ClearSelectedMappingWithConfirmCommand { get; }
     public RelayCommand ClearAllMappingsCommand { get; }
+    public RelayCommand ClearAllMappingsWithConfirmCommand { get; }
     public RelayCommand SaveProfileCommand { get; }
     public RelayCommand StartKeyboardToGamepadCommand { get; }
     public RelayCommand StartGamepadToKeyboardCommand { get; }
+    public RelayCommand StartMouseToGamepadCommand { get; }
+    public RelayCommand ApplyPresetBindingsCommand { get; }
+    public RelayCommand UndoCommand { get; }
+    public RelayCommand RedoCommand { get; }
+    public RelayCommand CopyBindingsCommand { get; }
+    public RelayCommand PasteBindingsCommand { get; }
+    public RelayCommand ResetMouseLayoutCommand { get; }
+    public RelayCommand<BindingRowViewModel> SelectBindingRowCommand { get; }
 
     // Layout selection
     public void SelectKeyboardLayout(KeyboardLayoutDefinition layout)
@@ -282,7 +942,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
     // Key selection (click-to-map source or target)
     public void SelectKey(InputKey key)
     {
-        if (!_keysByInputKey.TryGetValue(key, out var keyState))
+        if (!TryGetKeyState(key, out var keyState))
         {
             return;
         }
@@ -296,6 +956,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
             }
 
             SelectedControl = null;
+            SelectedMouseControl = null;
             SelectedKey = keyState;
             var physicalId = keyState.Definition.ToPhysicalInputId("keyboard");
             var result = _editor.SelectSource(physicalId);
@@ -320,13 +981,16 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
                 return;
             }
 
+            var before = CaptureSnapshot();
             SelectedControl = null;
+            SelectedMouseControl = null;
             SelectedKey = keyState;
             var targetPhysicalId = keyState.Definition.ToPhysicalInputId("keyboard");
             var targetAction = new TargetAction(TargetActionType.KeyboardKey, (uint)key, keyState.Label);
             var result = _editor.SelectTarget(targetPhysicalId, targetAction);
             if (result.IsValid)
             {
+                RecordUndo(before);
                 FinishMapping($"Mapped: {DescribeSource(source)} → {keyState.Label}");
             }
             else
@@ -339,6 +1003,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
 
         // Idle mode - just select for inspection
         SelectedControl = null;
+        SelectedMouseControl = null;
         SelectedKey = keyState;
         StatusMessage = $"Selected: {keyState.Label}";
         UpdateMappingHighlights();
@@ -356,11 +1021,14 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         {
             if (_editor.PendingDirection != MappingDirection.GamepadToKeyboard)
             {
-                StatusMessage = "Select a keyboard key as the source.";
+                StatusMessage = _editor.PendingDirection == MappingDirection.MouseToGamepad
+                    ? "Select a mouse control as the source."
+                    : "Select a keyboard key as the source.";
                 return;
             }
 
             SelectedKey = null;
+            SelectedMouseControl = null;
             SelectedControl = controlState;
             var physicalId = controlState.Definition.ToButtonInputId(
                 "controller",
@@ -381,38 +1049,27 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
 
         if (_editor.Mode == MappingEditorMode.SelectingTarget && _editor.SelectedSource is { } source)
         {
+            if (_editor.PendingDirection == MappingDirection.MouseToGamepad)
+            {
+                CompleteMouseTarget(source, controlState);
+                return;
+            }
+
             if (_editor.PendingDirection != MappingDirection.KeyboardToGamepad)
             {
                 StatusMessage = "Choose a keyboard key as the target.";
                 return;
             }
 
+            var before = CaptureSnapshot();
             SelectedKey = null;
+            SelectedMouseControl = null;
             SelectedControl = controlState;
-            var isStick = controlState.Definition.ControlType == ControllerControlType.Stick;
-            var axisControl = ResolveSelectedAxis(controlState.Definition);
-            var targetControlId = isStick && axisControl is not null
-                ? ComputeControlCode(axisControl.ControlId)
-                : ComputeControlCode(controlId);
-            var targetLabel = isStick && axisControl is not null
-                ? axisControl.DisplayLabel
-                : controlState.Label;
-            var targetSemanticId = isStick && axisControl is not null
-                ? axisControl.SemanticId
-                : controlState.SemanticId;
-            var targetPhysicalId = controlState.Definition.ToButtonInputId(
-                "controller",
-                unchecked((int)targetControlId));
-            var targetAction = new TargetAction(
-                GetTargetActionType(controlState.Definition),
-                targetControlId,
-                targetLabel)
-            {
-                SemanticId = targetSemanticId,
-            };
+            var (targetPhysicalId, targetAction) = BuildControllerTarget(controlState.Definition);
             var result = _editor.SelectTarget(targetPhysicalId, targetAction);
             if (result.IsValid)
             {
+                RecordUndo(before);
                 FinishMapping($"Mapped: {DescribeSource(source)} → {controlState.Label}");
             }
             else
@@ -425,21 +1082,203 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
 
         // Idle mode - just select for inspection
         SelectedKey = null;
+        SelectedMouseControl = null;
         SelectedControl = controlState;
         StatusMessage = $"Selected: {controlState.Label}";
+        UpdateMappingHighlights();
+    }
+
+    private (PhysicalInputId PhysicalId, TargetAction Action) BuildControllerTarget(
+        ControllerVisualControlDefinition definition,
+        bool forceAxis = false)
+    {
+        var isStick = definition.ControlType == ControllerControlType.Stick;
+        var axisControl = ResolveSelectedAxis(definition);
+        var useAxis = (isStick || forceAxis) && axisControl is not null;
+        var targetControlId = useAxis
+            ? ComputeControlCode(axisControl!.ControlId)
+            : ComputeControlCode(definition.ControlId);
+        var targetLabel = useAxis ? axisControl!.DisplayLabel : definition.DisplayLabel;
+        var targetSemanticId = useAxis ? axisControl!.SemanticId : definition.SemanticId;
+        var targetPhysicalId = definition.ToButtonInputId("controller", unchecked((int)targetControlId));
+        var actionType = useAxis ? TargetActionType.VirtualGamepadAxis : GetTargetActionType(definition);
+        var action = new TargetAction(actionType, targetControlId, targetLabel)
+        {
+            SemanticId = targetSemanticId,
+        };
+        return (targetPhysicalId, action);
+    }
+
+    private void CompleteMouseTarget(PhysicalInputId source, VisualControlState controlState)
+    {
+        var before = CaptureSnapshot();
+        if (MouseControls.IsMovementSource(source))
+        {
+            if (controlState.ControlType != ControllerControlType.Stick)
+            {
+                StatusMessage = "Mouse movement can only be mapped to a controller stick axis.";
+                return;
+            }
+
+            var xAxis = controlState.Definition.GetAxisControl(false);
+            var yAxis = controlState.Definition.GetAxisControl(true);
+            if (xAxis is null || yAxis is null
+                || !MouseControls.TryGet(MouseControls.MoveX, out var moveXDef)
+                || !MouseControls.TryGet(MouseControls.MoveY, out var moveYDef))
+            {
+                StatusMessage = "Mouse movement can only be mapped to a controller stick axis.";
+                return;
+            }
+
+            var deviceId = string.IsNullOrWhiteSpace(source.DeviceId) ? MouseControls.DeviceId : source.DeviceId;
+            var sourceX = MouseControls.ToPhysicalInputId(moveXDef, deviceId);
+            var sourceY = MouseControls.ToPhysicalInputId(moveYDef, deviceId);
+            var existingX = _profile.FindBySource(sourceX);
+            var existingY = _profile.FindBySource(sourceY);
+            _profile.AddOrUpdate(CreateMovementMapping(existingX, sourceX, xAxis));
+            _profile.AddOrUpdate(CreateMovementMapping(existingY, sourceY, yAxis));
+
+            var errors = _profile.Validate();
+            if (errors.Count > 0)
+            {
+                RestoreMovement(existingX, sourceX);
+                RestoreMovement(existingY, sourceY);
+                StatusMessage = string.Join("; ", errors);
+                return;
+            }
+
+            RecordUndo(before);
+            SelectedKey = null;
+            SelectedMouseControl = null;
+            SelectedControl = null;
+            FinishMapping($"Mapped: Movement → {controlState.Label}");
+            return;
+        }
+
+        SelectedKey = null;
+        SelectedControl = controlState;
+        var (targetPhysicalId, targetAction) = BuildControllerTarget(controlState.Definition);
+        var result = _editor.SelectTarget(targetPhysicalId, targetAction);
+        if (result.IsValid)
+        {
+            RecordUndo(before);
+            FinishMapping($"Mapped: {DescribeSource(source)} → {controlState.Label}");
+        }
+        else
+        {
+            StatusMessage = result.ErrorMessage ?? "Failed to create mapping.";
+        }
+    }
+
+    private static InputMapping CreateMovementMapping(
+        InputMapping? existing,
+        PhysicalInputId source,
+        ControllerControl axis)
+    {
+        return new InputMapping(
+            existing?.MappingId ?? Guid.NewGuid().ToString("N"),
+            source,
+            new TargetAction(
+                TargetActionType.VirtualGamepadAxis,
+                ComputeControlCode(axis.ControlId),
+                axis.DisplayLabel)
+            {
+                SemanticId = axis.SemanticId,
+            },
+            MappingDirection.MouseToGamepad,
+            enabled: true,
+            priority: existing?.Priority ?? 0);
+    }
+
+    private void RestoreMovement(InputMapping? existing, PhysicalInputId source)
+    {
+        if (existing is not null)
+        {
+            _profile.AddOrUpdate(existing);
+        }
+        else
+        {
+            var added = _profile.FindBySource(source);
+            if (added is not null)
+            {
+                _profile.Remove(added.MappingId);
+            }
+        }
+    }
+
+    // Mouse selection (source or inspection)
+    public void SelectMouseControl(string controlId)
+    {
+        if (!_mouseByControlId.TryGetValue(controlId, out var mouseState))
+        {
+            return;
+        }
+
+        if (mouseState.IsHiddenByLayout)
+        {
+            return;
+        }
+
+        if (_editor.Mode == MappingEditorMode.SelectingSource)
+        {
+            if (_editor.PendingDirection != MappingDirection.MouseToGamepad)
+            {
+                StatusMessage = "Select a mouse control as the source.";
+                return;
+            }
+
+            SelectedKey = null;
+            SelectedControl = null;
+            SelectedMouseControl = mouseState;
+            var definition = mouseState.IsPseudoMovement
+                ? MouseControls.TryGet(MouseControls.MoveX, out var moveX) ? moveX : null
+                : mouseState.Definition;
+            if (definition is null)
+            {
+                StatusMessage = "Invalid mouse control.";
+                return;
+            }
+
+            var physicalId = MouseControls.ToPhysicalInputId(definition, SelectedMouseDeviceId);
+            var result = _editor.SelectSource(physicalId);
+            if (result.IsValid)
+            {
+                StatusMessage = $"Source: {mouseState.Label}. Choose a controller control as target.";
+                mouseState.IsSelected = true;
+            }
+            else
+            {
+                StatusMessage = result.ErrorMessage ?? "Invalid source.";
+            }
+
+            return;
+        }
+
+        if (_editor.Mode == MappingEditorMode.SelectingTarget)
+        {
+            StatusMessage = "Choose a controller control as the target.";
+            return;
+        }
+
+        SelectedKey = null;
+        SelectedControl = null;
+        SelectedMouseControl = mouseState;
+        StatusMessage = $"Selected: {mouseState.Label}";
         UpdateMappingHighlights();
     }
 
     /// <summary>Clears the current inspection selection when no mapping operation is in progress.</summary>
     public void ClearSelection()
     {
-        if (_editor.Mode != MappingEditorMode.Idle || (_selectedKey is null && _selectedControl is null))
+        if (_editor.Mode != MappingEditorMode.Idle
+            || (_selectedKey is null && _selectedControl is null && _selectedMouseControl is null))
         {
             return;
         }
 
         SelectedKey = null;
         SelectedControl = null;
+        SelectedMouseControl = null;
         StatusMessage = "Selection cleared.";
         UpdateMappingHighlights();
     }
@@ -449,9 +1288,13 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         _editor.StartSelectingSource(direction);
         SelectedKey = null;
         SelectedControl = null;
-        StatusMessage = direction == MappingDirection.KeyboardToGamepad
-            ? "Select a keyboard key as source."
-            : "Select a controller control as source.";
+        SelectedMouseControl = null;
+        StatusMessage = direction switch
+        {
+            MappingDirection.KeyboardToGamepad => "Select a keyboard key as source.",
+            MappingDirection.MouseToGamepad => "Select a mouse control as source.",
+            _ => "Select a controller control as source.",
+        };
         OnPropertyChanged(nameof(EditorMode));
     }
 
@@ -493,8 +1336,8 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         _isDetecting = false;
         SelectedKey = null;
         SelectedControl = null;
-        UpdateMappingHighlights();
-        NotifyMappingsChanged();
+        SelectedMouseControl = null;
+        RefreshAfterProfileMutation(rebuildLayoutRows: false);
         OnPropertyChanged(nameof(IsCapturing));
         OnPropertyChanged(nameof(EditorMode));
         StatusMessage = message;
@@ -502,10 +1345,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
 
     private void NotifyMappingsChanged()
     {
-        OnPropertyChanged(nameof(Mappings));
-        OnPropertyChanged(nameof(MappingSummary));
-        ClearAllMappingsCommand?.RaiseCanExecuteChanged();
-        ClearSelectedMappingCommand?.RaiseCanExecuteChanged();
+        RefreshAfterProfileMutation(rebuildLayoutRows: false);
     }
 
     private void CancelMapping()
@@ -516,23 +1356,41 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
 
     private void ClearKeyMapping(InputKey key)
     {
-        if (!_keysByInputKey.TryGetValue(key, out var keyState))
+        if (!TryGetKeyState(key, out var keyState))
         {
             return;
         }
 
+        var before = CaptureSnapshot();
         var physicalId = keyState.Definition.ToPhysicalInputId("keyboard");
         if (_editor.ClearMapping(physicalId))
         {
+            RecordUndo(before);
+            RefreshAfterProfileMutation(rebuildLayoutRows: false);
             StatusMessage = $"Cleared mapping for {keyState.Label}";
-            UpdateMappingHighlights();
-            NotifyMappingsChanged();
         }
+    }
+
+    private void ClearSelectedMappingWithConfirm()
+    {
+        var label = _selectedKey?.Label ?? _selectedMouseControl?.Label ?? _selectedControl?.Label;
+        if (label is null)
+        {
+            return;
+        }
+
+        if (!_confirmDiscard($"Clear mapping for {label}?"))
+        {
+            return;
+        }
+
+        ClearSelectedMapping();
     }
 
     private void ClearSelectedMapping()
     {
         InputMapping? toRemove = null;
+        List<InputMapping>? toRemoveMany = null;
         string? label = null;
 
         if (_selectedKey is { } keyState)
@@ -543,6 +1401,23 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
                 mapping.SourceInputId.Equals(physicalId)
                 || (mapping.TargetAction.Type == TargetActionType.KeyboardKey
                     && mapping.TargetAction.ControlId == (uint)keyState.InputKey));
+        }
+        else if (_selectedMouseControl is { } mouseState)
+        {
+            label = mouseState.Label;
+            if (mouseState.IsPseudoMovement)
+            {
+                toRemoveMany = _profile.Mappings
+                    .Where(mapping => MouseControls.IsMovementSource(mapping.SourceInputId))
+                    .ToList();
+            }
+            else
+            {
+                var semantic = mouseState.SemanticId;
+                toRemove = _profile.Mappings.FirstOrDefault(mapping =>
+                    MouseControls.IsMouseDevice(mapping.SourceInputId.DeviceId)
+                    && string.Equals(mapping.SourceInputId.SemanticId, semantic, StringComparison.OrdinalIgnoreCase));
+            }
         }
         else if (_selectedControl is { } controlState)
         {
@@ -568,29 +1443,85 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
                 || string.Equals(mapping.TargetAction.SemanticId, targetSemantic, StringComparison.OrdinalIgnoreCase));
         }
 
-        if (toRemove is null)
+        if (toRemove is null && (toRemoveMany is null || toRemoveMany.Count == 0))
         {
             StatusMessage = "No mapping found for the selection.";
             return;
         }
 
-        _profile.Remove(toRemove.MappingId);
-        UpdateMappingHighlights();
-        NotifyMappingsChanged();
+        var before = CaptureSnapshot();
+        if (toRemoveMany is not null)
+        {
+            foreach (var mapping in toRemoveMany)
+            {
+                _profile.Remove(mapping.MappingId);
+            }
+        }
+        else
+        {
+            _profile.Remove(toRemove!.MappingId);
+        }
+
+        RecordUndo(before);
+        RefreshAfterProfileMutation(rebuildLayoutRows: false);
         StatusMessage = $"Cleared mapping for {label}.";
     }
 
-    private void ClearAllMappings()
+    private void ClearAllMappingsWithConfirm()
     {
         if (_profile.Mappings.Count == 0)
         {
             return;
         }
 
+        if (!_confirmDiscard($"Clear all {_profile.Mappings.Count} mapping(s) from '{_profile.Name}'?"))
+        {
+            return;
+        }
+
+        ClearAllMappings(recordUndo: true);
+    }
+
+    private void ClearAllMappings(bool recordUndo)
+    {
+        if (_profile.Mappings.Count == 0)
+        {
+            return;
+        }
+
+        var before = recordUndo ? CaptureSnapshot() : null;
         _profile.Clear();
-        UpdateMappingHighlights();
-        NotifyMappingsChanged();
+        if (before is not null)
+        {
+            RecordUndo(before);
+        }
+
+        RefreshAfterProfileMutation(rebuildLayoutRows: false);
         StatusMessage = "All mappings cleared.";
+    }
+
+    private void ApplyPresetBindings()
+    {
+        var preset = _circular.Preset ?? _host.SelectedPreset;
+        if (preset is null)
+        {
+            StatusMessage = "No preset selected.";
+            return;
+        }
+
+        var before = CaptureSnapshot();
+        var count = PresetMappingAdapter.ApplyPresetToProfile(preset, _profile);
+        var errors = _profile.Validate();
+        if (errors.Count > 0)
+        {
+            RestoreSnapshot(before);
+            StatusMessage = $"Applying preset failed: {string.Join("; ", errors)}";
+            return;
+        }
+
+        RecordUndo(before);
+        RefreshAfterProfileMutation(rebuildLayoutRows: false);
+        StatusMessage = $"Applied {count} binding(s) from preset '{preset.Name}'.";
     }
 
     private void SaveProfile()
@@ -607,14 +1538,1114 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
             _profile.KeyboardLayoutId = SelectedKeyboardLayout.LayoutId;
             _profile.ControllerVisualLayoutId = SelectedControllerLayout.LayoutId;
             _host.SaveMappingProfile(_profile);
+            var presetSynced = false;
+            var selectedPreset = _host.SelectedPreset;
+            if (selectedPreset is not null && !_host.PresetManager.IsProtectedPreset(selectedPreset.Name))
+            {
+                PresetMappingAdapter.ApplyProfileToPreset(_profile, selectedPreset);
+                _host.SavePresets();
+                presetSynced = true;
+            }
+
+            _savedSignature = ComputeProfileSignature();
+            _discardState = CaptureDiscardState();
+            RefreshTargetOptions();
+            RefreshAfterProfileMutation(rebuildLayoutRows: false);
             StatusMessage = $"Profile '{_profile.Name}' saved.";
             _setStatus($"Mapping profile '{_profile.Name}' saved.");
+            if (presetSynced)
+            {
+                PresetsChanged?.Invoke(this, EventArgs.Empty);
+            }
         }
         catch (Exception exception)
         {
             StatusMessage = $"Save failed: {exception.Message}";
             _setStatus($"Saving mapping profile failed: {exception.Message}", true);
         }
+    }
+
+    // Targets and host synchronisation
+    public void RefreshTargetOptions()
+    {
+        var slots = _host.EmulationManager.Slots
+            .Select(slot => new SlotTargetOption(slot.SlotNumber))
+            .ToList();
+        if (SlotOptions.Count != slots.Count
+            || slots.Where((slot, index) => SlotOptions[index].SlotNumber != slot.SlotNumber).Any())
+        {
+            SlotOptions.Clear();
+            foreach (var slot in slots)
+            {
+                SlotOptions.Add(slot);
+            }
+        }
+
+        var currentSlot = _host.SelectedSlot;
+        var slotOption = SlotOptions.FirstOrDefault(option => option.SlotNumber == currentSlot);
+        if (!ReferenceEquals(_selectedSlotOption, slotOption))
+        {
+            _selectedSlotOption = slotOption;
+            OnPropertyChanged(nameof(SelectedSlotOption));
+        }
+
+        var profiles = _host.MappingProfiles.ToList();
+        if (!profiles.Any(candidate => ReferenceEquals(candidate, _profile)))
+        {
+            profiles.Add(_profile);
+        }
+
+        var profileOptions = profiles
+            .Select(profile => new MappingProfileOption(profile.ProfileId, profile.Name))
+            .ToList();
+        if (MappingProfileOptions.Count != profileOptions.Count
+            || profileOptions.Where((option, index) =>
+                !string.Equals(MappingProfileOptions[index].ProfileId, option.ProfileId, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(MappingProfileOptions[index].Name, option.Name, StringComparison.Ordinal)).Any())
+        {
+            MappingProfileOptions.Clear();
+            foreach (var option in profileOptions)
+            {
+                MappingProfileOptions.Add(option);
+            }
+        }
+
+        var profileOption = MappingProfileOptions.FirstOrDefault(option =>
+            string.Equals(option.ProfileId, _profile.ProfileId, StringComparison.OrdinalIgnoreCase));
+        if (!ReferenceEquals(_selectedMappingProfileOption, profileOption))
+        {
+            _selectedMappingProfileOption = profileOption;
+            OnPropertyChanged(nameof(SelectedMappingProfileOption));
+        }
+
+        OnPropertyChanged(nameof(SelectedSlotDisplay));
+        OnPropertyChanged(nameof(SelectedPresetName));
+        OnPropertyChanged(nameof(TargetSummary));
+    }
+
+    public void RefreshTargetsFromHost()
+    {
+        if (_disposed || _isSwitchingTarget)
+        {
+            return;
+        }
+
+        AdoptHostActiveProfileIfNeeded();
+        RefreshTargetOptions();
+    }
+
+    private void AdoptHostActiveProfileIfNeeded()
+    {
+        var active = _host.ActiveMappingProfile;
+        if (ReferenceEquals(active, _profile))
+        {
+            return;
+        }
+
+        var registered = _host.MappingProfiles.Any(candidate => ReferenceEquals(candidate, active));
+        if (!registered)
+        {
+            return;
+        }
+
+        if (HasUnsavedChanges)
+        {
+            if (!_confirmDiscard($"Discard unsaved changes to mapping profile '{_profile.Name}' before switching to '{active.Name}'?"))
+            {
+                RefreshTargetOptions();
+                return;
+            }
+
+            DiscardUnsavedEdits();
+        }
+
+        AdoptProfile(active);
+    }
+
+    private sealed record ProfileDiscardState(
+        IReadOnlyList<InputMapping> Mappings,
+        MouseLayoutProfile MouseLayout,
+        string KeyboardLayoutId,
+        string ControllerVisualLayoutId);
+
+    private ProfileDiscardState CaptureDiscardState() => new(
+        _profile.Mappings,
+        _profile.MouseLayout.Clone(),
+        _profile.KeyboardLayoutId,
+        _profile.ControllerVisualLayoutId);
+
+    /// <summary>
+    /// Restores the profile object to its last saved contents after the user confirmed a
+    /// discard. The mapper edits the host's active profile instance in place, so without
+    /// this rollback the discarded edits would survive in memory on the old target.
+    /// </summary>
+    private void DiscardUnsavedEdits()
+    {
+        if (_discardState is not { } saved)
+        {
+            return;
+        }
+
+        foreach (var existing in _profile.Mappings)
+        {
+            _profile.Remove(existing.MappingId);
+        }
+
+        foreach (var mapping in saved.Mappings)
+        {
+            _profile.AddOrUpdate(mapping);
+        }
+
+        _profile.MouseLayout = saved.MouseLayout.Clone();
+        _profile.KeyboardLayoutId = saved.KeyboardLayoutId;
+        _profile.ControllerVisualLayoutId = saved.ControllerVisualLayoutId;
+        ResetProfileState();
+    }
+
+    private void AdoptProfile(MappingProfile profile)
+    {
+        if (ReferenceEquals(profile, _profile))
+        {
+            return;
+        }
+
+        _profile = profile;
+        ResetProfileState();
+    }
+
+    /// <summary>
+    /// Rebuilds the mapper from the current host mapping profile after another view (the
+    /// Presets tab's copy-to-profile action) rewrote the same profile object in place.
+    /// </summary>
+    public void RefreshAfterExternalProfileUpdate()
+    {
+        if (_disposed || _isSwitchingTarget)
+        {
+            return;
+        }
+
+        if (!ReferenceEquals(_profile, _host.ActiveMappingProfile))
+        {
+            return;
+        }
+
+        ResetProfileState();
+    }
+
+    private void ResetProfileState()
+    {
+        _editor.Cancel();
+        _isDetecting = false;
+        _editor = new MappingEditorState(_profile, _layoutRegistry);
+        _selectedKey = null;
+        _selectedControl = null;
+        _selectedMouseControl = null;
+        _undoStack.Clear();
+        _redoStack.Clear();
+        _selectedKeyboardLayout = _layoutRegistry.GetKeyboardLayout(_profile.KeyboardLayoutId)
+            ?? _layoutRegistry.GetKeyboardLayout(AnsiKeyboardLayout.LayoutId)!;
+        _selectedControllerLayout = _layoutRegistry.GetControllerLayout(_profile.ControllerVisualLayoutId)
+            ?? _layoutRegistry.GetControllerLayout(XboxControllerLayout.LayoutId)!;
+        RebuildKeyboardKeys();
+        RebuildControllerControls();
+        ApplyHiddenMouseStatesFromProfile();
+        RebuildVisibleMouseControls();
+        BuildMouseLayoutRows();
+        _savedSignature = ComputeProfileSignature();
+        _discardState = CaptureDiscardState();
+        RefreshTargetOptions();
+        RefreshAfterProfileMutation(rebuildLayoutRows: false);
+        OnPropertyChanged(nameof(SelectedKeyboardLayout));
+        OnPropertyChanged(nameof(SelectedControllerLayout));
+        OnPropertyChanged(nameof(CurrentKeyboardModelLabel));
+        OnPropertyChanged(nameof(Mappings));
+        OnPropertyChanged(nameof(MappingSummary));
+        OnPropertyChanged(nameof(HasUnsavedChanges));
+        OnPropertyChanged(nameof(EditorMode));
+        OnPropertyChanged(nameof(IsCapturing));
+        OnPropertyChanged(nameof(SelectionSummary));
+        OnPropertyChanged(nameof(MouseLayout));
+        MouseLayoutRevision++;
+    }
+
+    private void OnHostPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (e.PropertyName is not (nameof(BreadHost.SelectedSlot)
+            or nameof(BreadHost.ActiveMappingProfile)
+            or nameof(BreadHost.SelectedPreset)))
+        {
+            return;
+        }
+
+        RunOnUiThread(() =>
+        {
+            if (_disposed || _isSwitchingTarget)
+            {
+                return;
+            }
+
+            if (e.PropertyName == nameof(BreadHost.ActiveMappingProfile))
+            {
+                AdoptHostActiveProfileIfNeeded();
+            }
+
+            RefreshTargetOptions();
+        });
+    }
+
+    // Mouse layout correction
+    private void InitializeMouseStates()
+    {
+        foreach (var definition in MouseControls.All)
+        {
+            var state = new VisualMouseState(definition);
+            _mouseStates.Add(state);
+            _mouseByControlId[definition.Id] = state;
+        }
+
+        var movement = new VisualMouseState(
+            MouseControls.Movement,
+            "Mouse movement",
+            InputKey.None,
+            true,
+            true,
+            false);
+        _mouseStates.Add(movement);
+        _mouseByControlId[MouseControls.Movement] = movement;
+    }
+
+    private void InitializePartFileOptions()
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var directory = ModelPaths.GetModelDirectory(ModelPaths.Mouse);
+            var infoPath = Path.Combine(directory, "info.json");
+            if (File.Exists(infoPath))
+            {
+                foreach (var part in ModelInfo.Load(infoPath).Parts)
+                {
+                    if (part.Visible && !string.IsNullOrWhiteSpace(part.FileName))
+                    {
+                        names.Add(part.FileName);
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Fall back to the catalog defaults below if the bundled manifest is unavailable.
+        }
+
+        foreach (var definition in MouseControls.All)
+        {
+            if (!string.IsNullOrWhiteSpace(definition.DefaultPartFileName))
+            {
+                names.Add(definition.DefaultPartFileName);
+            }
+        }
+
+        _partFileOptions.AddRange(names.OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+            .Select(name => new ModelPartOption(name)));
+    }
+
+    private void BuildMouseLayoutRows()
+    {
+        _mouseLayoutRows.Clear();
+        foreach (var definition in MouseControls.All)
+        {
+            _mouseLayoutRows.Add(new MouseLayoutRowViewModel(this, definition, _partFileOptions));
+        }
+    }
+
+    internal string GetEffectivePartFileName(MouseControlDefinition definition)
+    {
+        if (_profile.MouseLayout.PartOverrides.TryGetValue(definition.Id, out var overrideName)
+            && !string.IsNullOrWhiteSpace(overrideName))
+        {
+            return overrideName;
+        }
+
+        return definition.DefaultPartFileName;
+    }
+
+    internal void UpdateMouseLayoutPart(string controlId, string? fileName)
+    {
+        if (!MouseControls.TryGet(controlId, out var definition))
+        {
+            return;
+        }
+
+        var normalized = fileName ?? string.Empty;
+        var isDefault = string.IsNullOrEmpty(normalized)
+            || string.Equals(normalized, definition.DefaultPartFileName, StringComparison.OrdinalIgnoreCase);
+        var hasOverride = _profile.MouseLayout.PartOverrides.TryGetValue(controlId, out var current);
+        if (isDefault && !hasOverride)
+        {
+            return;
+        }
+
+        if (!isDefault && hasOverride && string.Equals(current, normalized, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var before = CaptureSnapshot();
+        if (isDefault)
+        {
+            _profile.MouseLayout.PartOverrides.Remove(controlId);
+        }
+        else
+        {
+            _profile.MouseLayout.PartOverrides[controlId] = normalized;
+        }
+
+        RecordUndo(before);
+        OnMouseLayoutMutated();
+    }
+
+    internal void UpdateMouseHidden(string controlId, bool hidden)
+    {
+        if (!MouseControls.TryGet(controlId, out _))
+        {
+            return;
+        }
+
+        var contains = _profile.MouseLayout.HiddenControls.Contains(controlId);
+        if (contains == hidden)
+        {
+            return;
+        }
+
+        var before = CaptureSnapshot();
+        if (hidden)
+        {
+            _profile.MouseLayout.HiddenControls.Add(controlId);
+        }
+        else
+        {
+            _profile.MouseLayout.HiddenControls.Remove(controlId);
+        }
+
+        RecordUndo(before);
+        if (hidden && _selectedMouseControl is not null
+            && string.Equals(_selectedMouseControl.ControlId, controlId, StringComparison.OrdinalIgnoreCase))
+        {
+            SelectedMouseControl = null;
+        }
+
+        OnMouseLayoutMutated();
+    }
+
+    private void ApplyHiddenMouseStatesFromProfile()
+    {
+        foreach (var state in _mouseStates)
+        {
+            state.SetHiddenByLayout(_profile.MouseLayout.HiddenControls.Contains(state.ControlId));
+        }
+    }
+
+    private void OnMouseLayoutMutated()
+    {
+        ApplyHiddenMouseStatesFromProfile();
+        RebuildVisibleMouseControls();
+        foreach (var row in _mouseLayoutRows)
+        {
+            row.Refresh();
+        }
+
+        MouseLayoutRevision++;
+        OnPropertyChanged(nameof(MouseLayout));
+        RefreshAfterProfileMutation(rebuildLayoutRows: false);
+    }
+
+    private void ResetMouseLayout()
+    {
+        if (_profile.MouseLayout.PartOverrides.Count == 0 && _profile.MouseLayout.HiddenControls.Count == 0)
+        {
+            StatusMessage = "Mouse layout is already using the bundled model.";
+            return;
+        }
+
+        var before = CaptureSnapshot();
+        _profile.MouseLayout = new MouseLayoutProfile();
+        RecordUndo(before);
+        foreach (var state in _mouseStates)
+        {
+            state.SetHiddenByLayout(false);
+        }
+
+        BuildMouseLayoutRows();
+        RebuildVisibleMouseControls();
+        MouseLayoutRevision++;
+        OnPropertyChanged(nameof(MouseLayout));
+        RefreshAfterProfileMutation(rebuildLayoutRows: false);
+        StatusMessage = "Mouse layout reset to the bundled model.";
+    }
+
+    // Mouse devices and live movement
+    private void FillMouseDevices(bool suppressStatus)
+    {
+        _suppressDeviceStatus = suppressStatus;
+        try
+        {
+            var previousId = _selectedMouseOption?.DeviceId;
+            var options = new List<MouseDeviceOption>
+            {
+                new(MouseControls.DeviceId, string.Empty, "Any mouse", true),
+            };
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { MouseControls.DeviceId };
+            foreach (var mouse in _host.InputManager.Mice)
+            {
+                if (mouse is null || mouse.DeviceID == 0)
+                {
+                    continue;
+                }
+
+                var deviceId = MouseControls.GetStateDeviceId(mouse);
+                if (!seen.Add(deviceId))
+                {
+                    continue;
+                }
+
+                var name = string.IsNullOrWhiteSpace(mouse.FriendlyName)
+                    ? $"Mouse {mouse.DeviceID}"
+                    : mouse.FriendlyName;
+                options.Add(new MouseDeviceOption(deviceId, MouseControls.GetDeviceKey(mouse), name, false));
+            }
+
+            MouseDeviceOptions.Clear();
+            foreach (var option in options)
+            {
+                MouseDeviceOptions.Add(option);
+            }
+
+            var selected = previousId is not null
+                ? MouseDeviceOptions.FirstOrDefault(option =>
+                    string.Equals(option.DeviceId, previousId, StringComparison.OrdinalIgnoreCase))
+                : null;
+            selected ??= MouseDeviceOptions.FirstOrDefault(option => !option.IsAny);
+            selected ??= MouseDeviceOptions[0];
+
+            _selectedMouseOption = selected;
+            _selectedMouseDeviceId = selected.DeviceId;
+            OnPropertyChanged(nameof(SelectedMouseOption));
+            OnPropertyChanged(nameof(SelectedMouseDeviceId));
+            OnPropertyChanged(nameof(SelectedMouseDeviceLabel));
+            OnPropertyChanged(nameof(IsAnyMouseSelected));
+            ResetMouseLiveStates();
+        }
+        finally
+        {
+            _suppressDeviceStatus = false;
+        }
+    }
+
+    private void ResetMouseLiveStates()
+    {
+        foreach (var state in _mouseStates)
+        {
+            state.IsPressed = false;
+            state.AnalogValue = 0;
+        }
+    }
+
+    private void OnInputDeviceChanged(object? sender, InputDeviceChangedEventArgs e)
+    {
+        if (e.ChangedDevice is not Mouse)
+        {
+            return;
+        }
+
+        RunOnUiThread(() =>
+        {
+            if (!_disposed)
+            {
+                FillMouseDevices(suppressStatus: true);
+            }
+        });
+    }
+
+    private void OnMouseMovementObserved(object? sender, MouseMovementObservedEventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        RunOnUiThread(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            var matchesDevice = _selectedMouseOption is null
+                || _selectedMouseOption.IsAny
+                || string.Equals(_selectedMouseOption.DeviceKey, e.DeviceKey, StringComparison.OrdinalIgnoreCase);
+            if (!matchesDevice)
+            {
+                return;
+            }
+
+            if (_isDetecting && (e.DeltaX != 0 || e.DeltaY != 0))
+            {
+                CompleteDetectMovement();
+                return;
+            }
+
+            if (e.DeltaX == 0 && e.DeltaY == 0)
+            {
+                return;
+            }
+
+            LastMouseDeltaX = e.DeltaX;
+            LastMouseDeltaY = e.DeltaY;
+            MouseVectorX = Math.Clamp((e.DeltaX / 40.0) + (MouseVectorX * 0.35), -1.0, 1.0);
+            MouseVectorY = Math.Clamp((e.DeltaY / 40.0) + (MouseVectorY * 0.35), -1.0, 1.0);
+            IsMouseMoving = true;
+            OnPropertyChanged(nameof(MouseDirectionLabel));
+            OnPropertyChanged(nameof(MouseVectorReadout));
+
+            if (_mouseByControlId.TryGetValue(MouseControls.Movement, out var movement))
+            {
+                movement.IsPressed = true;
+                movement.AnalogValue = Math.Clamp(Math.Sqrt((MouseVectorX * MouseVectorX) + (MouseVectorY * MouseVectorY)), 0.0, 1.0);
+            }
+
+            ScheduleMovementReset();
+        });
+    }
+
+    private void ScheduleMovementReset()
+    {
+        _movementCts?.Cancel();
+        _movementCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _movementCts = cts;
+        _ = Task.Delay(320, cts.Token).ContinueWith(task =>
+        {
+            if (task.IsCanceled || _disposed)
+            {
+                return;
+            }
+
+            RunOnUiThread(() =>
+            {
+                if (_disposed || !ReferenceEquals(_movementCts, cts))
+                {
+                    return;
+                }
+
+                IsMouseMoving = false;
+                LastMouseDeltaX = 0;
+                LastMouseDeltaY = 0;
+                MouseVectorX = 0;
+                MouseVectorY = 0;
+                OnPropertyChanged(nameof(MouseDirectionLabel));
+                OnPropertyChanged(nameof(MouseVectorReadout));
+                if (_mouseByControlId.TryGetValue(MouseControls.Movement, out var movement))
+                {
+                    movement.IsPressed = false;
+                    movement.AnalogValue = 0;
+                }
+            });
+        }, TaskScheduler.Default);
+    }
+
+    // Binding list
+    public void RebuildBindingRows()
+    {
+        var previousKey = _selectedBindingRow?.SelectionKey;
+        _suppressBindingSelection = true;
+        try
+        {
+            _bindingRows.Clear();
+            var term = (BindingSearchText ?? string.Empty).Trim();
+            var mappings = _profile.Mappings
+                .OrderBy(mapping => SourceLabelForMapping(mapping), StringComparer.OrdinalIgnoreCase)
+                .ThenBy(mapping => mapping.MappingId, StringComparer.Ordinal)
+                .ToList();
+
+            if (_bindingFilter is BindingFilterMode.All or BindingFilterMode.Assigned)
+            {
+                foreach (var mapping in mappings)
+                {
+                    var row = BindingRowViewModel.FromMapping(this, mapping);
+                    if (MatchesSearch(row, term))
+                    {
+                        _bindingRows.Add(row);
+                    }
+                }
+            }
+
+            if (_bindingFilter is BindingFilterMode.All or BindingFilterMode.Unassigned)
+            {
+                foreach (var keyState in _keyStates)
+                {
+                    if (mappings.Any(mapping => IsKeySource(mapping, keyState)))
+                    {
+                        continue;
+                    }
+
+                    var row = BindingRowViewModel.FromKey(this, keyState);
+                    if (MatchesSearch(row, term))
+                    {
+                        _bindingRows.Add(row);
+                    }
+                }
+
+                foreach (var mouseState in _visibleMouseControls)
+                {
+                    if (mappings.Any(mapping => IsMouseSource(mapping, mouseState)))
+                    {
+                        continue;
+                    }
+
+                    var row = BindingRowViewModel.FromMouse(this, mouseState);
+                    if (MatchesSearch(row, term))
+                    {
+                        _bindingRows.Add(row);
+                    }
+                }
+            }
+
+            _selectedBindingRow = previousKey is null
+                ? null
+                : _bindingRows.FirstOrDefault(row => string.Equals(row.SelectionKey, previousKey, StringComparison.Ordinal));
+            if (_selectedBindingRow is not null)
+            {
+                _selectedBindingRow.IsSelected = true;
+            }
+
+            OnPropertyChanged(nameof(SelectedBindingRow));
+            OnPropertyChanged(nameof(BindingRowCountText));
+        }
+        finally
+        {
+            _suppressBindingSelection = false;
+        }
+    }
+
+    private static bool MatchesSearch(BindingRowViewModel row, string term) =>
+        string.IsNullOrEmpty(term)
+        || row.SourceLabel.Contains(term, StringComparison.OrdinalIgnoreCase)
+        || row.TargetLabel.Contains(term, StringComparison.OrdinalIgnoreCase)
+        || row.DirectionLabel.Contains(term, StringComparison.OrdinalIgnoreCase)
+        || row.Summary.Contains(term, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsKeySource(InputMapping mapping, VisualKeyState keyState)
+    {
+        const string prefix = "Key.";
+        if (mapping.SourceInputId.SemanticId is { } semantic
+            && semantic.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            return string.Equals(semantic[prefix.Length..], keyState.InputKey.ToString(), StringComparison.Ordinal);
+        }
+
+        return mapping.SourceInputId.InputKind == InputKind.Key
+            && mapping.SourceInputId.NativeCode == keyState.Definition.ScanCode;
+    }
+
+    private static bool IsMouseSource(InputMapping mapping, VisualMouseState mouseState)
+    {
+        if (!MouseControls.IsMouseDevice(mapping.SourceInputId.DeviceId))
+        {
+            return false;
+        }
+
+        if (mouseState.IsPseudoMovement)
+        {
+            return MouseControls.IsMovementSource(mapping.SourceInputId);
+        }
+
+        return string.Equals(mapping.SourceInputId.SemanticId, mouseState.SemanticId, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void SelectBindingRow(BindingRowViewModel row)
+    {
+        if (row.Mapping is { } mapping)
+        {
+            if (mapping.Direction == MappingDirection.GamepadToKeyboard)
+            {
+                var control = FindControlForSource(mapping.SourceInputId);
+                if (control is not null)
+                {
+                    SelectControl(control.ControlId);
+                }
+
+                return;
+            }
+
+            if (mapping.Direction == MappingDirection.MouseToGamepad
+                || MouseControls.IsMouseDevice(mapping.SourceInputId.DeviceId))
+            {
+                if (MouseControls.IsMovementSource(mapping.SourceInputId))
+                {
+                    SelectMouseControl(MouseControls.Movement);
+                }
+                else if (mapping.SourceInputId.SemanticId is { } semantic
+                    && _mouseByControlId.ContainsKey(semantic))
+                {
+                    SelectMouseControl(semantic);
+                }
+
+                return;
+            }
+
+            var key = PresetMappingAdapter.ResolveKeyboardKey(mapping.SourceInputId);
+            if (key != InputKey.None)
+            {
+                SelectKey(key);
+            }
+
+            return;
+        }
+
+        if (row.KeySource is { } keySource)
+        {
+            SelectKey(keySource);
+        }
+        else if (row.MouseControlId is { } mouseControlId)
+        {
+            SelectMouseControl(mouseControlId);
+        }
+        else if (row.ControllerControlId is { } controllerControlId)
+        {
+            SelectControl(controllerControlId);
+        }
+    }
+
+    private void CopyBindings()
+    {
+        var selected = new List<InputMapping>();
+        if (_selectedBindingRow?.Mapping is { } rowMapping)
+        {
+            selected.Add(rowMapping);
+        }
+        else if (_selectedKey is { } keyState)
+        {
+            selected.AddRange(_profile.Mappings.Where(mapping => IsKeySource(mapping, keyState)));
+        }
+        else if (_selectedMouseControl is { } mouseState)
+        {
+            selected.AddRange(_profile.Mappings.Where(mapping => IsMouseSource(mapping, mouseState)));
+        }
+        else if (_selectedControl is { } controlState)
+        {
+            selected.AddRange(_profile.Mappings.Where(mapping => MappingTouchesControl(mapping, controlState)));
+        }
+
+        if (selected.Count == 0)
+        {
+            StatusMessage = "Nothing to copy for the selection.";
+            return;
+        }
+
+        _clipboard.Clear();
+        foreach (var mapping in selected.DistinctBy(mapping => mapping.MappingId))
+        {
+            _clipboard.Add(CloneMapping(mapping));
+        }
+
+        OnPropertyChanged(nameof(CanPaste));
+        PasteBindingsCommand.RaiseCanExecuteChanged();
+        StatusMessage = $"Copied {_clipboard.Count} binding(s).";
+    }
+
+    private bool MappingTouchesControl(InputMapping mapping, VisualControlState controlState)
+    {
+        var selectedAxis = ResolveSelectedAxis(controlState.Definition);
+        var targetCode = selectedAxis is not null
+            ? ComputeControlCode(selectedAxis.ControlId)
+            : ComputeControlCode(controlState.ControlId);
+        var targetSemantic = selectedAxis?.SemanticId ?? controlState.SemanticId;
+        var sourceSemantics = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { controlState.SemanticId };
+        foreach (var axisSemantic in controlState.Definition.GetOwnedTargetSemanticIds())
+        {
+            sourceSemantics.Add(axisSemantic);
+        }
+
+        return (!string.IsNullOrEmpty(mapping.SourceInputId.SemanticId)
+                && sourceSemantics.Contains(mapping.SourceInputId.SemanticId))
+            || mapping.TargetAction.ControlId == targetCode
+            || string.Equals(mapping.TargetAction.SemanticId, targetSemantic, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void PasteBindings()
+    {
+        if (_clipboard.Count == 0)
+        {
+            StatusMessage = "Nothing to copy for the selection.";
+            return;
+        }
+
+        var before = CaptureSnapshot();
+        var added = new List<InputMapping>();
+        try
+        {
+            foreach (var clip in _clipboard)
+            {
+                var existing = _profile.FindBySource(clip.SourceInputId);
+                var mapping = new InputMapping(
+                    existing?.MappingId ?? Guid.NewGuid().ToString("N"),
+                    clip.SourceInputId,
+                    clip.TargetAction,
+                    clip.Direction,
+                    clip.Enabled,
+                    clip.Priority);
+                if (existing is not null)
+                {
+                    _profile.AddOrUpdate(mapping);
+                }
+                else
+                {
+                    _profile.AddOrUpdate(mapping);
+                    added.Add(mapping);
+                }
+            }
+
+            var errors = _profile.Validate();
+            if (errors.Count > 0)
+            {
+                foreach (var mapping in added)
+                {
+                    _profile.Remove(mapping.MappingId);
+                }
+
+                StatusMessage = $"Paste failed: {string.Join("; ", errors)}";
+                return;
+            }
+
+            RecordUndo(before);
+            RefreshAfterProfileMutation(rebuildLayoutRows: false);
+            StatusMessage = $"Pasted {_clipboard.Count} binding(s).";
+        }
+        catch (Exception exception)
+        {
+            foreach (var mapping in added)
+            {
+                _profile.Remove(mapping.MappingId);
+            }
+
+            StatusMessage = $"Paste failed: {exception.Message}";
+        }
+    }
+
+    // Undo / redo
+    private ProfileSnapshot CaptureSnapshot() => new(
+        _profile.KeyboardLayoutId,
+        _profile.ControllerVisualLayoutId,
+        _profile.MouseLayout.Clone(),
+        _profile.Mappings.Select(CloneMapping).ToList());
+
+    private static InputMapping CloneMapping(InputMapping mapping) => new(
+        mapping.MappingId,
+        mapping.SourceInputId,
+        mapping.TargetAction,
+        mapping.Direction,
+        mapping.Enabled,
+        mapping.Priority);
+
+    private void RecordUndo(ProfileSnapshot before)
+    {
+        _undoStack.Push(before);
+        while (_undoStack.Count > MaxUndoDepth)
+        {
+            var keep = _undoStack.Reverse().Take(MaxUndoDepth).Reverse().ToList();
+            _undoStack.Clear();
+            foreach (var snapshot in keep)
+            {
+                _undoStack.Push(snapshot);
+            }
+        }
+
+        _redoStack.Clear();
+        RaiseHistoryProperties();
+    }
+
+    private void Undo()
+    {
+        if (_undoStack.Count == 0)
+        {
+            return;
+        }
+
+        var current = CaptureSnapshot();
+        var target = _undoStack.Pop();
+        _redoStack.Push(current);
+        RestoreSnapshot(target);
+        RaiseHistoryProperties();
+        StatusMessage = "Undo.";
+    }
+
+    private void Redo()
+    {
+        if (_redoStack.Count == 0)
+        {
+            return;
+        }
+
+        var current = CaptureSnapshot();
+        var target = _redoStack.Pop();
+        _undoStack.Push(current);
+        RestoreSnapshot(target);
+        RaiseHistoryProperties();
+        StatusMessage = "Redo.";
+    }
+
+    private void RestoreSnapshot(ProfileSnapshot snapshot)
+    {
+        _editor.Cancel();
+        _isDetecting = false;
+        _selectedKey = null;
+        _selectedControl = null;
+        _selectedMouseControl = null;
+        _profile.KeyboardLayoutId = snapshot.KeyboardLayoutId;
+        _profile.ControllerVisualLayoutId = snapshot.ControllerVisualLayoutId;
+        _profile.MouseLayout = snapshot.MouseLayout.Clone();
+        _profile.Clear();
+        foreach (var mapping in snapshot.Mappings)
+        {
+            _profile.AddOrUpdate(CloneMapping(mapping));
+        }
+
+        _selectedKeyboardLayout = _layoutRegistry.GetKeyboardLayout(snapshot.KeyboardLayoutId)
+            ?? _layoutRegistry.GetKeyboardLayout(AnsiKeyboardLayout.LayoutId)!;
+        _selectedControllerLayout = _layoutRegistry.GetControllerLayout(snapshot.ControllerVisualLayoutId)
+            ?? _layoutRegistry.GetControllerLayout(XboxControllerLayout.LayoutId)!;
+        foreach (var state in _mouseStates)
+        {
+            state.SetHiddenByLayout(_profile.MouseLayout.HiddenControls.Contains(state.ControlId));
+        }
+
+        RebuildKeyboardKeys();
+        RebuildControllerControls();
+        RebuildVisibleMouseControls();
+        BuildMouseLayoutRows();
+        MouseLayoutRevision++;
+        RefreshAfterProfileMutation(rebuildLayoutRows: false);
+        OnPropertyChanged(nameof(SelectedKeyboardLayout));
+        OnPropertyChanged(nameof(SelectedControllerLayout));
+        OnPropertyChanged(nameof(CurrentKeyboardModelLabel));
+        OnPropertyChanged(nameof(MouseLayout));
+        OnPropertyChanged(nameof(EditorMode));
+        OnPropertyChanged(nameof(IsCapturing));
+        OnPropertyChanged(nameof(SelectionSummary));
+    }
+
+    private void RaiseHistoryProperties()
+    {
+        OnPropertyChanged(nameof(CanUndo));
+        OnPropertyChanged(nameof(CanRedo));
+        UndoCommand?.RaiseCanExecuteChanged();
+        RedoCommand?.RaiseCanExecuteChanged();
+    }
+
+    private string ComputeProfileSignature()
+    {
+        var mappings = _profile.Mappings
+            .Select(mapping => string.Join(
+                "|",
+                mapping.MappingId,
+                mapping.SourceInputId.DeviceId,
+                mapping.SourceInputId.InputKind,
+                mapping.SourceInputId.NativeCode,
+                mapping.SourceInputId.SemanticId ?? string.Empty,
+                mapping.TargetAction.Type,
+                mapping.TargetAction.ControlId,
+                mapping.TargetAction.Label ?? string.Empty,
+                mapping.TargetAction.SemanticId ?? string.Empty,
+                mapping.TargetAction.AxisInversion,
+                mapping.Direction,
+                mapping.Enabled,
+                mapping.Priority))
+            .OrderBy(text => text, StringComparer.Ordinal);
+        var overrides = _profile.MouseLayout.PartOverrides
+            .Select(pair => $"o:{pair.Key.ToLowerInvariant()}={pair.Value}")
+            .OrderBy(text => text, StringComparer.Ordinal);
+        var hidden = _profile.MouseLayout.HiddenControls
+            .Select(id => $"h:{id.ToLowerInvariant()}")
+            .OrderBy(text => text, StringComparer.Ordinal);
+        return string.Join("\n", new[]
+        {
+            $"layout:{_profile.KeyboardLayoutId}",
+            $"controller:{_profile.ControllerVisualLayoutId}",
+        }.Concat(overrides).Concat(hidden).Concat(mappings));
+    }
+
+    private void MarkProfileChanged()
+    {
+        OnPropertyChanged(nameof(HasUnsavedChanges));
+        OnPropertyChanged(nameof(MappingSummary));
+    }
+
+    private void RefreshAfterProfileMutation(bool rebuildLayoutRows)
+    {
+        if (rebuildLayoutRows)
+        {
+            BuildMouseLayoutRows();
+        }
+
+        UpdateMappingHighlights();
+        RefreshConflicts();
+        RebuildBindingRows();
+        if (_selectedBindingRow is not null && _selectedBindingRow.Mapping is not null
+            && _profile.Find(_selectedBindingRow.Mapping.MappingId) is null)
+        {
+            SelectedBindingRow = null;
+        }
+
+        if (_selectedKey is not null && !_keyStates.Contains(_selectedKey) && !_extraKeyStates.Contains(_selectedKey))
+        {
+            SelectedKey = null;
+        }
+
+        if (_selectedMouseControl is not null && !_mouseByControlId.ContainsKey(_selectedMouseControl.ControlId))
+        {
+            SelectedMouseControl = null;
+        }
+
+        OnPropertyChanged(nameof(Mappings));
+        OnPropertyChanged(nameof(MappingSummary));
+        OnPropertyChanged(nameof(HasUnsavedChanges));
+        OnPropertyChanged(nameof(TargetSummary));
+        ClearAllMappingsCommand?.RaiseCanExecuteChanged();
+        ClearAllMappingsWithConfirmCommand?.RaiseCanExecuteChanged();
+        ClearSelectedMappingCommand?.RaiseCanExecuteChanged();
+        ClearSelectedMappingWithConfirmCommand?.RaiseCanExecuteChanged();
+        CopyBindingsCommand?.RaiseCanExecuteChanged();
+        PasteBindingsCommand?.RaiseCanExecuteChanged();
+        UndoCommand?.RaiseCanExecuteChanged();
+        RedoCommand?.RaiseCanExecuteChanged();
+    }
+
+    private void RefreshConflicts()
+    {
+        _conflictPreview.Clear();
+        foreach (var error in _profile.Validate())
+        {
+            _conflictPreview.Add($"Error: {error}");
+        }
+
+        var sharedTargets = _profile.Mappings
+            .Where(mapping => mapping.Enabled && mapping.Direction != MappingDirection.GamepadToKeyboard)
+            .GroupBy(mapping => $"{mapping.TargetAction.Type}|{mapping.TargetAction.SemanticId ?? mapping.TargetAction.ControlId.ToString()}")
+            .Where(group => group.Count() > 1);
+        foreach (var group in sharedTargets)
+        {
+            var first = group.First();
+            var label = TargetLabelForMapping(first);
+            _conflictPreview.Add($"Shared target: {label} is targeted by {group.Count()} inputs.");
+        }
+
+        OnPropertyChanged(nameof(HasConflicts));
+        OnPropertyChanged(nameof(ConflictSummary));
     }
 
     // Input handling
@@ -634,6 +2665,43 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
     {
         RunOnUiThread(() =>
         {
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (e.InputDevice is Mouse mouse)
+            {
+                // With a specific mouse selected, ignore raw events from other devices so a
+                // second mouse cannot light the selected model's buttons or trigger detect.
+                // "Any mouse" keeps listening to every device.
+                var matchesDevice = _selectedMouseOption is null
+                    || _selectedMouseOption.IsAny
+                    || string.Equals(
+                        _selectedMouseOption.DeviceKey,
+                        MouseControls.GetDeviceKey(mouse),
+                        StringComparison.OrdinalIgnoreCase);
+                if (!matchesDevice)
+                {
+                    return;
+                }
+
+                var semantic = MouseControls.SemanticFromInputKey(e.Key);
+                if (semantic is not null
+                    && _mouseByControlId.TryGetValue(semantic, out var mouseState))
+                {
+                    mouseState.IsPressed = e.IsDown;
+                }
+
+                if (_isDetecting && e.IsDown && semantic is not null
+                    && MouseControls.TryGetBySemantic(semantic, out var mouseDefinition))
+                {
+                    CompleteDetectMouse(mouseDefinition);
+                }
+
+                return;
+            }
+
             if (_keysByInputKey.TryGetValue(e.Key, out var keyState))
             {
                 keyState.IsPressed = e.IsDown;
@@ -652,6 +2720,11 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
     {
         RunOnUiThread(() =>
         {
+            if (_disposed)
+            {
+                return;
+            }
+
             // Update keyboard key pressed states from snapshot. Prefer the semantic key id:
             // hardware backends store the logical InputKey as the native code, while visual
             // layouts carry scan codes, and those differ for several extended keys.
@@ -690,6 +2763,8 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
                 }
             }
 
+            UpdateMouseButtonStates(snapshot);
+
             // Handle detect mode
             if (_isDetecting)
             {
@@ -702,6 +2777,22 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
                         return;
                     }
                 }
+
+                foreach (var (id, value) in snapshot.MouseState)
+                {
+                    if (!value.IsPressed || !MatchesSelectedMouseDevice(id.DeviceId))
+                    {
+                        continue;
+                    }
+
+                    var semantic = value.InputId.SemanticId;
+                    if (semantic is not null && MouseControls.TryGetBySemantic(semantic, out var mouseDefinition))
+                    {
+                        CompleteDetectMouse(mouseDefinition);
+                        return;
+                    }
+                }
+
                 foreach (var (id, value) in snapshot.GamepadState)
                 {
                     if (value.IsPressed)
@@ -712,6 +2803,90 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
                 }
             }
         });
+    }
+
+    /// <summary>
+    /// True when a state-store mouse device id belongs to the currently selected mouse, or when
+    /// "Any mouse" is selected (which accepts every device and the wildcard id).
+    /// </summary>
+    private bool MatchesSelectedMouseDevice(string? stateDeviceId)
+    {
+        if (_selectedMouseOption is null || _selectedMouseOption.IsAny)
+        {
+            return true;
+        }
+
+        return !string.IsNullOrEmpty(stateDeviceId)
+            && string.Equals(stateDeviceId, SelectedMouseDeviceId, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void UpdateMouseButtonStates(InputSnapshot snapshot)
+    {
+        foreach (var state in _mouseStates)
+        {
+            if (state.IsPseudoMovement || state.IsAxis || state.Definition is null)
+            {
+                continue;
+            }
+
+            if (snapshot.TryGetMouseValue(SelectedMouseDeviceId, state.SemanticId, out var value))
+            {
+                state.IsPressed = value.IsPressed;
+                state.AnalogValue = value.IsDigital ? 0 : value.AnalogValue;
+            }
+            else
+            {
+                state.IsPressed = false;
+                state.AnalogValue = 0;
+            }
+        }
+    }
+
+    private void CompleteDetectMouse(MouseControlDefinition definition)
+    {
+        _isDetecting = false;
+        OnPropertyChanged(nameof(IsCapturing));
+        _editor.StartSelectingSource(MappingDirection.MouseToGamepad);
+        var physicalId = MouseControls.ToPhysicalInputId(definition, SelectedMouseDeviceId);
+        var result = _editor.SelectSource(physicalId);
+        if (!result.IsValid)
+        {
+            FinishMapping(result.ErrorMessage ?? "Detect failed.");
+            return;
+        }
+
+        var visual = _mouseByControlId.TryGetValue(definition.Id, out var state) ? state : null;
+        SelectedKey = null;
+        SelectedControl = null;
+        SelectedMouseControl = visual;
+        StatusMessage = $"Detected: {definition.DisplayName}. Choose a controller control as target.";
+    }
+
+    private void CompleteDetectMovement()
+    {
+        _isDetecting = false;
+        OnPropertyChanged(nameof(IsCapturing));
+        if (!MouseControls.TryGet(MouseControls.MoveX, out var moveX))
+        {
+            FinishMapping("Detect failed.");
+            return;
+        }
+
+        _editor.StartSelectingSource(MappingDirection.MouseToGamepad);
+        var physicalId = MouseControls.ToPhysicalInputId(moveX, SelectedMouseDeviceId);
+        var result = _editor.SelectSource(physicalId);
+        if (!result.IsValid)
+        {
+            FinishMapping(result.ErrorMessage ?? "Detect failed.");
+            return;
+        }
+
+        SelectedKey = null;
+        SelectedControl = null;
+        SelectedMouseControl = _mouseByControlId.TryGetValue(MouseControls.Movement, out var movement)
+            ? movement
+            : null;
+        StatusMessage = "Detected: Mouse movement. Choose a controller control as target.";
     }
 
     private void CompleteDetectFromInput(PhysicalInputId inputId, TargetAction targetAction)
@@ -751,10 +2926,22 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
             key.IsMapped = false;
         }
 
+        foreach (var key in _extraKeyStates)
+        {
+            key.IsSelected = false;
+            key.IsMapped = false;
+        }
+
         foreach (var control in _controlStates)
         {
             control.IsSelected = false;
             control.IsMapped = false;
+        }
+
+        foreach (var mouse in _mouseStates)
+        {
+            mouse.IsSelected = false;
+            mouse.IsMapped = false;
         }
 
         foreach (var mapping in _profile.Mappings)
@@ -770,6 +2957,16 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
                 if (sourceKey is not null)
                 {
                     sourceKey.IsMapped = true;
+                }
+            }
+            else if (MouseControls.IsMouseDevice(mapping.SourceInputId.DeviceId))
+            {
+                var controlId = MouseControls.IsMovementSource(mapping.SourceInputId)
+                    ? MouseControls.Movement
+                    : mapping.SourceInputId.SemanticId;
+                if (controlId is not null && _mouseByControlId.TryGetValue(controlId, out var mouseState))
+                {
+                    mouseState.IsMapped = true;
                 }
             }
             else
@@ -793,6 +2990,11 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         {
             _selectedControl.IsSelected = true;
         }
+
+        if (_selectedMouseControl is not null)
+        {
+            _selectedMouseControl.IsSelected = true;
+        }
     }
 
     private void ApplyTargetHighlight(TargetAction targetAction)
@@ -800,7 +3002,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         if (targetAction.Type == TargetActionType.KeyboardKey)
         {
             if (targetAction.ControlId <= int.MaxValue &&
-                _keysByInputKey.TryGetValue((InputKey)(int)targetAction.ControlId, out var targetKey))
+                TryGetKeyState((InputKey)(int)targetAction.ControlId, out var targetKey))
             {
                 targetKey.IsMapped = true;
             }
@@ -821,7 +3023,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         if (source.SemanticId is { } semantic && semantic.StartsWith(keyPrefix, StringComparison.Ordinal))
         {
             var keyName = semantic[keyPrefix.Length..];
-            var bySemantic = _keyStates.FirstOrDefault(state =>
+            var bySemantic = _keyStates.Concat(_extraKeyStates).FirstOrDefault(state =>
                 string.Equals(state.InputKey.ToString(), keyName, StringComparison.Ordinal));
             if (bySemantic is not null)
             {
@@ -832,7 +3034,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         return _keyStates.FirstOrDefault(state => state.Definition.ScanCode == source.NativeCode);
     }
 
-    private VisualControlState? FindControlForSource(PhysicalInputId source)
+    internal VisualControlState? FindControlForSource(PhysicalInputId source)
     {
         if (!string.IsNullOrEmpty(source.SemanticId))
         {
@@ -955,6 +3157,20 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
                     : keySemantic;
             }
         }
+        else if (MouseControls.IsMouseDevice(source.DeviceId))
+        {
+            if (MouseControls.IsMovementSource(source))
+            {
+                return "Movement";
+            }
+
+            if (MouseControls.TryGetBySemantic(source.SemanticId, out var mouseDefinition))
+            {
+                return mouseDefinition.DisplayName;
+            }
+
+            return source.SemanticId ?? source.NativeCode.ToString();
+        }
         else if (!string.IsNullOrEmpty(source.SemanticId))
         {
             var control = _selectedControllerLayout?.FindBySemanticId(source.SemanticId);
@@ -969,28 +3185,96 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         return source.NativeCode.ToString();
     }
 
-    private void ApplySearchFilter()
+    internal string SourceLabelForMapping(InputMapping mapping)
     {
-        var term = (SearchText ?? string.Empty).Trim();
-        foreach (var key in _keyStates)
+        if (MouseControls.IsMouseDevice(mapping.SourceInputId.DeviceId))
         {
-            var matches = string.IsNullOrEmpty(term)
-                || key.Label.Contains(term, System.StringComparison.OrdinalIgnoreCase)
-                || key.InputKey.ToString().Contains(term, System.StringComparison.OrdinalIgnoreCase);
-            // Visibility handled by view through data template
+            if (MouseControls.IsMovementSource(mapping.SourceInputId))
+            {
+                return "Mouse movement";
+            }
+
+            if (MouseControls.TryGetBySemantic(mapping.SourceInputId.SemanticId, out var mouseDef))
+            {
+                return mouseDef.DisplayName;
+            }
         }
+
+        if (mapping.SourceInputId.InputKind == InputKind.Key)
+        {
+            var key = PresetMappingAdapter.ResolveKeyboardKey(mapping.SourceInputId);
+            if (TryGetKeyState(key, out var keyState))
+            {
+                return keyState.Label;
+            }
+        }
+
+        if (mapping.SourceInputId.InputKind != InputKind.Key
+            && !MouseControls.IsMouseDevice(mapping.SourceInputId.DeviceId))
+        {
+            var control = FindControlForSource(mapping.SourceInputId);
+            if (control is not null)
+            {
+                return control.Label;
+            }
+        }
+
+        return DescribeSource(mapping.SourceInputId);
+    }
+
+    internal string TargetLabelForMapping(InputMapping mapping)
+    {
+        if (mapping.TargetAction.Type == TargetActionType.KeyboardKey
+            && mapping.TargetAction.ControlId <= int.MaxValue)
+        {
+            var key = (InputKey)(int)mapping.TargetAction.ControlId;
+            return TryGetKeyState(key, out var keyState) ? keyState.Label : key.ToString();
+        }
+
+        var control = FindControlForTarget(mapping.TargetAction);
+        if (control is not null)
+        {
+            return control.Label;
+        }
+
+        return mapping.TargetAction.Label
+            ?? mapping.TargetAction.SemanticId
+            ?? mapping.TargetAction.ControlId.ToString();
     }
 
     // Layout rebuild
+    private bool TryGetKeyState(InputKey key, out VisualKeyState state)
+    {
+        if (_keysByInputKey.TryGetValue(key, out var existing))
+        {
+            state = existing;
+            return true;
+        }
+
+        state = null!;
+        return false;
+    }
+
+    private VisualKeyState EnsureTransientKeyState(KeyboardKeyDefinition definition)
+    {
+        if (_keysByInputKey.TryGetValue(definition.InputKey, out var existing))
+        {
+            return existing;
+        }
+
+        var state = new VisualKeyState(definition);
+        _keysByInputKey[definition.InputKey] = state;
+        _extraKeyStates.Add(state);
+        return state;
+    }
+
     private void RebuildKeyboardKeys()
     {
-        if (_selectedKey is not null)
-        {
-            SelectedKey = null;
-        }
+        SelectedKey = null;
 
         _keyStates.Clear();
         _keysByInputKey.Clear();
+        _extraKeyStates.Clear();
 
         if (SelectedKeyboardLayout is null) return;
 
@@ -1002,14 +3286,12 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         }
 
         UpdateMappingHighlights();
+        OnPropertyChanged(nameof(CurrentKeyboardModelLabel));
     }
 
     private void RebuildControllerControls()
     {
-        if (_selectedControl is not null)
-        {
-            SelectedControl = null;
-        }
+        SelectedControl = null;
 
         _controlStates.Clear();
         _controlsById.Clear();
@@ -1026,10 +3308,324 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         UpdateMappingHighlights();
     }
 
+    private void RebuildVisibleMouseControls()
+    {
+        _visibleMouseControls.Clear();
+        foreach (var state in _mouseStates)
+        {
+            if (state.IsAxis)
+            {
+                continue;
+            }
+
+            if (state.IsHiddenByLayout)
+            {
+                continue;
+            }
+
+            if (state.IsHorizontalWheel && !_showAllMouseControls)
+            {
+                continue;
+            }
+
+            if (state.IsPseudoMovement && _mouseLayoutRows.All(row =>
+                !string.Equals(row.ControlId, MouseControls.Movement, StringComparison.OrdinalIgnoreCase)))
+            {
+                // Always include the movement control below.
+            }
+
+            _visibleMouseControls.Add(state);
+        }
+    }
+
+    private void ApplySearchFilter()
+    {
+        // Keyboard search is surfaced through the binding list; kept for compatibility.
+        RebuildBindingRows();
+    }
+
     public void Dispose()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
         _host.InputManager.InputActivity -= OnInputActivity;
+        _host.InputManager.InputDeviceChanged -= OnInputDeviceChanged;
+        _host.MouseMovementObserved -= OnMouseMovementObserved;
+        _host.PropertyChanged -= OnHostPropertyChanged;
         _inputStateStore.StateChanged -= OnInputStateChanged;
+        _circular.PresetSelectionChanged -= OnCircularPresetSelectionChanged;
+        _movementCts?.Cancel();
+        _movementCts?.Dispose();
+        _movementCts = null;
+    }
+
+    private sealed record ProfileSnapshot(
+        string KeyboardLayoutId,
+        string ControllerVisualLayoutId,
+        MouseLayoutProfile MouseLayout,
+        List<InputMapping> Mappings);
+}
+
+/// <summary>One row in the per-profile mouse model correction table.</summary>
+public sealed class MouseLayoutRowViewModel : ObservableObject
+{
+    private readonly VisualMapperViewModel _owner;
+    private readonly MouseControlDefinition _definition;
+    private readonly IReadOnlyList<ModelPartOption> _partOptions;
+
+    public MouseLayoutRowViewModel(
+        VisualMapperViewModel owner,
+        MouseControlDefinition definition,
+        IReadOnlyList<ModelPartOption> partOptions)
+    {
+        _owner = owner;
+        _definition = definition;
+        _partOptions = partOptions;
+    }
+
+    public string ControlId => _definition.Id;
+    public string Label => _definition.DisplayName;
+    public string DefaultPartFileName => _definition.DefaultPartFileName;
+    public IReadOnlyList<ModelPartOption> PartFileOptions => _partOptions;
+
+    public string SelectedPartFileName
+    {
+        get
+        {
+            var effective = _owner.GetEffectivePartFileName(_definition);
+            return string.IsNullOrEmpty(effective) ? string.Empty : effective;
+        }
+        set
+        {
+            _owner.UpdateMouseLayoutPart(_definition.Id, value);
+            Refresh();
+        }
+    }
+
+    public bool IsHidden
+    {
+        get => _owner.MouseLayout.HiddenControls.Contains(_definition.Id);
+        set
+        {
+            _owner.UpdateMouseHidden(_definition.Id, value);
+            Refresh();
+        }
+    }
+
+    public bool IsOverride => _owner.MouseLayout.PartOverrides.TryGetValue(_definition.Id, out var value)
+        && !string.IsNullOrWhiteSpace(value)
+        && !string.Equals(value, _definition.DefaultPartFileName, StringComparison.OrdinalIgnoreCase);
+
+    internal void Refresh()
+    {
+        OnPropertyChanged(nameof(SelectedPartFileName));
+        OnPropertyChanged(nameof(IsHidden));
+        OnPropertyChanged(nameof(IsOverride));
+    }
+}
+
+/// <summary>One row in the searchable/filterable binding list.</summary>
+public sealed class BindingRowViewModel : ObservableObject
+{
+    private bool _isSelected;
+
+    private BindingRowViewModel(string selectionKey)
+    {
+        SelectionKey = selectionKey;
+    }
+
+    public string SelectionKey { get; }
+    public InputMapping? Mapping { get; init; }
+    public InputKey? KeySource { get; init; }
+    public string? MouseControlId { get; init; }
+    public string? ControllerControlId { get; init; }
+    public string SourceLabel { get; init; } = string.Empty;
+    public string TargetLabel { get; init; } = string.Empty;
+    public string DirectionLabel { get; init; } = string.Empty;
+    public bool IsAssigned { get; init; }
+    public bool IsMouse { get; init; }
+    public bool IsEnabled { get; init; } = true;
+    public string Summary { get; init; } = string.Empty;
+    public string StatusBadge => IsAssigned ? (IsEnabled ? DirectionLabel : $"{DirectionLabel} · disabled") : "Unassigned";
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set => SetProperty(ref _isSelected, value);
+    }
+
+    internal static BindingRowViewModel FromMapping(VisualMapperViewModel owner, InputMapping mapping)
+    {
+        var sourceLabel = owner.SourceLabelForMapping(mapping);
+        var targetLabel = owner.TargetLabelForMapping(mapping);
+        var isMouse = mapping.Direction == MappingDirection.MouseToGamepad
+            || MouseControls.IsMouseDevice(mapping.SourceInputId.DeviceId);
+        var directionLabel = mapping.Direction switch
+        {
+            MappingDirection.KeyboardToGamepad => "Keyboard → Controller",
+            MappingDirection.GamepadToKeyboard => "Controller → Keyboard",
+            _ => "Mouse → Controller",
+        };
+        var isKey = mapping.Direction == MappingDirection.KeyboardToGamepad
+            && PresetMappingAdapter.ResolveKeyboardKey(mapping.SourceInputId) is var key && key != InputKey.None;
+        return new BindingRowViewModel($"mapping:{mapping.MappingId}")
+        {
+            Mapping = mapping,
+            KeySource = isKey ? PresetMappingAdapter.ResolveKeyboardKey(mapping.SourceInputId) : null,
+            MouseControlId = isMouse
+                ? MouseControls.IsMovementSource(mapping.SourceInputId)
+                    ? MouseControls.Movement
+                    : mapping.SourceInputId.SemanticId
+                : null,
+            ControllerControlId = mapping.Direction == MappingDirection.GamepadToKeyboard
+                ? owner.FindControlForSource(mapping.SourceInputId)?.ControlId
+                : null,
+            SourceLabel = sourceLabel,
+            TargetLabel = targetLabel,
+            DirectionLabel = directionLabel,
+            IsAssigned = true,
+            IsMouse = isMouse,
+            IsEnabled = mapping.Enabled,
+            Summary = $"{sourceLabel} → {targetLabel}",
+        };
+    }
+
+    internal static BindingRowViewModel FromKey(VisualMapperViewModel owner, VisualKeyState keyState) =>
+        new($"key:{keyState.InputKey}")
+        {
+            KeySource = keyState.InputKey,
+            SourceLabel = keyState.Label,
+            TargetLabel = "Unassigned",
+            DirectionLabel = "Keyboard",
+            IsAssigned = false,
+            Summary = $"{keyState.Label} → (unassigned)",
+        };
+
+    internal static BindingRowViewModel FromMouse(VisualMapperViewModel owner, VisualMouseState mouseState) =>
+        new($"mouse:{mouseState.ControlId}")
+        {
+            MouseControlId = mouseState.ControlId,
+            SourceLabel = mouseState.Label,
+            TargetLabel = "Unassigned",
+            DirectionLabel = "Mouse",
+            IsAssigned = false,
+            IsMouse = true,
+            Summary = $"{mouseState.Label} → (unassigned)",
+        };
+}
+
+/// <summary>
+/// Visual state of a single mouse control on the mapper, including the pseudo movement
+/// control backed by live relative movement observations.
+/// </summary>
+public sealed class VisualMouseState : ObservableObject
+{
+    private bool _isPressed;
+    private bool _isSelected;
+    private bool _isMapped;
+    private bool _isHovered;
+    private double _analogValue;
+    private bool _showAllControls;
+    private bool _isHiddenByLayout;
+
+    public VisualMouseState(MouseControlDefinition definition)
+    {
+        Definition = definition;
+        ControlId = definition.Id;
+        Label = definition.DisplayName;
+        InputKey = definition.Key;
+        SemanticId = definition.Id;
+        IsAxis = definition.IsAxis;
+        IsWheel = definition.IsWheel;
+        IsHorizontalWheel = definition.IsHorizontalWheel;
+        AvailableByDefault = definition.AvailableByDefault;
+    }
+
+    public VisualMouseState(
+        string controlId,
+        string label,
+        InputKey inputKey,
+        bool isMovement,
+        bool isPseudoMovement,
+        bool availableByDefault)
+    {
+        ControlId = controlId;
+        Label = label;
+        InputKey = inputKey;
+        SemanticId = controlId;
+        IsMovement = isMovement;
+        IsPseudoMovement = isPseudoMovement;
+        AvailableByDefault = availableByDefault;
+    }
+
+    public MouseControlDefinition? Definition { get; }
+    public string ControlId { get; }
+    public string Label { get; }
+    public InputKey InputKey { get; }
+    public string SemanticId { get; }
+    public bool IsMovement { get; }
+    public bool IsPseudoMovement { get; }
+    public bool IsAxis { get; }
+    public bool IsWheel { get; }
+    public bool IsHorizontalWheel { get; }
+    public bool AvailableByDefault { get; }
+    public bool IsHiddenByLayout => _isHiddenByLayout;
+    public bool IsAvailable => !_isHiddenByLayout && (AvailableByDefault || IsPseudoMovement || _showAllControls);
+    public bool IsPressed
+    {
+        get => _isPressed;
+        set => SetProperty(ref _isPressed, value);
+    }
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set => SetProperty(ref _isSelected, value);
+    }
+
+    public bool IsMapped
+    {
+        get => _isMapped;
+        set => SetProperty(ref _isMapped, value);
+    }
+
+    public bool IsHovered
+    {
+        get => _isHovered;
+        set => SetProperty(ref _isHovered, value);
+    }
+
+    public double AnalogValue
+    {
+        get => _analogValue;
+        set => SetProperty(ref _analogValue, value);
+    }
+
+    internal void SetShowAll(bool showAll)
+    {
+        if (_showAllControls == showAll)
+        {
+            return;
+        }
+
+        _showAllControls = showAll;
+        OnPropertyChanged(nameof(IsAvailable));
+    }
+
+    internal void SetHiddenByLayout(bool hidden)
+    {
+        if (_isHiddenByLayout == hidden)
+        {
+            return;
+        }
+
+        _isHiddenByLayout = hidden;
+        OnPropertyChanged(nameof(IsHiddenByLayout));
+        OnPropertyChanged(nameof(IsAvailable));
     }
 }
 

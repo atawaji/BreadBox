@@ -3,6 +3,7 @@ namespace Bread.Desktop.Tests;
 using Bread.Application;
 using Bread.Application.Logging;
 using Bread.Application.Tests;
+using Bread.Core.Analog;
 using Bread.Core.Domain;
 using Bread.Core.Emulation;
 using Bread.Core.Masking;
@@ -545,5 +546,40 @@ public class MainViewModelTests
             && entry.Message == "Starting emulation failed: the virtual controller driver is not installed");
         Assert.Equal(SlotInvalidationReason.VirtualBus_Not_Installed, vm.Slots[0].InvalidateReason);
         Assert.Equal("Virtual controller driver is not installed", vm.Slots[0].StatusText);
+    }
+
+    [Fact]
+    public void CircularDiagnostics_AreOptInAndCanBeCleared()
+    {
+        using var fixture = new HostFixture();
+        using var host = fixture.CreateHost();
+        using var vm = new MainViewModel(host, new LogHub(capacity: 50));
+
+        Assert.False(vm.CircularDiagnosticsEnabled);
+        Assert.False(host.AnalogRuntime.CircularDiagnosticsEnabled);
+        Assert.StartsWith("0 sample(s)", vm.DiagCircularDiagnostics);
+
+        var changed = ViewModelTestHelpers.RecordPropertyChanged(vm);
+        vm.CircularDiagnosticsEnabled = true;
+        Assert.True(host.AnalogRuntime.CircularDiagnosticsEnabled);
+        Assert.Contains(nameof(MainViewModel.CircularDiagnosticsEnabled), changed);
+        Assert.Contains(nameof(MainViewModel.DiagCircularDiagnostics), changed);
+
+        var profile = new AnalogCircularMotionProfile();
+        profile.LeftStick.Enabled = true;
+        host.AnalogRuntime.SetCircularMotionProfile(profile);
+        var timestamp = System.Diagnostics.Stopwatch.Frequency * 10L;
+        host.AnalogRuntime.SubmitPresetAxis((uint)XboxAxis.X, short.MaxValue, timestamp);
+        host.AnalogRuntime.Update(timestamp + System.Diagnostics.Stopwatch.Frequency / 100L);
+        vm.RefreshDiagnosticsCommand.Execute(null);
+        Assert.False(vm.DiagCircularDiagnostics.StartsWith("0 sample(s)", StringComparison.Ordinal));
+
+        vm.ClearCircularDiagnosticsCommand.Execute(null);
+        Assert.StartsWith("0 sample(s)", vm.DiagCircularDiagnostics);
+        Assert.Empty(host.AnalogRuntime.GetCircularDiagnostics());
+
+        vm.CircularDiagnosticsEnabled = false;
+        Assert.False(host.AnalogRuntime.CircularDiagnosticsEnabled);
+        Assert.StartsWith("0 sample(s)", vm.DiagCircularDiagnostics);
     }
 }

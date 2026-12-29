@@ -5,21 +5,21 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              xmlns:components="clr-namespace:Bread.Desktop.Views.Pages.Components"
-             d:DesignHeight="800"
-             d:DesignWidth="1400"
+             d:DesignHeight="820"
+             d:DesignWidth="1200"
              Foreground="{DynamicResource TextFillColorPrimaryBrush}"
              TextElement.Foreground="{DynamicResource TextFillColorPrimaryBrush}"
              mc:Ignorable="d">
     <Grid Margin="12,12,12,12">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Header: profile + controller layout selector.
-             The keyboard layout selector is intentionally hidden until matching full-size
-             and ISO models exist; the bundled 3D model is the compact board (no numpad). -->
+        <!-- Header: selected target (slot, mapping profile, preset), controller layout and the
+             compact keyboard-model label. The keyboard layout selector stays collapsed until
+             every layout choice has a matching 3D model; the bundled model is the compact board. -->
         <Border Grid.Row="0"
                 Padding="16,12,16,12"
                 Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
@@ -37,128 +37,153 @@
                     <ui:TextBlock Margin="0,4,0,0"
                                   Appearance="Secondary"
                                   FontSize="12"
-                                  Text="Map physical keyboard keys to controller controls, or vice versa." />
+                                  TextWrapping="Wrap"
+                                  Text="Map keyboard keys, mouse buttons, wheel and movement to controller controls, or controller controls to keyboard keys. Edits apply to the selected controller and mapping profile." />
+                    <ui:TextBlock Margin="0,6,0,0"
+                                  FontSize="12"
+                                  FontWeight="SemiBold"
+                                  TextTrimming="CharacterEllipsis"
+                                  Text="{Binding TargetSummary}" />
+                    <ui:TextBlock Margin="0,2,0,0"
+                                  Appearance="Secondary"
+                                  FontSize="12"
+                                  TextTrimming="CharacterEllipsis"
+                                  Text="{Binding CurrentKeyboardModelLabel}" />
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Vertical" Margin="16,0,0,0">
-                    <ui:TextBlock Appearance="Secondary" FontSize="12" Text="Controller Layout" />
-                    <ComboBox Grid.Column="1"
-                              ItemsSource="{Binding ControllerLayouts}"
-                              DisplayMemberPath="DisplayName"
-                              SelectedItem="{Binding SelectedControllerLayout}"
-                              Width="190"
-                              Margin="0,4,0,0" />
+                    <WrapPanel HorizontalAlignment="Right">
+                        <StackPanel Margin="0,0,10,0">
+                            <ui:TextBlock Appearance="Secondary" FontSize="12" Text="Controller (slot)" />
+                            <ComboBox Width="126"
+                                      Margin="0,4,0,0"
+                                      ItemsSource="{Binding SlotOptions}"
+                                      DisplayMemberPath="DisplayName"
+                                      SelectedItem="{Binding SelectedSlotOption, Mode=TwoWay}"
+                                      ToolTip="Virtual controller slot whose mapping profile is being edited." />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,10,0">
+                            <ui:TextBlock Appearance="Secondary" FontSize="12" Text="Mapping profile" />
+                            <ComboBox Width="170"
+                                      Margin="0,4,0,0"
+                                      ItemsSource="{Binding MappingProfileOptions}"
+                                      DisplayMemberPath="DisplayName"
+                                      SelectedItem="{Binding SelectedMappingProfileOption, Mode=TwoWay}"
+                                      ToolTip="Mapping profile assigned to the selected controller slot." />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,10,0">
+                            <ui:TextBlock Appearance="Secondary" FontSize="12" Text="Preset" />
+                            <ui:TextBlock Margin="0,4,0,0"
+                                          FontWeight="SemiBold"
+                                          FontSize="12.5"
+                                          TextTrimming="CharacterEllipsis"
+                                          MaxWidth="160"
+                                          Text="{Binding SelectedPresetName}"
+                                          ToolTip="Preset currently assigned to the selected slot." />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,10,0">
+                            <ui:TextBlock Appearance="Secondary" FontSize="12" Text="Controller Layout" />
+                            <ComboBox Width="170"
+                                      Margin="0,4,0,0"
+                                      ItemsSource="{Binding ControllerLayouts}"
+                                      DisplayMemberPath="DisplayName"
+                                      SelectedItem="{Binding SelectedControllerLayout, Mode=TwoWay}" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,0,0">
+                            <ui:TextBlock Appearance="Secondary" FontSize="12" Text="Keyboard layout (hidden)" />
+                            <ComboBox Width="170"
+                                      Margin="0,4,0,0"
+                                      Visibility="Collapsed"
+                                      ItemsSource="{Binding KeyboardLayouts}"
+                                      DisplayMemberPath="DisplayName"
+                                      SelectedItem="{Binding SelectedKeyboardLayout, Mode=TwoWay}"
+                                      ToolTip="Shown once every keyboard layout has a matching 3D model." />
+                        </StackPanel>
+                    </WrapPanel>
+
+                    <StackPanel Margin="0,8,0,0"
+                                HorizontalAlignment="Right"
+                                Orientation="Horizontal"
+                                Visibility="{Binding ShowKeyboardSourceSwitch, Converter={StaticResource BoolToVisibility}}">
+                        <ui:TextBlock VerticalAlignment="Center"
+                                      Margin="0,0,8,0"
+                                      Appearance="Secondary"
+                                      FontSize="12"
+                                      Text="Source model shown:" />
+                        <RadioButton Content="Keyboard"
+                                     GroupName="MapperSourceModel"
+                                     IsChecked="{Binding IsKeyboardSourceModelSelected, Mode=TwoWay}" />
+                        <RadioButton Content="Mouse"
+                                     Margin="10,0,0,0"
+                                     GroupName="MapperSourceModel"
+                                     IsChecked="{Binding IsMouseSourceModelSelected, Mode=TwoWay}" />
+                    </StackPanel>
                 </StackPanel>
             </Grid>
         </Border>
 
-        <!-- Main workspace: keyboard left, controller right -->
-        <Grid Grid.Row="1">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="0.5*" />
-                <ColumnDefinition Width="14" />
-                <ColumnDefinition Width="0.5*" />
-            </Grid.ColumnDefinitions>
-
-            <!-- Keyboard Panel -->
-            <Border Grid.Column="0"
-                    Padding="16"
-                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1"
-                    CornerRadius="8">
-                <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-
-                    <StackPanel Grid.Row="0" Margin="0,0,0,12">
-                        <ui:TextBlock FontSize="16"
-                                      FontWeight="SemiBold"
-                                      Text="Keyboard (Compact model)" />
-                        <ui:TextBlock Margin="0,2,0,0"
-                                      Appearance="Secondary"
-                                      FontSize="12"
-                                      Text="The 3D model is the compact board and has no numpad. Keys not shown on the model can still be bound with Detect input." />
-                    </StackPanel>
-
-                    <components:KeyboardVisualView Grid.Row="1" />
-                </Grid>
-            </Border>
-
-            <!-- Grid splitter -->
-            <GridSplitter Grid.Column="1"
-                          Width="14"
-                          Background="{DynamicResource CardStrokeColorDefaultBrush}" />
-
-            <!-- Controller Panel -->
-            <Border Grid.Column="2"
-                    Padding="16"
-                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1"
-                    CornerRadius="8">
-                <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-
-                    <ui:TextBlock Grid.Row="0"
-                                  FontSize="16"
-                                  FontWeight="SemiBold"
-                                  Text="Controller"
-                                  Margin="0,0,0,12" />
-
-                    <components:ControllerVisualView Grid.Row="1" />
-                </Grid>
-            </Border>
-        </Grid>
-
-        <!-- Mapping Inspector -->
-        <Border Grid.Row="2"
-                Padding="16,12,16,12"
+        <!-- Toolbar + mapping inspector -->
+        <Border Grid.Row="1"
+                Margin="0,10,0,0"
+                Padding="16,10,16,10"
                 Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
                 BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
                 BorderThickness="1"
                 CornerRadius="8">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
+            <StackPanel>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                        <ui:TextBlock FontSize="13.5"
+                                      FontWeight="SemiBold"
+                                      Text="{Binding SelectionSummary}" />
+                        <ui:TextBlock Margin="0,2,0,0"
+                                      Appearance="Secondary"
+                                      FontSize="12"
+                                      Text="{Binding StatusMessage}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Center">
+                        <ui:TextBlock Margin="0,0,10,0"
+                                      VerticalAlignment="Center"
+                                      Foreground="{DynamicResource SystemFillColorCautionBrush}"
+                                      FontSize="12"
+                                      FontWeight="SemiBold"
+                                      Text="Unsaved changes"
+                                      Visibility="{Binding HasUnsavedChanges, Converter={StaticResource BoolToVisibility}}" />
+                        <ui:TextBlock VerticalAlignment="Center"
+                                      Appearance="Secondary"
+                                      FontSize="12"
+                                      Text="{Binding MappingSummary}" />
+                    </StackPanel>
+                </Grid>
 
-                <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                    <ui:TextBlock FontSize="14"
-                                  FontWeight="SemiBold"
-                                  Text="{Binding SelectionSummary}" />
-                    <ui:TextBlock Margin="0,2,0,0"
-                                  Appearance="Secondary"
-                                  FontSize="12"
-                                  Text="{Binding StatusMessage}" />
-                </StackPanel>
-
-                <StackPanel Grid.Column="1" Orientation="Horizontal">
-                    <ui:TextBlock Margin="0,0,12,0"
-                                  VerticalAlignment="Center"
-                                  Appearance="Secondary"
-                                  FontSize="12"
-                                  Text="{Binding MappingSummary}" />
+                <WrapPanel Margin="0,8,0,0">
                     <ui:Button Content="Detect input"
                                Command="{Binding DetectInputCommand}"
                                Appearance="Secondary"
-                               Margin="0,0,8,0"
-                               ToolTip="Press any physical key or controller button to use it as the mapping source, including keys not shown on the compact 3D model." />
+                               Margin="0,0,6,6"
+                               ToolTip="Press any physical key, controller button or mouse control to use it as the mapping source, including keys not shown on the compact 3D model." />
                     <ui:Button Content="Map K→G"
                                Command="{Binding StartKeyboardToGamepadCommand}"
                                Appearance="Secondary"
-                               Margin="0,0,8,0" />
+                               Margin="0,0,6,6"
+                               ToolTip="Keyboard key to controller control." />
+                    <ui:Button Content="Map Mouse→G"
+                               Command="{Binding StartMouseToGamepadCommand}"
+                               Appearance="Secondary"
+                               Margin="0,0,6,6"
+                               ToolTip="Mouse button, wheel or movement to controller control." />
                     <ui:Button Content="Map G→K"
                                Command="{Binding StartGamepadToKeyboardCommand}"
                                Appearance="Secondary"
-                               Margin="0,0,8,0" />
-                    <StackPanel Orientation="Vertical" Margin="0,0,10,0" VerticalAlignment="Center">
+                               Margin="0,0,6,6"
+                               ToolTip="Controller control to keyboard key." />
+                    <StackPanel Orientation="Vertical" Margin="2,0,8,6" VerticalAlignment="Center">
                         <ui:TextBlock Appearance="Secondary" FontSize="11" Text="Stick target axis" />
                         <ComboBox Width="84"
                                   Margin="0,2,0,0"
@@ -168,19 +193,498 @@
                             <ComboBoxItem Content="Y axis" />
                         </ComboBox>
                     </StackPanel>
-                    <ui:Button Content="Clear mapping"
-                               Command="{Binding ClearSelectedMappingCommand}"
+                    <ui:Button Content="Undo"
+                               Command="{Binding UndoCommand}"
                                Appearance="Secondary"
-                               Margin="0,0,8,0" />
+                               Margin="0,0,6,6"
+                               ToolTip="Undo the last mapping or mouse layout edit." />
+                    <ui:Button Content="Redo"
+                               Command="{Binding RedoCommand}"
+                               Appearance="Secondary"
+                               Margin="0,0,6,6"
+                               ToolTip="Redo the last undone edit." />
+                    <ui:Button Content="Copy"
+                               Command="{Binding CopyBindingsCommand}"
+                               Appearance="Secondary"
+                               Margin="0,0,6,6"
+                               ToolTip="Copy the selected binding (or every binding that touches the selected key, mouse control or controller control)." />
+                    <ui:Button Content="Paste"
+                               Command="{Binding PasteBindingsCommand}"
+                               Appearance="Secondary"
+                               Margin="0,0,6,6"
+                               ToolTip="Paste copied bindings into the selected mapping profile." />
+                    <ui:Button Content="Clear mapping"
+                               Command="{Binding ClearSelectedMappingWithConfirmCommand}"
+                               Appearance="Secondary"
+                               Margin="0,0,6,6"
+                               ToolTip="Clear the mapping for the selected key, mouse control or controller control." />
                     <ui:Button Content="Cancel"
                                Command="{Binding CancelCommand}"
                                Appearance="Secondary"
-                               Margin="0,0,8,0" />
+                               Margin="0,0,6,6" />
                     <ui:Button Content="Save profile"
                                Command="{Binding SaveProfileCommand}"
-                               Appearance="Primary" />
-                </StackPanel>
-            </Grid>
+                               Appearance="Primary"
+                               Margin="0,0,0,6" />
+                </WrapPanel>
+            </StackPanel>
         </Border>
+
+        <!-- Scrollable workspace: three models, binding list, live mouse feedback, layout
+             correction and circular motion. -->
+        <ScrollViewer Grid.Row="2"
+                      Margin="0,10,0,0"
+                      HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <!-- Three-model row. UniformGrid ignores collapsed children, so narrow windows
+                     show the chosen source model plus the controller, wide windows show all three. -->
+                <UniformGrid Rows="1">
+                    <Border Padding="12"
+                            Margin="0,0,4,0"
+                            Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Visibility="{Binding ShowKeyboardModel, Converter={StaticResource BoolToVisibility}}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="290" />
+                            </Grid.RowDefinitions>
+                            <StackPanel Grid.Row="0" Margin="0,0,0,8">
+                                <ui:TextBlock FontSize="15"
+                                              FontWeight="SemiBold"
+                                              Text="Keyboard" />
+                                <ui:TextBlock Margin="0,2,0,0"
+                                              Appearance="Secondary"
+                                              FontSize="11.5"
+                                              TextWrapping="Wrap"
+                                              Text="Compact 3D board (no numpad). Off-model keys remain bindable through the binding list and Detect input." />
+                            </StackPanel>
+                            <components:KeyboardVisualView Grid.Row="1" />
+                        </Grid>
+                    </Border>
+
+                    <Border Padding="12"
+                            Margin="4,0,4,0"
+                            Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Visibility="{Binding ShowMouseModel, Converter={StaticResource BoolToVisibility}}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="290" />
+                            </Grid.RowDefinitions>
+                            <StackPanel Grid.Row="0" Margin="0,0,0,8">
+                                <ui:TextBlock FontSize="15"
+                                              FontWeight="SemiBold"
+                                              Text="Mouse" />
+                                <ui:TextBlock Margin="0,2,0,0"
+                                              Appearance="Secondary"
+                                              FontSize="11.5"
+                                              TextWrapping="Wrap"
+                                              Text="Live highlight follows the selected mouse device; part layout is correctable per profile below." />
+                            </StackPanel>
+                            <components:MouseVisualView Grid.Row="1" />
+                        </Grid>
+                    </Border>
+
+                    <Border Padding="12"
+                            Margin="4,0,0,0"
+                            Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="290" />
+                            </Grid.RowDefinitions>
+                            <StackPanel Grid.Row="0" Margin="0,0,0,8">
+                                <ui:TextBlock FontSize="15"
+                                              FontWeight="SemiBold"
+                                              Text="Controller" />
+                                <ui:TextBlock Margin="0,2,0,0"
+                                              Appearance="Secondary"
+                                              FontSize="11.5"
+                                              TextWrapping="Wrap"
+                                              Text="{Binding SelectedSlotDisplay}" />
+                            </StackPanel>
+                            <components:ControllerVisualView Grid.Row="1" />
+                        </Grid>
+                    </Border>
+                </UniformGrid>
+
+                <!-- Lower workspace: binding tools on the left, circular motion + conflicts on the right -->
+                <Grid Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="14" />
+                        <ColumnDefinition Width="430" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0">
+                        <!-- Searchable, filterable binding list (non-3D editor, includes off-model keys) -->
+                        <Border Padding="14"
+                                Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Orientation="Vertical" VerticalAlignment="Center">
+                                        <ui:TextBlock FontSize="15" FontWeight="SemiBold" Text="Bindings" />
+                                        <ui:TextBlock Margin="0,2,0,0"
+                                                      Appearance="Secondary"
+                                                      FontSize="11.5"
+                                                      Text="{Binding BindingRowCountText}" />
+                                    </StackPanel>
+                                    <TextBox Grid.Column="1"
+                                             Margin="10,0,0,0"
+                                             VerticalAlignment="Center"
+                                             Text="{Binding BindingSearchText, UpdateSourceTrigger=PropertyChanged}"
+                                             ToolTip="Search the binding list by source, target or direction." />
+                                    <ComboBox Grid.Column="2"
+                                              Width="112"
+                                              Margin="8,0,0,0"
+                                              VerticalAlignment="Center"
+                                              ItemsSource="{Binding BindingFilterOptions}"
+                                              DisplayMemberPath="Label"
+                                              SelectedIndex="{Binding BindingFilterIndex, Mode=TwoWay}" />
+                                </Grid>
+
+                                <ListBox Margin="0,10,0,0"
+                                         Height="230"
+                                         ItemsSource="{Binding BindingRows}"
+                                         SelectedItem="{Binding SelectedBindingRow, Mode=TwoWay}"
+                                         SelectionMode="Single"
+                                         ItemContainerStyle="{StaticResource SelectableListItem}"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0">
+                                                    <ui:TextBlock FontSize="12.5"
+                                                                  FontWeight="SemiBold"
+                                                                  TextTrimming="CharacterEllipsis"
+                                                                  Text="{Binding SourceLabel}" />
+                                                    <ui:TextBlock Margin="0,1,0,0"
+                                                                  Appearance="Secondary"
+                                                                  FontSize="11.5"
+                                                                  TextTrimming="CharacterEllipsis"
+                                                                  Text="{Binding TargetLabel}" />
+                                                </StackPanel>
+                                                <Border Grid.Column="1"
+                                                        Style="{StaticResource Badge}"
+                                                        Margin="8,0,0,0">
+                                                    <ui:TextBlock FontSize="10.5"
+                                                                  FontWeight="SemiBold"
+                                                                  Text="{Binding StatusBadge}" />
+                                                </Border>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+
+                                <WrapPanel Margin="0,10,0,0">
+                                    <ui:Button Content="Copy selected"
+                                               Command="{Binding CopyBindingsCommand}"
+                                               Appearance="Secondary"
+                                               Margin="0,0,6,0" />
+                                    <ui:Button Content="Paste"
+                                               Command="{Binding PasteBindingsCommand}"
+                                               Appearance="Secondary"
+                                               Margin="0,0,6,0" />
+                                    <ui:Button Content="Clear selected"
+                                               Command="{Binding ClearSelectedMappingWithConfirmCommand}"
+                                               Appearance="Secondary"
+                                               Margin="0,0,6,0" />
+                                    <ui:Button Content="Clear all"
+                                               Command="{Binding ClearAllMappingsWithConfirmCommand}"
+                                               Appearance="Danger"
+                                               Margin="0,0,6,0" />
+                                    <ui:Button Content="Apply preset bindings"
+                                               Command="{Binding ApplyPresetBindingsCommand}"
+                                               Appearance="Secondary"
+                                               ToolTip="Replace this profile's keyboard bindings with the bindings of the selected preset; mouse and custom bindings are kept." />
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Live mouse feedback: device selector, vector indicator, control buttons -->
+                        <Border Margin="0,10,0,0"
+                                Padding="14"
+                                Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,14,0">
+                                    <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Movement vector" />
+                                    <Canvas Width="160"
+                                            Height="160"
+                                            ClipToBounds="True"
+                                            Background="{DynamicResource ControlFillColorDefaultBrush}">
+                                        <Ellipse Canvas.Left="5"
+                                                 Canvas.Top="5"
+                                                 Width="150"
+                                                 Height="150"
+                                                 Stroke="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                                 StrokeThickness="1" />
+                                        <Line X1="80" Y1="20" X2="80" Y2="140"
+                                              Stroke="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                              StrokeThickness="1" />
+                                        <Line X1="20" Y1="80" X2="140" Y2="80"
+                                              Stroke="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                              StrokeThickness="1" />
+                                        <Line X1="80"
+                                              Y1="80"
+                                              X2="{Binding MouseVectorEndX}"
+                                              Y2="{Binding MouseVectorEndY}"
+                                              Stroke="{DynamicResource AccentFillColorDefaultBrush}"
+                                              StrokeThickness="3"
+                                              StrokeStartLineCap="Round"
+                                              StrokeEndLineCap="Round" />
+                                        <Ellipse Canvas.Left="76"
+                                                 Canvas.Top="76"
+                                                 Width="8"
+                                                 Height="8"
+                                                 Fill="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    </Canvas>
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="1">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Mouse device" />
+                                            <ComboBox Margin="0,2,0,0"
+                                                      ItemsSource="{Binding MouseDeviceOptions}"
+                                                      DisplayMemberPath="DisplayName"
+                                                      SelectedItem="{Binding SelectedMouseOption, Mode=TwoWay}"
+                                                      ToolTip="Choose which physical mouse drives highlight and per-device mappings." />
+                                        </StackPanel>
+                                        <Ellipse Grid.Column="1"
+                                                 Width="12"
+                                                 Height="12"
+                                                 VerticalAlignment="Bottom"
+                                                 Margin="10,0,0,6"
+                                                 Fill="{Binding IsMouseMoving, Converter={StaticResource BoolToColor}}" />
+                                    </Grid>
+                                    <ui:TextBlock Margin="0,8,0,0"
+                                                  FontWeight="SemiBold"
+                                                  FontSize="12.5"
+                                                  Text="{Binding MouseVectorReadout}" />
+                                    <ui:TextBlock Margin="0,2,0,0"
+                                                  Appearance="Secondary"
+                                                  FontSize="11.5"
+                                                  TextWrapping="Wrap"
+                                                  Text="Raw Input movement is shown live for the selected mouse. Use Map Mouse→G, pick Mouse movement, then choose a controller stick to map both axes." />
+
+                                    <StackPanel Margin="0,10,0,0" Orientation="Horizontal">
+                                        <CheckBox Content="Show controls unavailable on a standard mouse (horizontal wheel)"
+                                                  IsChecked="{Binding ShowAllMouseControls, Mode=TwoWay}"
+                                                  FontSize="12" />
+                                    </StackPanel>
+
+                                    <ItemsControl Margin="0,10,0,0" ItemsSource="{Binding VisibleMouseControls}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <WrapPanel />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <ui:Button Margin="0,0,6,6"
+                                                           Padding="10,5"
+                                                           FontSize="12"
+                                                           Content="{Binding Label}"
+                                                           Command="{Binding DataContext.SelectMouseControlCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                           CommandParameter="{Binding ControlId}">
+                                                    <ui:Button.Style>
+                                                        <Style TargetType="{x:Type ui:Button}"
+                                                               BasedOn="{StaticResource DefaultUiButtonStyle}">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsMapped}" Value="True">
+                                                                    <Setter Property="Background" Value="#1F5F45" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                                    <Setter Property="Background" Value="#24508A" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding IsPressed}" Value="True">
+                                                                    <Setter Property="Background" Value="#B85C12" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </ui:Button.Style>
+                                                </ui:Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- Per-profile mouse model correction -->
+                        <Border Margin="0,10,0,0"
+                                Padding="14"
+                                Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <ui:TextBlock FontSize="15" FontWeight="SemiBold" Text="Mouse model layout" />
+                                        <ui:TextBlock Margin="0,2,0,0"
+                                                      Appearance="Secondary"
+                                                      FontSize="11.5"
+                                                      TextWrapping="Wrap"
+                                                      Text="Correct the 3D mouse model for this profile: hide controls the selected mouse does not expose, or point a control at a different mesh part when detection is incomplete." />
+                                    </StackPanel>
+                                    <ui:Button Grid.Column="1"
+                                               Content="Reset layout"
+                                               Command="{Binding ResetMouseLayoutCommand}"
+                                               Appearance="Secondary"
+                                               VerticalAlignment="Center"
+                                               Margin="10,0,0,0" />
+                                </Grid>
+
+                                <ItemsControl Margin="0,10,0,0" ItemsSource="{Binding MouseLayoutRows}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,2,0,2">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="140" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <ui:TextBlock Grid.Column="0"
+                                                              VerticalAlignment="Center"
+                                                              FontSize="12"
+                                                              TextTrimming="CharacterEllipsis"
+                                                              Text="{Binding Label}" />
+                                                <ComboBox Grid.Column="1"
+                                                          Margin="6,0,0,0"
+                                                          ItemsSource="{Binding PartFileOptions}"
+                                                          DisplayMemberPath="DisplayLabel"
+                                                          SelectedValuePath="FileName"
+                                                          SelectedValue="{Binding SelectedPartFileName, Mode=TwoWay}"
+                                                          ToolTip="Mesh file that represents this mouse control on the 3D model." />
+                                                <CheckBox Grid.Column="2"
+                                                          Margin="10,0,0,0"
+                                                          VerticalAlignment="Center"
+                                                          Content="Hide"
+                                                          IsChecked="{Binding IsHidden, Mode=TwoWay}"
+                                                          ToolTip="Hide this control on the model because the selected mouse does not expose it." />
+                                                <Border Grid.Column="3"
+                                                        Style="{StaticResource Badge}"
+                                                        Margin="8,0,0,0"
+                                                        Visibility="{Binding IsOverride, Converter={StaticResource BoolToVisibility}}">
+                                                    <ui:TextBlock FontSize="10.5" FontWeight="SemiBold" Text="override" />
+                                                </Border>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Right column: circular motion shared with the Presets tab + conflict preview -->
+                    <StackPanel Grid.Column="2">
+                        <Border Padding="14"
+                                Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8">
+                            <StackPanel>
+                                <StackPanel Margin="0,0,0,10">
+                                    <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Circular motion" />
+                                    <ui:TextBlock Margin="0,2,0,8"
+                                                  Appearance="Secondary"
+                                                  FontSize="12"
+                                                  TextWrapping="Wrap"
+                                                  Text="Per-stick transition settings and full 360° rotation bindings are saved in the selected preset and shared with the Presets tab editor." />
+                                    <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Preset" />
+                                    <ComboBox Margin="0,2,0,0"
+                                              ItemsSource="{Binding CircularPresets}"
+                                              DisplayMemberPath="Name"
+                                              SelectedItem="{Binding SelectedCircularPreset, Mode=TwoWay}"
+                                              ToolTip="Preset whose circular-motion and full-rotation settings are edited here." />
+                                </StackPanel>
+
+                                <components:CircularMotionEditorView DataContext="{Binding Circular}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Margin="0,10,0,0"
+                                Padding="14"
+                                Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <ui:TextBlock Grid.Column="0"
+                                                  FontSize="15"
+                                                  FontWeight="SemiBold"
+                                                  Text="Conflict preview" />
+                                    <ui:TextBlock Grid.Column="1"
+                                                  VerticalAlignment="Center"
+                                                  FontSize="12"
+                                                  FontWeight="SemiBold"
+                                                  Text="{Binding ConflictSummary}" />
+                                </Grid>
+                                <ItemsControl Margin="0,8,0,0" ItemsSource="{Binding ConflictPreview}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <ui:TextBlock Margin="0,0,0,4"
+                                                          FontSize="12"
+                                                          TextWrapping="Wrap"
+                                                          Foreground="{DynamicResource SystemFillColorCautionBrush}"
+                                                          Text="{Binding}" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <ui:TextBlock Appearance="Secondary"
+                                              FontSize="11.5"
+                                              TextWrapping="Wrap"
+                                              Text="Validation errors and controller targets shared by more than one input are listed here before you save."
+                                              Visibility="{Binding HasConflicts, Converter={StaticResource InverseBoolToVisibility}}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
+        </ScrollViewer>
     </Grid>
 </UserControl>

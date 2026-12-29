@@ -2,7 +2,6 @@ namespace Bread.Application;
 
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
-using System.Diagnostics;
 using Bread.Core.Analog;
 using Bread.Core.Common;
 using Bread.Core.Domain;
@@ -25,7 +24,7 @@ using Microsoft.Extensions.Logging;
 /// translation pipeline, preset and game-profile persistence and optional HID masking.
 /// The WPF desktop client consumes this facade plus the underlying observables.
 /// </summary>
-public sealed class BreadHost : ObservableObject, IDisposable
+public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
 {
     private readonly BreadHostOptions _options;
     private readonly IInputMonitor _monitor;
@@ -41,8 +40,10 @@ public sealed class BreadHost : ObservableObject, IDisposable
     private readonly MappingExecutor _mappingExecutor;
     private readonly AnalogControlRuntime _analogRuntime;
     private readonly List<MappingProfile> _mappingProfiles;
+    private readonly Dictionary<uint, string> _slotMappingProfiles = new();
     private readonly object _sync = new();
     private readonly object _mappingSync = new();
+    private readonly object _mouseAccumSync = new();
     private readonly Dictionary<uint, Preset> _basePresets = new();
 
     private Preset? _preferredPreset;
@@ -54,6 +55,13 @@ public sealed class BreadHost : ObservableObject, IDisposable
     private string? _lastProfileError;
     private bool _disposed;
     private long _lastAnalogTimestamp;
+    private uint _selectedSlot = 1;
+
+    // Coalesced mouse movement pending between the capture thread and the analogue runtime.
+    private double _pendingMouseX;
+    private double _pendingMouseY;
+    private long _pendingMouseTimestamp;
+    private string? _pendingMouseKey;
 
     public BreadHost(
         BreadHostOptions options,
@@ -126,24 +134,31 @@ public sealed class BreadHost : ObservableObject, IDisposable
 
         InputStateStore = new InputStateStore();
         _mappingProfileStore = new MappingProfileStore(options.MappingProfilesFilePath);
-        _mappingProfiles = LoadMappingProfilesCore();
-        var activeMapping = _mappingProfiles.FirstOrDefault(profile =>
-                string.Equals(profile.ProfileId, "default", StringComparison.OrdinalIgnoreCase))
-            ?? _mappingProfiles.FirstOrDefault();
-        if (activeMapping is null)
+        var mappingDocument = LoadMappingProfilesDocumentCore();
+        _mappingProfiles = mappingDocument.Profiles.ToList();
+        foreach (var pair in mappingDocument.SlotProfiles)
         {
-            activeMapping = new MappingProfile(
+            if (_mappingProfiles.Any(profile =>
+                    string.Equals(profile.ProfileId, pair.Value, StringComparison.OrdinalIgnoreCase)))
+            {
+                _slotMappingProfiles[pair.Key] = pair.Value;
+            }
+        }
+
+        _selectedSlot = mappingDocument.SelectedSlot is >= 1 and <= 4 ? mappingDocument.SelectedSlot.Value : 1;
+        if (_mappingProfiles.Count == 0)
+        {
+            _mappingProfiles.Add(new MappingProfile(
                 profileId: "default",
                 name: "Default Profile",
                 keyboardLayoutId: AnsiKeyboardLayout.LayoutId,
-                controllerVisualLayoutId: XboxControllerLayout.LayoutId);
-            _mappingProfiles.Add(activeMapping);
+                controllerVisualLayoutId: XboxControllerLayout.LayoutId));
         }
 
-        ActiveMappingProfile = activeMapping;
-        _mappingExecutor = new MappingExecutor(ActiveMappingProfile);
+        var activeMapping = ResolveActiveProfileLocked();
+        _mappingExecutor = new MappingExecutor(activeMapping);
         _analogRuntime = new AnalogControlRuntime(
-            ActiveMappingProfile,
+            activeMapping,
             backendId: _xinputBus is HidMaestroBus ? "hidmaestro" : null);
 
         _inputManager = new InputManager(monitor, loggerFactory?.CreateLogger<InputManager>());
@@ -166,6 +181,7 @@ public sealed class BreadHost : ObservableObject, IDisposable
         _inputManager.PropertyChanged += OnInputManagerPropertyChanged;
         _inputManager.EmergencyStop += OnEmergencyStop;
         _inputManager.InputActivity += OnInputActivity;
+        _inputManager.InputDeviceChanged += OnInputDeviceChanged;
         _monitor.MouseMovement += OnMouseMovement;
         InputStateStore.StateChanged += OnInputStateChanged;
         if (_gamepadSource is not null)
@@ -182,6 +198,8 @@ public sealed class BreadHost : ObservableObject, IDisposable
         }
 
         // Load persisted presets and create the initial slots before profiles can be applied.
+        Splitter.PresetAxisSink = this;
+
         var succeeded = PresetManager.Load();
         if (!succeeded)
         {
@@ -201,6 +219,18 @@ public sealed class BreadHost : ObservableObject, IDisposable
             }
         }
 
+        if (FindSlot(_selectedSlot) is null && EmulationManager.Slots.FirstOrDefault() is { } firstSlot)
+        {
+            _selectedSlot = firstSlot.SlotNumber;
+        }
+
+        var resolvedActive = ResolveActiveProfileLocked();
+        if (!ReferenceEquals(resolvedActive, _mappingExecutor.Profile))
+        {
+            _mappingExecutor.SetProfile(resolvedActive);
+            _analogRuntime.SetProfile(resolvedActive);
+        }
+
         ReloadProfilesCore();
         RefreshActiveGameProfile();
     }
@@ -216,6 +246,13 @@ public sealed class BreadHost : ObservableObject, IDisposable
 
     /// <summary>Raised when the persisted presets file could not be parsed.</summary>
     public event EventHandler<PresetLoadFailedEventArgs>? PresetLoadFailed;
+
+    /// <summary>
+    /// Raised for every relative mouse movement reported by the capture layer, before the
+    /// emulation/device/slot filters and regardless of whether emulation is running. The
+    /// desktop visual mapper subscribes to show live pointer movement while idle.
+    /// </summary>
+    public event EventHandler<MouseMovementObservedEventArgs>? MouseMovementObserved;
 
     public BreadHostOptions Options => _options;
 
@@ -245,8 +282,179 @@ public sealed class BreadHost : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>Gets the active visual mapping profile used by the mapper and runtime executor.</summary>
-    public MappingProfile ActiveMappingProfile { get; }
+    /// <summary>
+    /// Gets the virtual controller slot (1-4) currently selected as the editing and runtime target.
+    /// </summary>
+    public uint SelectedSlot
+    {
+        get
+        {
+            lock (_mappingSync)
+            {
+                return _selectedSlot;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets the visual mapping profile bound to the selected slot (or the default profile when
+    /// the selected slot has no explicit assignment). Used by the mapper and runtime executor.
+    /// </summary>
+    public MappingProfile ActiveMappingProfile
+    {
+        get
+        {
+            lock (_mappingSync)
+            {
+                return ResolveActiveProfileLocked();
+            }
+        }
+    }
+
+    /// <summary>Gets the preset currently assigned to the selected slot, when the slot exists.</summary>
+    public Preset? SelectedPreset => FindSlot(SelectedSlot)?.Preset as Preset;
+
+    /// <summary>Returns the mapping profile assigned to a slot, falling back to the active profile.</summary>
+    public MappingProfile GetMappingProfileForSlot(uint slotNumber)
+    {
+        lock (_mappingSync)
+        {
+            if (_slotMappingProfiles.TryGetValue(slotNumber, out var profileId))
+            {
+                var assigned = _mappingProfiles.FirstOrDefault(profile =>
+                    string.Equals(profile.ProfileId, profileId, StringComparison.OrdinalIgnoreCase));
+                if (assigned is not null)
+                {
+                    return assigned;
+                }
+            }
+
+            return ResolveDefaultProfileLocked();
+        }
+    }
+
+    /// <summary>Gets the explicitly assigned mapping profile id for a slot, if any.</summary>
+    public string? GetAssignedMappingProfileId(uint slotNumber)
+    {
+        lock (_mappingSync)
+        {
+            return _slotMappingProfiles.TryGetValue(slotNumber, out var profileId) ? profileId : null;
+        }
+    }
+
+    /// <summary>
+    /// Selects the virtual controller slot that the Visual Mapper and preset editor target.
+    /// While emulation is running the runtime immediately starts driving the newly selected
+    /// slot and releases the previous slot's mapped outputs.
+    /// </summary>
+    public bool SetSelectedSlot(uint slotNumber)
+    {
+        ThrowIfDisposed();
+        var slot = FindSlot(slotNumber);
+        if (slot is null)
+        {
+            return false;
+        }
+
+        var changed = false;
+        lock (_mappingSync)
+        {
+            if (_selectedSlot == slotNumber)
+            {
+                return true;
+            }
+
+            var previousSlot = FindSlot(_selectedSlot);
+            var previousProfile = _mappingExecutor.Profile;
+            if (EmulationManager.IsEmulationStarted && previousSlot is not null)
+            {
+                _mappingExecutor.Reset(previousSlot.Output, _keyboardOutput);
+                ResetAnalogLocked(previousSlot);
+            }
+
+            _selectedSlot = slotNumber;
+            var newProfile = ResolveActiveProfileLocked();
+            ApplyActiveProfileChangeLocked(previousProfile, newProfile, slot);
+            changed = true;
+        }
+
+        if (changed)
+        {
+            PersistMappingDocument();
+            if (EmulationManager.IsEmulationStarted)
+            {
+                ApplyMappings(InputStateStore.CreateSnapshot());
+            }
+
+            OnPropertyChanged(nameof(SelectedSlot));
+            OnPropertyChanged(nameof(ActiveMappingProfile));
+            OnPropertyChanged(nameof(SelectedPreset));
+            RaiseStateChanged();
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Binds a mapping profile to a slot. Assigning the selected slot's profile swaps the
+    /// active runtime profile immediately.
+    /// </summary>
+    public bool AssignMappingProfileToSlot(uint slotNumber, string profileId)
+    {
+        ThrowIfDisposed();
+        ArgumentException.ThrowIfNullOrWhiteSpace(profileId);
+        if (FindSlot(slotNumber) is null)
+        {
+            return false;
+        }
+
+        var changed = false;
+        lock (_mappingSync)
+        {
+            var profile = _mappingProfiles.FirstOrDefault(candidate =>
+                string.Equals(candidate.ProfileId, profileId, StringComparison.OrdinalIgnoreCase));
+            if (profile is null)
+            {
+                return false;
+            }
+
+            if (_slotMappingProfiles.TryGetValue(slotNumber, out var currentId)
+                && string.Equals(currentId, profile.ProfileId, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            _slotMappingProfiles[slotNumber] = profile.ProfileId;
+            changed = true;
+
+            if (slotNumber == _selectedSlot)
+            {
+                var previousProfile = _mappingExecutor.Profile;
+                var selectedSlot = FindSlot(_selectedSlot);
+                if (EmulationManager.IsEmulationStarted && selectedSlot is not null)
+                {
+                    _mappingExecutor.Reset(selectedSlot.Output, _keyboardOutput);
+                    ResetAnalogLocked(selectedSlot);
+                }
+
+                ApplyActiveProfileChangeLocked(previousProfile, profile, selectedSlot);
+            }
+        }
+
+        if (changed)
+        {
+            PersistMappingDocument();
+            if (EmulationManager.IsEmulationStarted)
+            {
+                ApplyMappings(InputStateStore.CreateSnapshot());
+            }
+
+            OnPropertyChanged(nameof(ActiveMappingProfile));
+            RaiseStateChanged();
+        }
+
+        return true;
+    }
 
     /// <summary>Gets the runtime executor that applies the active mapping profile.</summary>
     public MappingExecutor MappingExecutor => _mappingExecutor;
@@ -467,6 +675,22 @@ public sealed class BreadHost : ObservableObject, IDisposable
             _basePresets.Remove(removedNumber);
         }
 
+        lock (_mappingSync)
+        {
+            _slotMappingProfiles.Remove(removedNumber);
+            if (FindSlot(_selectedSlot) is null && EmulationManager.Slots.FirstOrDefault() is { } fallback)
+            {
+                var previousProfile = _mappingExecutor.Profile;
+                _selectedSlot = fallback.SlotNumber;
+                var newProfile = ResolveActiveProfileLocked();
+                ApplyActiveProfileChangeLocked(previousProfile, newProfile, fallback);
+                PersistMappingDocument();
+                OnPropertyChanged(nameof(SelectedSlot));
+                OnPropertyChanged(nameof(ActiveMappingProfile));
+                OnPropertyChanged(nameof(SelectedPreset));
+            }
+        }
+
         RaiseStateChanged();
         return true;
     }
@@ -480,6 +704,8 @@ public sealed class BreadHost : ObservableObject, IDisposable
         ThrowIfDisposed();
         ArgumentNullException.ThrowIfNull(preset);
 
+        var selectedChanged = false;
+        var selectedSlotNumber = SelectedSlot;
         lock (_sync)
         {
             var slot = FindSlot(slotNumber);
@@ -493,7 +719,18 @@ public sealed class BreadHost : ObservableObject, IDisposable
             if (_activeProfilePreset is null)
             {
                 slot.Preset = preset;
+                selectedChanged = slotNumber == selectedSlotNumber;
             }
+        }
+
+        if (EmulationManager.IsEmulationStarted)
+        {
+            CancelAnalogAndCenter();
+        }
+
+        if (selectedChanged)
+        {
+            OnPropertyChanged(nameof(SelectedPreset));
         }
 
         RaiseStateChanged();
@@ -519,6 +756,12 @@ public sealed class BreadHost : ObservableObject, IDisposable
             }
         }
 
+        if (EmulationManager.IsEmulationStarted)
+        {
+            CancelAnalogAndCenter();
+        }
+
+        OnPropertyChanged(nameof(SelectedPreset));
         RaiseStateChanged();
         return true;
     }
@@ -698,6 +941,7 @@ public sealed class BreadHost : ObservableObject, IDisposable
             throw new InvalidOperationException($"Mapping profile is invalid: {string.Join("; ", errors)}");
         }
 
+        var profileSwapped = false;
         lock (_mappingSync)
         {
             var index = _mappingProfiles.FindIndex(existing =>
@@ -711,7 +955,32 @@ public sealed class BreadHost : ObservableObject, IDisposable
                 _mappingProfiles.Add(profile);
             }
 
-            _mappingProfileStore.Save(_mappingProfiles);
+            _mappingProfileStore.SaveDocument(CreateMappingDocumentLocked());
+
+            var active = ResolveActiveProfileLocked();
+            if (!ReferenceEquals(active, _mappingExecutor.Profile))
+            {
+                var selectedSlot = FindSlot(_selectedSlot);
+                if (EmulationManager.IsEmulationStarted && selectedSlot is not null)
+                {
+                    _mappingExecutor.Reset(selectedSlot.Output, _keyboardOutput);
+                    ResetAnalogLocked(selectedSlot);
+                }
+
+                ApplyActiveProfileChangeLocked(_mappingExecutor.Profile, active, selectedSlot);
+                profileSwapped = true;
+            }
+        }
+
+        if (profileSwapped)
+        {
+            if (EmulationManager.IsEmulationStarted)
+            {
+                ApplyMappings(InputStateStore.CreateSnapshot());
+            }
+
+            OnPropertyChanged(nameof(ActiveMappingProfile));
+            RaiseStateChanged();
         }
     }
 
@@ -757,6 +1026,11 @@ public sealed class BreadHost : ObservableObject, IDisposable
         lock (_mappingSync)
         {
             _analogRuntime.SetGameKey(profile?.Name);
+        }
+
+        if (EmulationManager.IsEmulationStarted)
+        {
+            CancelAnalogAndCenter();
         }
 
         OnPropertyChanged(nameof(ActiveGameProfile));
@@ -865,6 +1139,7 @@ public sealed class BreadHost : ObservableObject, IDisposable
         _inputManager.PropertyChanged -= OnInputManagerPropertyChanged;
         _inputManager.EmergencyStop -= OnEmergencyStop;
         _inputManager.InputActivity -= OnInputActivity;
+        _inputManager.InputDeviceChanged -= OnInputDeviceChanged;
         _monitor.MouseMovement -= OnMouseMovement;
         InputStateStore.StateChanged -= OnInputStateChanged;
         if (_gamepadSource is not null)
@@ -899,7 +1174,7 @@ public sealed class BreadHost : ObservableObject, IDisposable
         {
             lock (_mappingSync)
             {
-                var slot = EmulationManager.Slots.FirstOrDefault();
+                var slot = GetSelectedSlot();
                 if (slot is not null)
                 {
                     _mappingExecutor.Reset(slot.Output, _keyboardOutput);
@@ -1089,6 +1364,47 @@ public sealed class BreadHost : ObservableObject, IDisposable
                 }
             }
 
+            var selectedChanged = false;
+            var profileSwapped = false;
+            lock (_mappingSync)
+            {
+                var existing = EmulationManager.Slots.Select(slot => slot.SlotNumber).ToHashSet();
+                var removedAssignments = _slotMappingProfiles.Keys.Where(number => !existing.Contains(number)).ToList();
+                foreach (var number in removedAssignments)
+                {
+                    _slotMappingProfiles.Remove(number);
+                }
+
+                if (FindSlot(_selectedSlot) is null && EmulationManager.Slots.FirstOrDefault() is { } fallback)
+                {
+                    var previousProfile = _mappingExecutor.Profile;
+                    _selectedSlot = fallback.SlotNumber;
+                    var newProfile = ResolveActiveProfileLocked();
+                    profileSwapped = !ReferenceEquals(previousProfile, newProfile);
+                    ApplyActiveProfileChangeLocked(previousProfile, newProfile, fallback);
+                    selectedChanged = true;
+                }
+
+                if (removedAssignments.Count > 0 || selectedChanged)
+                {
+                    PersistMappingDocument();
+                }
+            }
+
+            if (selectedChanged)
+            {
+                OnPropertyChanged(nameof(SelectedSlot));
+                OnPropertyChanged(nameof(ActiveMappingProfile));
+                OnPropertyChanged(nameof(SelectedPreset));
+            }
+
+            if (profileSwapped)
+            {
+                // Slots just appeared; nothing is emulating yet in the Reset path, so no output
+                // release is required beyond the runtime reset performed by ApplyActiveProfileChangeLocked.
+                OnPropertyChanged(nameof(ActiveMappingProfile));
+            }
+
             RaiseStateChanged();
             return;
         }
@@ -1169,7 +1485,7 @@ public sealed class BreadHost : ObservableObject, IDisposable
             {
                 lock (_mappingSync)
                 {
-                    var slot = EmulationManager.Slots.FirstOrDefault();
+                    var slot = GetSelectedSlot();
                     if (slot is not null)
                     {
                         _mappingExecutor.Reset(slot.Output, _keyboardOutput);
@@ -1192,11 +1508,191 @@ public sealed class BreadHost : ObservableObject, IDisposable
         RaiseStateChanged();
     }
 
+    /// <summary>Gets the live circular-motion state for one slot/stick for slot cards.</summary>
+    public CircularStickState GetSlotCircularState(uint slotNumber, AnalogStickId stick)
+    {
+        var slot = FindSlot(slotNumber);
+        var isActiveSlot = slot is not null && slot.SlotNumber == SelectedSlot;
+        if (isActiveSlot)
+        {
+            lock (_mappingSync)
+            {
+                SyncCircularProfileLocked(slot!);
+                return _analogRuntime.GetCircularState(stick);
+            }
+        }
+
+        var settings = ((slot?.Preset as Preset)?.CircularMotion ?? new AnalogCircularMotionProfile()).GetStick(stick);
+        var gateOpen = !settings.HasEnableKey;
+        var effective = settings.Enabled && gateOpen;
+        return new CircularStickState(stick, settings.Enabled, gateOpen, effective, false, false, 0, 0, 0, 0, 0);
+    }
+
+    /// <summary>Enables or disables opt-in requested/emitted circular diagnostics.</summary>
+    public void SetCircularDiagnosticsEnabled(bool enabled) => _analogRuntime.CircularDiagnosticsEnabled = enabled;
+
+    /// <inheritdoc />
+    public bool SubmitPresetAxis(IEmulationSlot slot, uint axis, short value, long timestampTicks)
+    {
+        if (_disposed || !ReferenceEquals(slot, GetSelectedSlot()))
+        {
+            return false;
+        }
+
+        try
+        {
+            lock (_mappingSync)
+            {
+                if (!EmulationManager.IsEmulationStarted)
+                {
+                    return false;
+                }
+
+                var timestamp = Math.Max(timestampTicks, _lastAnalogTimestamp);
+                SyncCircularProfileLocked(slot);
+                _analogRuntime.SubmitPresetAxis(axis, value, timestamp);
+                PublishAnalogLocked(slot, timestamp);
+            }
+
+            return true;
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogDebug(exception, "Routing a preset axis through the analogue runtime failed");
+            return false;
+        }
+    }
+
+    /// <inheritdoc />
+    public bool TriggerPresetFullRotation(
+        IEmulationSlot slot,
+        AnalogStickId stick,
+        FullRotationDirection direction,
+        long timestampTicks)
+    {
+        if (_disposed || !ReferenceEquals(slot, GetSelectedSlot()))
+        {
+            return false;
+        }
+
+        try
+        {
+            lock (_mappingSync)
+            {
+                if (!EmulationManager.IsEmulationStarted)
+                {
+                    return false;
+                }
+
+                var timestamp = Math.Max(timestampTicks, _lastAnalogTimestamp);
+                SyncCircularProfileLocked(slot);
+                _analogRuntime.TriggerFullRotation(stick, direction, timestamp);
+                PublishAnalogLocked(slot, timestamp);
+            }
+
+            return true;
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogDebug(exception, "Routing a preset full-rotation binding failed");
+            return false;
+        }
+    }
+
+    private void SyncCircularProfileLocked(IEmulationSlot slot)
+    {
+        var profile = (slot.Preset as Preset)?.CircularMotion;
+        if (profile is not null)
+        {
+            _analogRuntime.SetCircularMotionProfile(profile);
+        }
+    }
+
+    private void CancelAnalogAndCenter()
+    {
+        try
+        {
+            lock (_mappingSync)
+            {
+                var slot = GetSelectedSlot();
+                if (slot is not null)
+                {
+                    SyncCircularProfileLocked(slot);
+                    ResetAnalogLocked(slot);
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogDebug(exception, "Cancelling analogue motion failed");
+        }
+    }
+
+    private void OnInputDeviceChanged(object? sender, InputDeviceChangedEventArgs e)
+    {
+        if (_disposed || !e.IsRemoved || !EmulationManager.IsEmulationStarted)
+        {
+            return;
+        }
+
+        var slot = GetSelectedSlot();
+        if (slot is null)
+        {
+            return;
+        }
+
+        var matches = (slot.Keyboard is not null && slot.Keyboard.Match(e.ChangedDevice))
+            || (slot.Mouse is not null && slot.Mouse.Match(e.ChangedDevice));
+        if (matches)
+        {
+            CancelAnalogAndCenter();
+        }
+    }
+
     private void OnInputActivity(object? sender, InputEventArgs e)
     {
         if (_disposed)
         {
             return;
+        }
+
+        if (e.InputDevice is Mouse mouse)
+        {
+            // Mouse buttons and wheel steps are discrete controls keyed by stable per-mouse
+            // identity. Relative movement pseudo-events are ignored here; movement uses the
+            // dedicated MouseMovement channel.
+            var semantic = MouseControls.SemanticFromInputKey(e.Key);
+            if (!MouseControls.TryGetBySemantic(semantic, out _))
+            {
+                return;
+            }
+
+            var mouseId = MouseControls.ButtonSource(e.Key, MouseControls.GetStateDeviceId(mouse));
+            InputStateStore.UpdateMouse(mouseId, e.IsDown);
+            return;
+        }
+
+        if (EmulationManager.IsEmulationStarted)
+        {
+            try
+            {
+                lock (_mappingSync)
+                {
+                    var slot = GetSelectedSlot();
+                    if (slot is not null)
+                    {
+                        SyncCircularProfileLocked(slot);
+                        var eventTimestamp = e.Timestamp > 0 ? e.Timestamp : _timeProvider.GetTimestamp();
+                        var timestamp = Math.Max(eventTimestamp, _lastAnalogTimestamp);
+                        _analogRuntime.SetPhysicalKeyState(e.Key, e.IsDown, timestamp);
+                        PublishAnalogLocked(slot, timestamp);
+                    }
+                }
+            }
+            catch (Exception exception)
+            {
+                _logger?.LogDebug(exception, "Updating circular enable key state failed");
+            }
         }
 
         var physicalId = new PhysicalInputId(
@@ -1209,42 +1705,123 @@ public sealed class BreadHost : ObservableObject, IDisposable
 
     private void OnMouseMovement(object? sender, MouseMovementEventArgs e)
     {
-        if (_disposed || !EmulationManager.IsEmulationStarted)
+        if (_disposed)
+        {
+            return;
+        }
+
+        var observedTimestamp = e.TimestampTicks > 0
+            ? e.TimestampTicks
+            : _timeProvider.GetTimestamp();
+        MouseMovementObserved?.Invoke(
+            this,
+            new MouseMovementObservedEventArgs(
+                MouseControls.GetDeviceKey(e.InputDevice),
+                e.DeltaX,
+                e.DeltaY,
+                observedTimestamp));
+
+        if (!EmulationManager.IsEmulationStarted)
+        {
+            return;
+        }
+
+        var slot = GetSelectedSlot();
+        if (slot is null)
+        {
+            return;
+        }
+
+        if (slot.Mouse.DeviceID != 0 && !slot.Mouse.Match(e.InputDevice))
+        {
+            return;
+        }
+
+        var eventTimestamp = e.TimestampTicks > 0
+            ? e.TimestampTicks
+            : _timeProvider.GetTimestamp();
+        lock (_mouseAccumSync)
+        {
+            // Bound the coalesced backlog so a stalled consumer can never accumulate an
+            // unbounded pending delta; the processor clamps output regardless.
+            _pendingMouseX = Math.Clamp(_pendingMouseX + e.DeltaX, -100_000, 100_000);
+            _pendingMouseY = Math.Clamp(_pendingMouseY + e.DeltaY, -100_000, 100_000);
+            _pendingMouseTimestamp = Math.Max(_pendingMouseTimestamp, eventTimestamp);
+            _pendingMouseKey = MouseControls.GetDeviceKey(e.InputDevice);
+        }
+
+        // Never block the capture thread on the mapping lock: flush immediately when the
+        // lock is free, otherwise TickAnalog / ApplyMappings drains the coalesced delta.
+        if (EmulationManager.IsEmulationStarted)
+        {
+            TryFlushPendingMouse();
+        }
+    }
+
+    private void TryFlushPendingMouse()
+    {
+        if (!Monitor.TryEnter(_mappingSync))
         {
             return;
         }
 
         try
         {
-            lock (_mappingSync)
+            if (_disposed || !EmulationManager.IsEmulationStarted)
             {
-                var slot = EmulationManager.Slots.FirstOrDefault();
-                if (slot is null)
-                {
-                    return;
-                }
-
-                if (slot.Mouse.DeviceID != 0 && !slot.Mouse.Match(e.InputDevice))
-                {
-                    return;
-                }
-
-                var eventTimestamp = e.TimestampTicks > 0
-                    ? e.TimestampTicks
-                    : _timeProvider.GetTimestamp();
-                var timestamp = Math.Max(eventTimestamp, _lastAnalogTimestamp);
-                _analogRuntime.ProcessMouseMovement(e.DeltaX, e.DeltaY, timestamp);
-                PublishAnalogLocked(slot, timestamp);
+                return;
             }
+
+            var slot = GetSelectedSlot();
+            if (slot is null)
+            {
+                return;
+            }
+
+            var timestamp = Math.Max(_timeProvider.GetTimestamp(), _lastAnalogTimestamp);
+            timestamp = FlushPendingMouseLocked(timestamp);
+            PublishAnalogLocked(slot, timestamp);
         }
         catch (Exception exception)
         {
             _logger?.LogDebug(exception, "Processing mouse movement for analogue stick mapping failed");
         }
+        finally
+        {
+            Monitor.Exit(_mappingSync);
+        }
+    }
+
+    private long FlushPendingMouseLocked(long timestamp)
+    {
+        double deltaX;
+        double deltaY;
+        long eventTimestamp;
+        string? key;
+        lock (_mouseAccumSync)
+        {
+            deltaX = _pendingMouseX;
+            deltaY = _pendingMouseY;
+            eventTimestamp = _pendingMouseTimestamp;
+            key = _pendingMouseKey;
+            _pendingMouseX = 0;
+            _pendingMouseY = 0;
+            _pendingMouseTimestamp = 0;
+        }
+
+        if (deltaX == 0 && deltaY == 0)
+        {
+            return timestamp;
+        }
+
+        var effectiveTimestamp = Math.Max(timestamp, eventTimestamp);
+        _analogRuntime.ProcessMouseMovement(key, deltaX, deltaY, effectiveTimestamp);
+        return effectiveTimestamp;
     }
 
     private void PublishAnalogLocked(IEmulationSlot slot, long timestamp)
     {
+        SyncCircularProfileLocked(slot);
         var frame = _analogRuntime.Update(timestamp);
         _analogRuntime.Publish(slot.Output, frame);
         _lastAnalogTimestamp = timestamp;
@@ -1252,12 +1829,49 @@ public sealed class BreadHost : ObservableObject, IDisposable
 
     private void ResetAnalogLocked(IEmulationSlot? slot)
     {
+        lock (_mouseAccumSync)
+        {
+            _pendingMouseX = 0;
+            _pendingMouseY = 0;
+            _pendingMouseTimestamp = 0;
+            _pendingMouseKey = null;
+        }
+
         _analogRuntime.Reset();
         _lastAnalogTimestamp = 0;
         if (slot is not null)
         {
             _analogRuntime.Publish(slot.Output, _analogRuntime.LastFrame);
         }
+    }
+
+    private IEmulationSlot? GetSelectedSlot() =>
+        FindSlot(SelectedSlot) ?? EmulationManager.Slots.FirstOrDefault();
+
+    private InputSnapshot FilterSnapshotForSlot(IEmulationSlot slot, InputSnapshot snapshot)
+    {
+        if (snapshot.MouseState.Count == 0)
+        {
+            return snapshot;
+        }
+
+        var slotMouse = slot.Mouse;
+        if (slotMouse is null || slotMouse.DeviceID == 0)
+        {
+            return snapshot;
+        }
+
+        var allowed = MouseControls.GetStateDeviceId(slotMouse);
+        var filtered = new Dictionary<PhysicalInputId, InputValue>();
+        foreach (var pair in snapshot.MouseState)
+        {
+            if (string.Equals(pair.Key.DeviceId, allowed, StringComparison.OrdinalIgnoreCase))
+            {
+                filtered[pair.Key] = pair.Value;
+            }
+        }
+
+        return new InputSnapshot(snapshot.KeyboardState, snapshot.GamepadState, snapshot.TimestampTicks, filtered);
     }
 
     private void OnGamepadSnapshot(object? sender, GamepadInputSnapshotEventArgs e)
@@ -1293,21 +1907,26 @@ public sealed class BreadHost : ObservableObject, IDisposable
         {
             lock (_mappingSync)
             {
-                var slot = EmulationManager.Slots.FirstOrDefault();
+                var slot = GetSelectedSlot();
                 if (slot is null)
                 {
                     return;
                 }
 
                 var timestamp = Math.Max(
-                    snapshot.TimestampTicks > 0 ? snapshot.TimestampTicks : Stopwatch.GetTimestamp(),
+                    snapshot.TimestampTicks > 0 ? snapshot.TimestampTicks : _timeProvider.GetTimestamp(),
                     _lastAnalogTimestamp);
+                timestamp = FlushPendingMouseLocked(timestamp);
+                SyncCircularProfileLocked(slot);
+                var slotSnapshot = FilterSnapshotForSlot(slot, snapshot);
                 _mappingExecutor.Apply(
-                    snapshot,
+                    slotSnapshot,
                     slot.Output,
                     _keyboardOutput,
                     _analogRuntime,
-                    (right, rawValue) => _analogRuntime.CalibrateTrigger(right, rawValue));
+                    (right, rawValue) => _analogRuntime.CalibrateTrigger(right, rawValue),
+                    fullRotationSink: _analogRuntime,
+                    timestampTicks: timestamp);
                 PublishAnalogLocked(slot, timestamp);
             }
         }
@@ -1317,11 +1936,11 @@ public sealed class BreadHost : ObservableObject, IDisposable
         }
     }
 
-    private List<MappingProfile> LoadMappingProfilesCore()
+    private MappingProfileStoreDocument LoadMappingProfilesDocumentCore()
     {
         try
         {
-            return _mappingProfileStore.Load().ToList();
+            return _mappingProfileStore.LoadDocument();
         }
         catch (Exception exception)
         {
@@ -1329,7 +1948,71 @@ public sealed class BreadHost : ObservableObject, IDisposable
                 exception,
                 "Reading mapping profiles from {File} failed; using defaults",
                 _mappingProfileStore.FilePath);
-            return new List<MappingProfile>();
+            return new MappingProfileStoreDocument();
+        }
+    }
+
+    private MappingProfile ResolveDefaultProfileLocked() =>
+        _mappingProfiles.FirstOrDefault(profile =>
+            string.Equals(profile.ProfileId, "default", StringComparison.OrdinalIgnoreCase))
+        ?? _mappingProfiles[0];
+
+    private MappingProfile ResolveActiveProfileLocked()
+    {
+        if (_slotMappingProfiles.TryGetValue(_selectedSlot, out var profileId))
+        {
+            var assigned = _mappingProfiles.FirstOrDefault(profile =>
+                string.Equals(profile.ProfileId, profileId, StringComparison.OrdinalIgnoreCase));
+            if (assigned is not null)
+            {
+                return assigned;
+            }
+        }
+
+        return ResolveDefaultProfileLocked();
+    }
+
+    private void ApplyActiveProfileChangeLocked(
+        MappingProfile previousProfile,
+        MappingProfile newProfile,
+        IEmulationSlot? slot)
+    {
+        if (!ReferenceEquals(previousProfile, newProfile))
+        {
+            _mappingExecutor.SetProfile(newProfile);
+            _analogRuntime.SetProfile(newProfile);
+            _analogRuntime.SetGameKey(_activeGameProfile?.Name);
+        }
+
+        if (slot is not null)
+        {
+            SyncCircularProfileLocked(slot);
+        }
+    }
+
+    private MappingProfileStoreDocument CreateMappingDocumentLocked() => new()
+    {
+        SchemaVersion = MappingProfileStore.CurrentSchemaVersion,
+        SelectedSlot = _selectedSlot,
+        SlotProfiles = new Dictionary<uint, string>(_slotMappingProfiles),
+        Profiles = _mappingProfiles.ToList(),
+    };
+
+    private void PersistMappingDocument()
+    {
+        try
+        {
+            MappingProfileStoreDocument document;
+            lock (_mappingSync)
+            {
+                document = CreateMappingDocumentLocked();
+            }
+
+            _mappingProfileStore.SaveDocument(document);
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogWarning(exception, "Saving mapping profiles to {File} failed", _mappingProfileStore.FilePath);
         }
     }
 
@@ -1393,13 +2076,14 @@ public sealed class BreadHost : ObservableObject, IDisposable
                     return;
                 }
 
-                var slot = EmulationManager.Slots.FirstOrDefault();
+                var slot = GetSelectedSlot();
                 if (slot is null)
                 {
                     return;
                 }
 
                 var timestamp = Math.Max(_timeProvider.GetTimestamp(), _lastAnalogTimestamp);
+                timestamp = FlushPendingMouseLocked(timestamp);
                 PublishAnalogLocked(slot, timestamp);
             }
         }
@@ -1470,4 +2154,27 @@ public sealed class BreadHost : ObservableObject, IDisposable
     private void RaiseStateChanged() => StateChanged?.Invoke(this, EventArgs.Empty);
 
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_disposed, this);
+}
+
+/// <summary>
+/// Relative mouse movement observed by the capture layer, annotated with the stable device key
+/// used by the mapping profile (<see cref="MouseControls.GetDeviceKey(Mouse)"/>).
+/// </summary>
+public sealed class MouseMovementObservedEventArgs : EventArgs
+{
+    public MouseMovementObservedEventArgs(string deviceKey, int deltaX, int deltaY, long timestampTicks)
+    {
+        DeviceKey = deviceKey ?? string.Empty;
+        DeltaX = deltaX;
+        DeltaY = deltaY;
+        TimestampTicks = timestampTicks;
+    }
+
+    public string DeviceKey { get; }
+
+    public int DeltaX { get; }
+
+    public int DeltaY { get; }
+
+    public long TimestampTicks { get; }
 }

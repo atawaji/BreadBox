@@ -52,7 +52,7 @@ public sealed class MappingExecutionResult
 /// </remarks>
 public sealed class MappingExecutor
 {
-    private readonly MappingProfile _profile;
+    private MappingProfile _profile;
     private readonly object _sync = new();
     private readonly Dictionary<IVirtualGamepad, ControllerOutputService> _implicitOutputs =
         new(ReferenceEqualityComparer.Instance);
@@ -60,11 +60,38 @@ public sealed class MappingExecutor
     private readonly Dictionary<uint, byte> _activeTriggers = new();
     private readonly Dictionary<uint, short> _activeAxes = new();
     private readonly HashSet<InputKey> _activeKeys = new();
+    private readonly HashSet<string> _activeRotations = new(StringComparer.Ordinal);
     private int _activeDpad;
 
     public MappingExecutor(MappingProfile profile)
     {
         _profile = profile ?? throw new ArgumentNullException(nameof(profile));
+    }
+
+    /// <summary>Gets the profile currently evaluated by this executor.</summary>
+    public MappingProfile Profile
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _profile;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Swaps the evaluated profile for a new editing target. Active output state is tracked
+    /// against the previous profile, so callers must reset the sink before or after swapping.
+    /// </summary>
+    public void SetProfile(MappingProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        lock (_sync)
+        {
+            _profile = profile;
+            _activeRotations.Clear();
+        }
     }
 
     /// <summary>
@@ -76,11 +103,14 @@ public sealed class MappingExecutor
         IVirtualGamepad? gamepad = null,
         IKeyboardOutput? keyboardOutput = null,
         IAnalogOutputSink? analogSink = null,
-        Func<bool, byte, byte>? triggerCalibration = null)
+        Func<bool, byte, byte>? triggerCalibration = null,
+        IFullRotationSink? fullRotationSink = null,
+        long timestampTicks = 0)
     {
         lock (_sync)
         {
-            var evaluation = Evaluate(snapshot);
+            var timestamp = ResolveTimestamp(snapshot, timestampTicks);
+            var evaluation = Evaluate(snapshot, timestamp);
             ApplyTriggerCalibration(evaluation, triggerCalibration);
             var result = evaluation.ToResult();
             if (gamepad is not null)
@@ -96,9 +126,10 @@ public sealed class MappingExecutor
 
             if (analogSink is not null)
             {
-                SubmitAnalogSources(analogSink, result, ResolveTimestamp(snapshot));
+                SubmitAnalogSources(analogSink, result, timestamp);
             }
 
+            ApplyRotationEdges(evaluation, fullRotationSink, timestamp);
             CommitActiveState(evaluation);
             return result;
         }
@@ -113,12 +144,15 @@ public sealed class MappingExecutor
         ControllerOutputService output,
         IKeyboardOutput? keyboardOutput = null,
         IAnalogOutputSink? analogSink = null,
-        Func<bool, byte, byte>? triggerCalibration = null)
+        Func<bool, byte, byte>? triggerCalibration = null,
+        IFullRotationSink? fullRotationSink = null,
+        long timestampTicks = 0)
     {
         ArgumentNullException.ThrowIfNull(output);
         lock (_sync)
         {
-            var evaluation = Evaluate(snapshot);
+            var timestamp = ResolveTimestamp(snapshot, timestampTicks);
+            var evaluation = Evaluate(snapshot, timestamp);
             ApplyTriggerCalibration(evaluation, triggerCalibration);
             var result = evaluation.ToResult();
             ApplyServiceDiff(output, evaluation, skipAxes: analogSink is not null);
@@ -129,9 +163,10 @@ public sealed class MappingExecutor
 
             if (analogSink is not null)
             {
-                SubmitAnalogSources(analogSink, result, ResolveTimestamp(snapshot));
+                SubmitAnalogSources(analogSink, result, timestamp);
             }
 
+            ApplyRotationEdges(evaluation, fullRotationSink, timestamp);
             CommitActiveState(evaluation);
             return result;
         }
@@ -189,16 +224,22 @@ public sealed class MappingExecutor
         }
     }
 
-    private Evaluation Evaluate(InputSnapshot snapshot)
+    private Evaluation Evaluate(InputSnapshot snapshot, long timestampTicks)
     {
         var evaluation = new Evaluation();
-        var timestamp = snapshot.TimestampTicks > 0
-            ? snapshot.TimestampTicks
-            : Stopwatch.GetTimestamp();
+        var timestamp = timestampTicks;
 
         foreach (var mapping in _profile.Mappings)
         {
             if (!mapping.Enabled)
+            {
+                continue;
+            }
+
+            // Relative mouse movement is owned by AnalogControlRuntime so the single stick
+            // writer is not contended by both the executor and the mouse-to-stick processor.
+            if (mapping.Direction == MappingDirection.MouseToGamepad
+                && MouseControls.IsMovementSource(mapping.SourceInputId))
             {
                 continue;
             }
@@ -208,7 +249,7 @@ public sealed class MappingExecutor
                 continue;
             }
 
-            if (mapping.Direction == MappingDirection.KeyboardToGamepad)
+            if (mapping.Direction is MappingDirection.KeyboardToGamepad or MappingDirection.MouseToGamepad)
             {
                 if (!MappingTargetSemantics.TryResolve(mapping.TargetAction, out var target))
                 {
@@ -252,6 +293,10 @@ public sealed class MappingExecutor
                         break;
                     }
 
+                    case ResolvedTargetKind.Rotation:
+                        evaluation.Rotations[mapping.MappingId] = target.ControlId;
+                        break;
+
                     default:
                         continue;
                 }
@@ -275,8 +320,15 @@ public sealed class MappingExecutor
         return evaluation;
     }
 
-    private static long ResolveTimestamp(InputSnapshot snapshot) =>
-        snapshot.TimestampTicks > 0 ? snapshot.TimestampTicks : Stopwatch.GetTimestamp();
+    private static long ResolveTimestamp(InputSnapshot snapshot, long explicitTimestampTicks)
+    {
+        if (explicitTimestampTicks > 0)
+        {
+            return explicitTimestampTicks;
+        }
+
+        return snapshot.TimestampTicks > 0 ? snapshot.TimestampTicks : Stopwatch.GetTimestamp();
+    }
 
     private static void ApplyTriggerCalibration(Evaluation evaluation, Func<bool, byte, byte>? triggerCalibration)
     {
@@ -483,6 +535,38 @@ public sealed class MappingExecutor
         }
     }
 
+    private void ApplyRotationEdges(Evaluation evaluation, IFullRotationSink? sink, long timestampTicks)
+    {
+        if (sink is not null && evaluation.Rotations.Count > 0)
+        {
+            HashSet<uint>? triggered = null;
+            foreach (var pair in evaluation.Rotations)
+            {
+                if (_activeRotations.Contains(pair.Key))
+                {
+                    continue;
+                }
+
+                triggered ??= new HashSet<uint>();
+                if (!triggered.Add(pair.Value))
+                {
+                    continue;
+                }
+
+                if (MappingTargetSemantics.TryDecodeRotation(pair.Value, out var stick, out var direction))
+                {
+                    sink.TriggerFullRotation(stick, direction, timestampTicks);
+                }
+            }
+        }
+
+        _activeRotations.Clear();
+        foreach (var mappingId in evaluation.Rotations.Keys)
+        {
+            _activeRotations.Add(mappingId);
+        }
+    }
+
     private void CommitActiveState(Evaluation evaluation)
     {
         _activeButtons.Clear();
@@ -511,6 +595,7 @@ public sealed class MappingExecutor
         _activeAxes.Clear();
         _activeDpad = 0;
         _activeKeys.Clear();
+        _activeRotations.Clear();
     }
 
     private ControllerOutputService GetOrCreateImplicitOutput(IVirtualGamepad gamepad)
@@ -527,6 +612,24 @@ public sealed class MappingExecutor
     private static bool IsSourceActive(PhysicalInputId source, InputSnapshot snapshot, out double analogValue)
     {
         analogValue = 0;
+        if (MouseControls.IsMouseDevice(source.DeviceId))
+        {
+            if (snapshot.TryGetMouseValue(source.DeviceId, source.SemanticId, out var mouseValue)
+                && mouseValue.IsPressed)
+            {
+                analogValue = mouseValue.AnalogValue;
+                return true;
+            }
+
+            if (snapshot.MouseState.TryGetValue(source, out var exactMouse) && exactMouse.IsPressed)
+            {
+                analogValue = exactMouse.AnalogValue;
+                return true;
+            }
+
+            return false;
+        }
+
         if (source.InputKind == InputKind.Key)
         {
             var key = ResolveSourceKey(source);
@@ -591,6 +694,9 @@ public sealed class MappingExecutor
         return false;
     }
 
+    private static bool IsDiscreteMouseSource(PhysicalInputId source) =>
+        MouseControls.IsMouseDevice(source.DeviceId) && !MouseControls.IsMovementSource(source);
+
     private static InputKey ResolveSourceKey(PhysicalInputId source)
     {
         const string prefix = "Key.";
@@ -612,7 +718,7 @@ public sealed class MappingExecutor
 
     private static byte ResolveTriggerValue(PhysicalInputId source, double analogValue)
     {
-        if (source.InputKind == InputKind.Key)
+        if (source.InputKind == InputKind.Key || IsDiscreteMouseSource(source))
         {
             return byte.MaxValue;
         }
@@ -627,7 +733,7 @@ public sealed class MappingExecutor
 
     private static short ResolveAxisValue(PhysicalInputId source, double analogValue)
     {
-        if (source.InputKind == InputKind.Key)
+        if (source.InputKind == InputKind.Key || IsDiscreteMouseSource(source))
         {
             return (short)XboxAxisPosition.Max;
         }
@@ -653,6 +759,8 @@ public sealed class MappingExecutor
         public Dictionary<uint, short> Axes { get; private set; } = new();
 
         public HashSet<InputKey> Keys { get; } = new();
+
+        public Dictionary<string, uint> Rotations { get; } = new(StringComparer.Ordinal);
 
         public HashSet<string> Activated { get; } = new(StringComparer.Ordinal);
 

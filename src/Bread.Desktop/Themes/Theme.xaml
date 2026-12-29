@@ -14,10 +14,12 @@
     <!-- Converters -->
     <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
     <converters:InverseBooleanConverter x:Key="InverseBool" />
+    <converters:BooleanToColorConverter x:Key="BoolToColor" />
     <converters:InverseBooleanToVisibilityConverter x:Key="InverseBoolToVisibility" />
     <converters:LogLevelToBrushConverter x:Key="LogLevelToBrush" />
     <converters:InputKeyDisplayConverter x:Key="InputKeyDisplay" />
     <converters:SocdModeDisplayConverter x:Key="SocdModeDisplay" />
+    <converters:FriendlyEnumDisplayConverter x:Key="FriendlyEnumDisplay" />
 
     <!-- Status pill in the shell header -->
     <Style x:Key="StatusPill" TargetType="{x:Type Border}">

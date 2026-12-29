@@ -294,4 +294,56 @@ internal sealed class MouseStickOptionsDto
     };
 }
 
+internal sealed class MouseLayoutDto
+{
+    public Dictionary<string, string>? PartOverrides { get; set; }
+    public List<string>? HiddenControls { get; set; }
+
+    public static MouseLayoutDto? FromModel(MouseLayoutProfile? profile)
+    {
+        if (profile is null || (profile.PartOverrides.Count == 0 && profile.HiddenControls.Count == 0))
+        {
+            return null;
+        }
+
+        return new MouseLayoutDto
+        {
+            PartOverrides = profile.PartOverrides.Count == 0
+                ? null
+                : profile.PartOverrides.ToDictionary(pair => pair.Key, pair => pair.Value),
+            HiddenControls = profile.HiddenControls.Count == 0
+                ? null
+                : profile.HiddenControls.ToList(),
+        };
+    }
+
+    public MouseLayoutProfile ToModel()
+    {
+        var profile = new MouseLayoutProfile();
+        if (PartOverrides is not null)
+        {
+            foreach (var pair in PartOverrides)
+            {
+                if (!string.IsNullOrWhiteSpace(pair.Key) && !string.IsNullOrWhiteSpace(pair.Value))
+                {
+                    profile.PartOverrides[pair.Key] = pair.Value;
+                }
+            }
+        }
+
+        if (HiddenControls is not null)
+        {
+            foreach (var id in HiddenControls)
+            {
+                if (!string.IsNullOrWhiteSpace(id))
+                {
+                    profile.HiddenControls.Add(id);
+                }
+            }
+        }
+
+        return profile;
+    }
+}
+
 

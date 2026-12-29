@@ -12,16 +12,21 @@ public readonly record struct InputSnapshot
     public InputSnapshot(
         IReadOnlyDictionary<PhysicalInputId, InputValue> keyboardState,
         IReadOnlyDictionary<PhysicalInputId, InputValue> gamepadState,
-        long timestampTicks)
+        long timestampTicks,
+        IReadOnlyDictionary<PhysicalInputId, InputValue>? mouseState = null)
     {
         KeyboardState = keyboardState;
         GamepadState = gamepadState;
         TimestampTicks = timestampTicks;
+        MouseState = mouseState ?? new Dictionary<PhysicalInputId, InputValue>();
     }
 
     public IReadOnlyDictionary<PhysicalInputId, InputValue> KeyboardState { get; }
 
     public IReadOnlyDictionary<PhysicalInputId, InputValue> GamepadState { get; }
+
+    /// <summary>Current mouse button / wheel state keyed by stable per-mouse device id.</summary>
+    public IReadOnlyDictionary<PhysicalInputId, InputValue> MouseState { get; }
 
     public long TimestampTicks { get; }
 
@@ -30,7 +35,8 @@ public readonly record struct InputSnapshot
     /// <summary>Gets whether the given input is currently pressed.</summary>
     public bool IsPressed(PhysicalInputId inputId) =>
         (KeyboardState.TryGetValue(inputId, out var kv) && kv.IsPressed)
-        || (GamepadState.TryGetValue(inputId, out var gv) && gv.IsPressed);
+        || (GamepadState.TryGetValue(inputId, out var gv) && gv.IsPressed)
+        || (MouseState.TryGetValue(inputId, out var mv) && mv.IsPressed);
 
     /// <summary>Gets the current analog value, or 0 if not pressed/not present.</summary>
     public double GetAnalogValue(PhysicalInputId inputId)
@@ -45,7 +51,56 @@ public readonly record struct InputSnapshot
             return gv.AnalogValue;
         }
 
+        if (MouseState.TryGetValue(inputId, out var mv) && mv.IsDigital == false)
+        {
+            return mv.AnalogValue;
+        }
+
         return 0;
+    }
+
+    /// <summary>
+    /// Looks up a mouse reading by semantic control id (for example <c>Mouse.Left</c>). A
+    /// concrete <c>mouse:...</c> device id only matches that device; wildcard <c>mouse</c> or a
+    /// null/empty id matches the first mouse reporting the control.
+    /// </summary>
+    public bool TryGetMouseValue(string? deviceId, string? semanticId, out InputValue value)
+    {
+        if (!string.IsNullOrEmpty(semanticId) && TryFindMouseValue(MouseState, deviceId, semanticId, out value))
+        {
+            return true;
+        }
+
+        value = default;
+        return false;
+    }
+
+    internal static bool TryFindMouseValue(
+        IReadOnlyDictionary<PhysicalInputId, InputValue> state,
+        string? deviceId,
+        string semanticId,
+        out InputValue value)
+    {
+        var wildcard = string.IsNullOrEmpty(deviceId)
+            || string.Equals(deviceId, MouseControls.DeviceId, StringComparison.OrdinalIgnoreCase);
+        foreach (var pair in state)
+        {
+            if (!string.Equals(pair.Key.SemanticId, semanticId, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (!wildcard && !string.Equals(pair.Key.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            value = pair.Value;
+            return true;
+        }
+
+        value = default;
+        return false;
     }
 
     /// <summary>
@@ -112,6 +167,7 @@ public sealed class InputStateStore : IDisposable
 {
     private readonly ConcurrentDictionary<PhysicalInputId, InputValue> _keyboardState = new();
     private readonly ConcurrentDictionary<PhysicalInputId, InputValue> _gamepadState = new();
+    private readonly ConcurrentDictionary<PhysicalInputId, InputValue> _mouseState = new();
     private readonly object _sync = new();
     private long _timestampTicks;
     private bool _disposed;
@@ -147,6 +203,25 @@ public sealed class InputStateStore : IDisposable
         var now = Stopwatch.GetTimestamp();
         var value = new InputValue(inputId, isPressed, analogValue, now);
         _gamepadState[inputId] = value;
+
+        lock (_sync)
+        {
+            _timestampTicks = now;
+        }
+
+        StateChanged?.Invoke(this, CreateSnapshot());
+    }
+
+    /// <summary>Updates a discrete mouse control (button or wheel) for one physical mouse.</summary>
+    public void UpdateMouse(PhysicalInputId inputId, bool isPressed, double analogValue = 0)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var now = Stopwatch.GetTimestamp();
+        _mouseState[inputId] = new InputValue(inputId, isPressed, analogValue, now);
 
         lock (_sync)
         {
@@ -216,6 +291,17 @@ public sealed class InputStateStore : IDisposable
             changed = true;
         }
 
+        // Mouse state keys are "mouse:" + device key; the device key itself may already carry a
+        // "mouse:" prefix (StrongName fallback), so compare after stripping every prefix.
+        var normalizedRequested = NormalizeMouseDeviceId(deviceId);
+        foreach (var id in _mouseState.Keys.Where(k =>
+                     string.Equals(k.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase)
+                     || string.Equals(NormalizeMouseDeviceId(k.DeviceId), normalizedRequested, StringComparison.OrdinalIgnoreCase)).ToList())
+        {
+            _mouseState.TryRemove(id, out _);
+            changed = true;
+        }
+
         if (changed)
         {
             lock (_sync)
@@ -227,10 +313,22 @@ public sealed class InputStateStore : IDisposable
         }
     }
 
+    private static string NormalizeMouseDeviceId(string deviceId)
+    {
+        var value = deviceId;
+        while (value.StartsWith("mouse:", StringComparison.OrdinalIgnoreCase))
+        {
+            value = value[6..];
+        }
+
+        return value;
+    }
+
     /// <summary>Gets whether the given input is currently pressed.</summary>
     public bool IsPressed(PhysicalInputId inputId) =>
         (_keyboardState.TryGetValue(inputId, out var kv) && kv.IsPressed)
-        || (_gamepadState.TryGetValue(inputId, out var gv) && gv.IsPressed);
+        || (_gamepadState.TryGetValue(inputId, out var gv) && gv.IsPressed)
+        || (_mouseState.TryGetValue(inputId, out var mv) && mv.IsPressed);
 
     /// <summary>Looks up a keyboard reading by semantic key id (for example <c>Key.S</c>).</summary>
     public bool TryGetKeyboardValue(string semanticId, out InputValue value)
@@ -295,8 +393,34 @@ public sealed class InputStateStore : IDisposable
             return gv.AnalogValue;
         }
 
+        if (_mouseState.TryGetValue(inputId, out var mv) && mv.IsDigital == false)
+        {
+            return mv.AnalogValue;
+        }
+
         return 0;
     }
+
+    /// <summary>
+    /// Looks up a mouse reading by semantic control id (for example <c>Mouse.Left</c>). A
+    /// concrete <c>mouse:...</c> device id only matches that device; wildcard <c>mouse</c> or a
+    /// null/empty id matches the first mouse reporting the control.
+    /// </summary>
+    public bool TryGetMouseValue(string? deviceId, string? semanticId, out InputValue value)
+    {
+        if (!string.IsNullOrEmpty(semanticId)
+            && InputSnapshot.TryFindMouseValue(_mouseState, deviceId, semanticId, out value))
+        {
+            return true;
+        }
+
+        value = default;
+        return false;
+    }
+
+    /// <summary>Gets whether a mouse control with the given semantic id is currently pressed.</summary>
+    public bool IsMousePressed(string? semanticId, string? deviceId = null) =>
+        TryGetMouseValue(deviceId, semanticId, out var value) && value.IsPressed;
 
     /// <summary>Creates an immutable snapshot of current state.</summary>
     public InputSnapshot CreateSnapshot()
@@ -307,7 +431,8 @@ public sealed class InputStateStore : IDisposable
             return new InputSnapshot(
                 _keyboardState.ToImmutableDictionary(),
                 _gamepadState.ToImmutableDictionary(),
-                ts);
+                ts,
+                _mouseState.ToImmutableDictionary());
         }
     }
 
@@ -321,5 +446,6 @@ public sealed class InputStateStore : IDisposable
         _disposed = true;
         _keyboardState.Clear();
         _gamepadState.Clear();
+        _mouseState.Clear();
     }
 }

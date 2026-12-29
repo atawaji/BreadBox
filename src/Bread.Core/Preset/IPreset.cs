@@ -2,6 +2,7 @@ namespace Bread.Core.Preset;
 
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using Bread.Core.Analog;
 using Bread.Core.Domain;
 
 public interface IPreset
@@ -21,6 +22,8 @@ public interface IPreset
     ObservableCollection<PresetChord> Chords { get; set; }
     ObservableCollection<PresetToggle> Toggles { get; set; }
     ObservableCollection<PresetMacro> Macros { get; set; }
+    AnalogCircularMotionProfile CircularMotion { get; set; }
+    ObservableCollection<PresetFullRotation> FullRotations { get; set; }
 
     IPreset FilterByKey(InputKey key);
     List<InputKey> GetKeys(PresetButton button);

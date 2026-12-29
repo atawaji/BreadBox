@@ -3,6 +3,7 @@ namespace Bread.Core.Translation;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Threading.Channels;
+using Bread.Core.Analog;
 using Bread.Core.Common;
 using Bread.Core.Domain;
 using Bread.Core.Emulation;
@@ -136,6 +137,13 @@ public sealed class Splitter : ObservableObject, IDisposable
     public IEmulationManager EmulationManager => _emulationManager;
 
     public SplitterOptions Options => _options;
+
+    /// <summary>
+    /// Optional host analogue sink. When set, preset stick axes and full-rotation bindings
+    /// are routed through the single host-owned analogue runtime instead of writing the
+    /// controller output directly.
+    /// </summary>
+    public IPresetAxisSink? PresetAxisSink { get; set; }
 
     /// <summary>
     /// Gets a snapshot of pipeline diagnostics.
@@ -633,6 +641,7 @@ public sealed class Splitter : ObservableObject, IDisposable
                         continue;
                     }
 
+                    ProcessFullRotations(e, slot);
                     TranslateInput(e, slot, FunctionType.Button);
                     TranslateInput(e, slot, FunctionType.Trigger);
                     TranslateInput(e, slot, FunctionType.Axis);
@@ -973,6 +982,38 @@ public sealed class Splitter : ObservableObject, IDisposable
         }
     }
 
+    private void ProcessFullRotations(InputEventArgs e, IEmulationSlot slot)
+    {
+        if (!e.IsDown
+            || PresetAxisSink is not { } sink
+            || slot.Preset.FullRotations.Count == 0
+            || !slot.Gamepad.IsOwned)
+        {
+            return;
+        }
+
+        var timestamp = e.Timestamp > 0 ? e.Timestamp : Stopwatch.GetTimestamp();
+        HashSet<(AnalogStickId Stick, FullRotationDirection Direction)>? triggered = null;
+        foreach (var rotation in slot.Preset.FullRotations.ToList())
+        {
+            if (rotation.Key == InputKey.None || rotation.Key != e.Key)
+            {
+                continue;
+            }
+
+            triggered ??= new HashSet<(AnalogStickId, FullRotationDirection)>();
+            if (!triggered.Add((rotation.Stick, rotation.Direction)))
+            {
+                continue;
+            }
+
+            if (sink.TriggerPresetFullRotation(slot, rotation.Stick, rotation.Direction, timestamp))
+            {
+                LogTranslation(e, slot, $"{rotation.Stick} stick full rotation {rotation.Direction}");
+            }
+        }
+    }
+
     private void TranslateInput(InputEventArgs e, IEmulationSlot slot, FunctionType functionType)
     {
         if (!slot.Gamepad.IsOwned)
@@ -1004,7 +1045,7 @@ public sealed class Splitter : ObservableObject, IDisposable
                     functionName = SetButton(slot.Output, mapping, e.IsDown);
                     break;
                 case FunctionType.Axis:
-                    functionName = SetAxis(slot.Output, mapping, e.IsDown, HasOppositeAxisKeysDown(slot, mapping, e.InputDevice));
+                    functionName = SetAxis(slot, mapping, e.IsDown, HasOppositeAxisKeysDown(slot, mapping, e.InputDevice), e.Timestamp);
                     break;
                 case FunctionType.Dpad:
                     functionName = SetDpad(slot.Output, mapping, e.IsDown);
@@ -1064,7 +1105,7 @@ public sealed class Splitter : ObservableObject, IDisposable
             key => GetPressOrder(e.InputDevice, key));
 
         var current = slot.Output.GetAxisState(axis);
-        slot.Output.SetAxis(ControllerOutputService.PresetContributor, axis, desired);
+        ApplyAxisWrite(slot, axis, desired, e.Timestamp);
         if (slot.Output.GetAxisState(axis) == current)
         {
             return;
@@ -1151,11 +1192,16 @@ public sealed class Splitter : ObservableObject, IDisposable
         return ((XboxTrigger)trigger).ToString();
     }
 
-    private static string? SetAxis(ControllerOutputService output, Mapping mapping, bool isKeyDown, bool hasOppositeDown)
+    private string? SetAxis(
+        IEmulationSlot slot,
+        Mapping mapping,
+        bool isKeyDown,
+        bool hasOppositeDown,
+        long timestampTicks)
     {
         var axis = mapping.Function;
         var axisValue = mapping.TargetValue ?? 0;
-        var before = output.GetAxisState(axis);
+        var before = slot.Output.GetAxisState(axis);
         var newValue = isKeyDown ? axisValue : (short)XboxAxisPosition.Center;
 
         if (hasOppositeDown && !isKeyDown)
@@ -1165,13 +1211,27 @@ public sealed class Splitter : ObservableObject, IDisposable
                 : (short)XboxAxisPosition.Min;
         }
 
-        output.SetAxis(ControllerOutputService.PresetContributor, axis, newValue);
-        if (output.GetAxisState(axis) == before)
+        ApplyAxisWrite(slot, axis, newValue, timestampTicks);
+        if (slot.Output.GetAxisState(axis) == before)
         {
             return null;
         }
 
         return $"{(XboxAxis)axis} Axis {(XboxAxisPosition)newValue}";
+    }
+
+    private void ApplyAxisWrite(IEmulationSlot slot, uint axis, short value, long timestampTicks)
+    {
+        if (PresetAxisSink is { } sink)
+        {
+            var timestamp = timestampTicks > 0 ? timestampTicks : Stopwatch.GetTimestamp();
+            if (sink.SubmitPresetAxis(slot, axis, value, timestamp))
+            {
+                return;
+            }
+        }
+
+        slot.Output.SetAxis(ControllerOutputService.PresetContributor, axis, value);
     }
 
     private static string? SetDpad(ControllerOutputService output, Mapping mapping, bool isKeyDown)

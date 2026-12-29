@@ -52,15 +52,37 @@ public sealed class ModelPartInfo
 /// </summary>
 public sealed class ModelInfo
 {
-    private ModelInfo(IReadOnlyList<ModelPartInfo> parts, Color globalColor)
+    private ModelInfo(
+        IReadOnlyList<ModelPartInfo> parts,
+        Color globalColor,
+        string source,
+        string description,
+        string author,
+        string license)
     {
         Parts = parts;
         GlobalColor = globalColor;
+        Source = source;
+        Description = description;
+        Author = author;
+        License = license;
     }
 
     public IReadOnlyList<ModelPartInfo> Parts { get; }
 
     public Color GlobalColor { get; }
+
+    /// <summary>Original download/source URL recorded by the model author.</summary>
+    public string Source { get; }
+
+    /// <summary>Model author credit text recorded in the manifest.</summary>
+    public string Description { get; }
+
+    /// <summary>Author name recorded in the manifest (or parsed from the description).</summary>
+    public string Author { get; }
+
+    /// <summary>Licence / credit terms recorded in the manifest.</summary>
+    public string License { get; }
 
     public static ModelInfo Load(string path)
     {
@@ -118,7 +140,13 @@ public sealed class ModelInfo
             }
         }
 
-        return new ModelInfo(parts, globalColor);
+        return new ModelInfo(
+            parts,
+            globalColor,
+            ReadString(root, "source"),
+            ReadString(root, "description"),
+            ReadString(root, "author"),
+            ReadString(root, "license"));
     }
 
     private static string ReadString(JsonElement element, string name) =>

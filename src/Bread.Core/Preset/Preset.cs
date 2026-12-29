@@ -6,6 +6,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Linq;
 using System.Xml.Serialization;
+using Bread.Core.Analog;
 using Bread.Core.Domain;
 
 [Serializable]
@@ -25,6 +26,7 @@ public class Preset : IPreset
         Chords = new ObservableCollection<PresetChord>();
         Toggles = new ObservableCollection<PresetToggle>();
         Macros = new ObservableCollection<PresetMacro>();
+        FullRotations = new ObservableCollection<PresetFullRotation>();
     }
 
     [XmlAttribute("name")]
@@ -62,6 +64,17 @@ public class Preset : IPreset
     [XmlElement("macro")]
     public ObservableCollection<PresetMacro> Macros { get; set; }
 
+    /// <summary>
+    /// Gets or sets the per-stick circular-motion configuration. Presets saved by older
+    /// versions have no element and load with circular motion Off for both sticks.
+    /// </summary>
+    [XmlElement("circularMotion")]
+    public AnalogCircularMotionProfile CircularMotion { get; set; } = new();
+
+    /// <summary>Explicit full 360-degree rotation bindings (separate from the On/Off setting).</summary>
+    [XmlElement("fullRotation")]
+    public ObservableCollection<PresetFullRotation> FullRotations { get; set; }
+
     public IPreset FilterByKey(InputKey key)
     {
         var filtered = new Preset
@@ -75,7 +88,9 @@ public class Preset : IPreset
             CustomFunctions = new ObservableCollection<PresetCustom>(CustomFunctions.Where(x => x.Key == key)),
             Chords = new ObservableCollection<PresetChord>(Chords.Where(x => x.GetKeys().Contains(key))),
             Toggles = new ObservableCollection<PresetToggle>(Toggles.Where(x => x.Key == key)),
-            Macros = new ObservableCollection<PresetMacro>(Macros.Where(x => x.Key == key))
+            Macros = new ObservableCollection<PresetMacro>(Macros.Where(x => x.Key == key)),
+            CircularMotion = (CircularMotion ?? new AnalogCircularMotionProfile()).Clone(),
+            FullRotations = new ObservableCollection<PresetFullRotation>(FullRotations.Where(x => x.Key == key))
         };
         return filtered;
     }
@@ -224,6 +239,8 @@ public class Preset : IPreset
         Chords = new ObservableCollection<PresetChord>();
         Toggles = new ObservableCollection<PresetToggle>();
         Macros = new ObservableCollection<PresetMacro>();
+        CircularMotion = new AnalogCircularMotionProfile();
+        FullRotations = new ObservableCollection<PresetFullRotation>();
     }
 
     public override string ToString() => Name;

@@ -92,7 +92,7 @@ public partial class App : Application
             return;
         }
 
-        _viewModel = new MainViewModel(_host, _logHub);
+        _viewModel = new MainViewModel(_host, _logHub, confirmDiscard: ConfirmDiscard);
         var window = new MainWindow { DataContext = _viewModel };
         MainWindow = window;
         window.Show();
@@ -109,6 +109,14 @@ public partial class App : Application
         _logHub?.Dispose();
         base.OnExit(e);
     }
+
+    private static bool ConfirmDiscard(string message) =>
+        MessageBox.Show(
+            message,
+            "Bread",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question,
+            MessageBoxResult.No) == MessageBoxResult.Yes;
 
     private static void AppendCrashLog(string category, string details)
     {

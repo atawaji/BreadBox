@@ -26,6 +26,7 @@ public sealed class VisualModelPart
     private readonly Dictionary<PartVisualState, Material> _materials;
     private readonly TranslateTransform3D _travel = new();
     private readonly AxisAngleRotation3D _pressRotation = new(new Vector3D(1, 0, 0), 0);
+    private bool _isVisible = true;
 
     internal VisualModelPart(ModelPartInfo info, ObjMesh mesh, Color baseColor, double specularStrength)
     {
@@ -85,6 +86,12 @@ public sealed class VisualModelPart
 
     /// <summary>Current material state.</summary>
     public PartVisualState VisualState { get; private set; }
+
+    /// <summary>
+    /// Whether the part renders and can be picked. Hidden parts keep their state so they reappear
+    /// correctly when the user unhides the control in the mouse layout correction UI.
+    /// </summary>
+    public bool IsVisible => _isVisible;
 
     internal List<VisualModelPart> Descendants { get; } = new();
 
@@ -146,6 +153,18 @@ public sealed class VisualModelPart
         }
     }
 
+    /// <summary>Shows or hides the part's geometry in the scene.</summary>
+    public void SetVisible(bool visible)
+    {
+        if (_isVisible == visible)
+        {
+            return;
+        }
+
+        _isVisible = visible;
+        ApplyMaterial();
+    }
+
     private void ApplyState(PartVisualState state)
     {
         if (VisualState == state)
@@ -154,7 +173,19 @@ public sealed class VisualModelPart
         }
 
         VisualState = state;
-        var material = _materials[state];
+        ApplyMaterial();
+    }
+
+    private void ApplyMaterial()
+    {
+        if (!_isVisible)
+        {
+            Geometry.Material = null;
+            Geometry.BackMaterial = null;
+            return;
+        }
+
+        var material = _materials[VisualState];
         Geometry.Material = material;
         Geometry.BackMaterial = material;
     }

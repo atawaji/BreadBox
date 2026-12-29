@@ -3,6 +3,7 @@ namespace Bread.Desktop.ViewModels;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using Bread.Application;
+using Bread.Core.Analog;
 using Bread.Core.Common;
 using Bread.Core.Domain;
 using Bread.Core.Emulation;
@@ -25,6 +26,12 @@ public sealed class SlotViewModel : ObservableObject, IDisposable
     private Preset? _selectedPreset;
     private int _selectedTestPatternIndex;
     private bool _disposed;
+    private string _leftCircularStateText = "Circular motion: Off (instant)";
+    private string _rightCircularStateText = "Circular motion: Off (instant)";
+    private double _leftStickMarkerX = 41;
+    private double _leftStickMarkerY = 41;
+    private double _rightStickMarkerX = 41;
+    private double _rightStickMarkerY = 41;
 
     public SlotViewModel(
         BreadHost host,
@@ -265,6 +272,104 @@ public sealed class SlotViewModel : ObservableObject, IDisposable
 
     public bool CanTestOutput => _host.IsEmulationStarted;
 
+    /// <summary>Human-readable circular-motion state for the slot card's left stick.</summary>
+    public string LeftCircularStateText
+    {
+        get => _leftCircularStateText;
+        private set => SetProperty(ref _leftCircularStateText, value);
+    }
+
+    /// <summary>Human-readable circular-motion state for the slot card's right stick.</summary>
+    public string RightCircularStateText
+    {
+        get => _rightCircularStateText;
+        private set => SetProperty(ref _rightCircularStateText, value);
+    }
+
+    /// <summary>Left stick preview marker X (top-left in a 100x100 canvas, 18 px marker).</summary>
+    public double LeftStickMarkerX
+    {
+        get => _leftStickMarkerX;
+        private set => SetProperty(ref _leftStickMarkerX, value);
+    }
+
+    /// <summary>Left stick preview marker Y (top-left in a 100x100 canvas, 18 px marker).</summary>
+    public double LeftStickMarkerY
+    {
+        get => _leftStickMarkerY;
+        private set => SetProperty(ref _leftStickMarkerY, value);
+    }
+
+    /// <summary>Right stick preview marker X (top-left in a 100x100 canvas, 18 px marker).</summary>
+    public double RightStickMarkerX
+    {
+        get => _rightStickMarkerX;
+        private set => SetProperty(ref _rightStickMarkerX, value);
+    }
+
+    /// <summary>Right stick preview marker Y (top-left in a 100x100 canvas, 18 px marker).</summary>
+    public double RightStickMarkerY
+    {
+        get => _rightStickMarkerY;
+        private set => SetProperty(ref _rightStickMarkerY, value);
+    }
+
+    /// <summary>
+    /// Refreshes the per-stick circular-motion state text and emitted stick position preview.
+    /// Safe to call periodically from the page timer and from tests.
+    /// </summary>
+    public void RefreshLive()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var left = _host.GetSlotCircularState(_slot.SlotNumber, AnalogStickId.Left);
+        var right = _host.GetSlotCircularState(_slot.SlotNumber, AnalogStickId.Right);
+        LeftCircularStateText = DescribeCircularState(left);
+        RightCircularStateText = DescribeCircularState(right);
+        LeftStickMarkerX = MarkerCoordinate(left.EmittedX, xAxis: true);
+        LeftStickMarkerY = MarkerCoordinate(left.EmittedY, xAxis: false);
+        RightStickMarkerX = MarkerCoordinate(right.EmittedX, xAxis: true);
+        RightStickMarkerY = MarkerCoordinate(right.EmittedY, xAxis: false);
+    }
+
+    private static string DescribeCircularState(CircularStickState state)
+    {
+        if (!state.Enabled)
+        {
+            return "Circular motion: Off (instant)";
+        }
+
+        if (!state.GateOpen)
+        {
+            return "Circular motion: On (enable key released)";
+        }
+
+        if (state.Rotating)
+        {
+            return "Circular motion: On (360\u00b0 rotation)";
+        }
+
+        if (state.Transitioning)
+        {
+            return state.QueuedTransitions > 0
+                ? $"Circular motion: On (turning, {state.QueuedTransitions} queued)"
+                : "Circular motion: On (turning)";
+        }
+
+        return state.QueuedTransitions > 0
+            ? $"Circular motion: On ({state.QueuedTransitions} queued)"
+            : "Circular motion: On (idle)";
+    }
+
+    private static double MarkerCoordinate(double value, bool xAxis)
+    {
+        var clamped = double.IsFinite(value) ? Math.Clamp(value, -1.0, 1.0) : 0.0;
+        return xAxis ? 41.0 + (clamped * 40.0) : 41.0 - (clamped * 40.0);
+    }
+
     /// <summary>Rebuilds the choice lists and refreshes every binding after a host change.</summary>
     public void RefreshFromHost()
     {
@@ -291,6 +396,7 @@ public sealed class SlotViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanEditDevices));
         OnPropertyChanged(nameof(CanTestOutput));
         RaiseCommandStates();
+        RefreshLive();
     }
 
     public void Dispose()

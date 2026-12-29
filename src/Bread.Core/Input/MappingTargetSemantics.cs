@@ -1,5 +1,6 @@
 namespace Bread.Core.Input;
 
+using Bread.Core.Analog;
 using Bread.Core.Domain;
 
 /// <summary>The kind of controller control resolved from a mapping target.</summary>
@@ -10,6 +11,7 @@ public enum ResolvedTargetKind
     Dpad,
     Trigger,
     Axis,
+    Rotation,
 }
 
 /// <summary>The controller control resolved from a mapping target.</summary>
@@ -62,6 +64,18 @@ public static class MappingTargetSemantics
         ["Pad.RightStickY"] = XboxAxis.Ry,
     };
 
+    private static readonly Dictionary<string, (uint Code, AnalogStickId Stick, FullRotationDirection Direction)> RotationBySemantic =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Pad.LeftStickRotateClockwise"] = (1, AnalogStickId.Left, FullRotationDirection.Clockwise),
+            ["Pad.LeftStickRotateCounterClockwise"] = (2, AnalogStickId.Left, FullRotationDirection.CounterClockwise),
+            ["Pad.RightStickRotateClockwise"] = (3, AnalogStickId.Right, FullRotationDirection.Clockwise),
+            ["Pad.RightStickRotateCounterClockwise"] = (4, AnalogStickId.Right, FullRotationDirection.CounterClockwise),
+        };
+
+    private static readonly Dictionary<uint, (AnalogStickId Stick, FullRotationDirection Direction)> RotationByCode =
+        RotationBySemantic.Values.ToDictionary(value => value.Code, value => (value.Stick, value.Direction));
+
     private static readonly Dictionary<string, string> SemanticByLabel = new(StringComparer.OrdinalIgnoreCase)
     {
         ["A"] = "Pad.FaceSouth",
@@ -102,6 +116,10 @@ public static class MappingTargetSemantics
         ["Left Stick Y"] = "Pad.LeftStickY",
         ["Right Stick X"] = "Pad.RightStickX",
         ["Right Stick Y"] = "Pad.RightStickY",
+        ["Left Stick Rotate Clockwise"] = "Pad.LeftStickRotateClockwise",
+        ["Left Stick Rotate CounterClockwise"] = "Pad.LeftStickRotateCounterClockwise",
+        ["Right Stick Rotate Clockwise"] = "Pad.RightStickRotateClockwise",
+        ["Right Stick Rotate CounterClockwise"] = "Pad.RightStickRotateCounterClockwise",
     };
 
     /// <summary>Resolves the semantic id of <paramref name="action"/> from its semantic id or legacy label.</summary>
@@ -155,7 +173,45 @@ public static class MappingTargetSemantics
             return true;
         }
 
+        if (RotationBySemantic.TryGetValue(semantic, out var rotation))
+        {
+            target = new ResolvedTarget(ResolvedTargetKind.Rotation, rotation.Code);
+            return true;
+        }
+
         return false;
+    }
+
+    /// <summary>Decodes a full-rotation control code into its stick and direction.</summary>
+    public static bool TryDecodeRotation(
+        uint controlId,
+        out AnalogStickId stick,
+        out FullRotationDirection direction)
+    {
+        if (RotationByCode.TryGetValue(controlId, out var rotation))
+        {
+            stick = rotation.Stick;
+            direction = rotation.Direction;
+            return true;
+        }
+
+        stick = AnalogStickId.Left;
+        direction = FullRotationDirection.Clockwise;
+        return false;
+    }
+
+    /// <summary>Gets the stable control code for a stick rotation direction.</summary>
+    public static uint GetRotationControlId(AnalogStickId stick, FullRotationDirection direction)
+    {
+        foreach (var pair in RotationBySemantic)
+        {
+            if (pair.Value.Stick == stick && pair.Value.Direction == direction)
+            {
+                return pair.Value.Code;
+            }
+        }
+
+        return 1;
     }
 
     /// <summary>Gets whether <paramref name="semanticId"/> names a supported controller target.</summary>
@@ -163,7 +219,8 @@ public static class MappingTargetSemantics
         ButtonBySemantic.ContainsKey(semanticId)
         || DpadBySemantic.ContainsKey(semanticId)
         || TriggerBySemantic.ContainsKey(semanticId)
-        || AxisBySemantic.ContainsKey(semanticId);
+        || AxisBySemantic.ContainsKey(semanticId)
+        || RotationBySemantic.ContainsKey(semanticId);
 
     /// <summary>Gets the target action type expected for a resolved control kind.</summary>
     public static TargetActionType ToActionType(ResolvedTargetKind kind) => kind switch
@@ -172,6 +229,7 @@ public static class MappingTargetSemantics
         ResolvedTargetKind.Dpad => TargetActionType.VirtualGamepadDpad,
         ResolvedTargetKind.Trigger => TargetActionType.VirtualGamepadTrigger,
         ResolvedTargetKind.Axis => TargetActionType.VirtualGamepadAxis,
+        ResolvedTargetKind.Rotation => TargetActionType.VirtualGamepadFullRotation,
         _ => TargetActionType.KeyboardKey,
     };
 
@@ -182,6 +240,7 @@ public static class MappingTargetSemantics
         ResolvedTargetKind.Dpad => DpadBySemantic.Keys,
         ResolvedTargetKind.Trigger => TriggerBySemantic.Keys,
         ResolvedTargetKind.Axis => AxisBySemantic.Keys,
+        ResolvedTargetKind.Rotation => RotationBySemantic.Keys,
         _ => Array.Empty<string>(),
     };
 }

@@ -177,6 +177,51 @@ public sealed class DoubleToThicknessConverter : IValueConverter
         Binding.DoNothing;
 }
 
+/// <summary>
+/// Friendly labels for circular-motion, full-rotation and stick enums used by the editors.
+/// </summary>
+public sealed class FriendlyEnumDisplayConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) => value switch
+    {
+        Bread.Core.Analog.CircularDirection direction => direction switch
+        {
+            Bread.Core.Analog.CircularDirection.ShortestPath => "Shortest path",
+            Bread.Core.Analog.CircularDirection.Clockwise => "Clockwise",
+            Bread.Core.Analog.CircularDirection.CounterClockwise => "Counter-clockwise",
+            _ => direction.ToString(),
+        },
+        Bread.Core.Analog.CircularDurationMode mode =>
+            mode == Bread.Core.Analog.CircularDurationMode.AngularSpeed
+                ? "Angular speed (\u00b0/s)"
+                : "Half-turn duration (ms)",
+        Bread.Core.Analog.CircularEasingKind easing => easing switch
+        {
+            Bread.Core.Analog.CircularEasingKind.EaseIn => "Ease in",
+            Bread.Core.Analog.CircularEasingKind.EaseOut => "Ease out",
+            Bread.Core.Analog.CircularEasingKind.EaseInOut => "Ease in-out",
+            _ => easing.ToString(),
+        },
+        Bread.Core.Analog.CircularInterruptionPolicy policy => policy switch
+        {
+            Bread.Core.Analog.CircularInterruptionPolicy.Replace => "Replace current",
+            Bread.Core.Analog.CircularInterruptionPolicy.Queue => "Queue (bounded)",
+            Bread.Core.Analog.CircularInterruptionPolicy.Cancel => "Cancel to target",
+            _ => policy.ToString(),
+        },
+        Bread.Core.Analog.CircularEnableMode mode =>
+            mode == Bread.Core.Analog.CircularEnableMode.Held ? "While held" : "Toggle",
+        Bread.Core.Analog.FullRotationDirection direction =>
+            direction == Bread.Core.Analog.FullRotationDirection.Clockwise ? "Clockwise" : "Counter-clockwise",
+        Bread.Core.Analog.AnalogStickId stick =>
+            stick == Bread.Core.Analog.AnalogStickId.Left ? "Left stick" : "Right stick",
+        _ => value?.ToString() ?? string.Empty,
+    };
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
 public sealed class SocdModeDisplayConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>

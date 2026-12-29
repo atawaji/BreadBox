@@ -49,7 +49,7 @@ public class MappingProfileStoreTests
         Assert.True(File.Exists(filePath));
         Assert.False(File.Exists(filePath + ".tmp"));
         var json = File.ReadAllText(filePath);
-        Assert.Contains("\"schemaVersion\": 3", json);
+        Assert.Contains("\"schemaVersion\": 4", json);
         Assert.Contains("\"profileId\": \"test-profile\"", json);
         Assert.Contains("\"keyboardLayoutId\": \"iso-105\"", json);
         Assert.Contains("\"controllerVisualLayoutId\": \"dualsense\"", json);
@@ -64,7 +64,7 @@ public class MappingProfileStoreTests
         Assert.Equal(profile.Name, loadedProfile.Name);
         Assert.Equal(profile.KeyboardLayoutId, loadedProfile.KeyboardLayoutId);
         Assert.Equal(profile.ControllerVisualLayoutId, loadedProfile.ControllerVisualLayoutId);
-        Assert.Equal(profile.SchemaVersion, loadedProfile.SchemaVersion);
+        Assert.Equal(MappingProfileStore.CurrentSchemaVersion, loadedProfile.SchemaVersion);
         Assert.Equal(profile.SelectedPhysicalDeviceId, loadedProfile.SelectedPhysicalDeviceId);
         Assert.Empty(loadedProfile.Validate());
 
@@ -246,13 +246,13 @@ public class MappingProfileStoreTests
     {
         const string futureJson = """
             {
-              "schemaVersion": 4,
+              "schemaVersion": 5,
               "profiles": []
             }
             """;
 
         var exception = Assert.Throws<InvalidDataException>(() => MappingProfileStore.FromJson(futureJson));
-        Assert.Contains("schema version 4", exception.Message);
+        Assert.Contains("schema version 5", exception.Message);
     }
 
     [Fact]
@@ -378,13 +378,13 @@ public class MappingProfileStoreTests
 
         store.Save(new[] { profile });
         var json = File.ReadAllText(store.FilePath);
-        Assert.Contains("\"schemaVersion\": 3", json);
+        Assert.Contains("\"schemaVersion\": 4", json);
         Assert.Contains("\"targetAxisInversion\": true", json);
         Assert.Contains("\"gameMouseStickProfiles\"", json);
         Assert.Contains("\"backendAnalogCalibrations\"", json);
 
         var loaded = Assert.Single(store.Load());
-        Assert.Equal(3, loaded.SchemaVersion);
+        Assert.Equal(4, loaded.SchemaVersion);
         Assert.Empty(loaded.Validate());
 
         var mapping = Assert.Single(loaded.Mappings);
@@ -496,7 +496,7 @@ public class MappingProfileStoreTests
 
         var profile = Assert.Single(MappingProfileStore.FromJson(v2Json));
         Assert.Equal(MappingProfileStore.CurrentSchemaVersion, profile.SchemaVersion);
-        Assert.Equal(3, profile.SchemaVersion);
+        Assert.Equal(4, profile.SchemaVersion);
         Assert.Equal(15, profile.Find("m-button")!.Priority);
         Assert.Equal("Pad.FaceSouth", profile.Find("m-button")!.TargetAction.SemanticId);
         Assert.False(profile.Find("m-button")!.TargetAction.AxisInversion);
@@ -637,5 +637,101 @@ public class MappingProfileStoreTests
         Assert.Equal(1.0, loaded.ResolveMouseStick("other.exe").AdsSensitivity);
         Assert.Equal(0.08, loaded.GetAnalogCalibration("xinput").RightStick.RadialDeadzone);
         Assert.Equal(0.05, loaded.GetAnalogCalibration("hidmaestro").RightStick.RadialDeadzone);
+    }
+
+    [Fact]
+    public void SaveAndLoadDocument_RoundTripsSelectedSlotSlotProfilesAndMouseLayout()
+    {
+        using var temp = new TempDirectory();
+        var store = new MappingProfileStore(temp.File("mapping_profiles.json"));
+        var profile = CreateProfile();
+        profile.MouseLayout.PartOverrides["Mouse.Left"] = "left_click.obj";
+        profile.MouseLayout.HiddenControls.Add(MouseControls.WheelLeft);
+        profile.MouseLayout.HiddenControls.Add(MouseControls.WheelRight);
+
+        var document = new MappingProfileStoreDocument
+        {
+            SelectedSlot = 3,
+            SlotProfiles = new Dictionary<uint, string>
+            {
+                [1] = "test-profile",
+                [3] = "secondary",
+            },
+            Profiles = new List<MappingProfile>
+            {
+                profile,
+                new MappingProfile("secondary", "Secondary", AnsiKeyboardLayout.LayoutId, XboxControllerLayout.LayoutId),
+            },
+        };
+
+        store.SaveDocument(document);
+        var json = File.ReadAllText(store.FilePath);
+        Assert.Contains("\"schemaVersion\": 4", json);
+        Assert.Contains("\"selectedSlot\": 3", json);
+        Assert.Contains("\"slotProfiles\"", json);
+        Assert.Contains("\"mouseLayout\"", json);
+
+        var loaded = store.LoadDocument();
+        Assert.Equal(4, loaded.SchemaVersion);
+        Assert.Equal(3u, loaded.SelectedSlot);
+        Assert.Equal("test-profile", loaded.SlotProfiles[1]);
+        Assert.Equal("secondary", loaded.SlotProfiles[3]);
+        Assert.Equal(2, loaded.Profiles.Count);
+
+        var roundTripped = loaded.Profiles.Single(p => p.ProfileId == "test-profile");
+        Assert.Equal("left_click.obj", roundTripped.MouseLayout.PartOverrides["Mouse.Left"]);
+        Assert.Contains(MouseControls.WheelLeft, roundTripped.MouseLayout.HiddenControls);
+        Assert.Contains(MouseControls.WheelRight, roundTripped.MouseLayout.HiddenControls);
+        Assert.Empty(roundTripped.MouseLayout.Validate());
+    }
+
+    [Fact]
+    public void Load_SchemaThree_MigratesToVersionFourWithoutSelectionAndAssignments()
+    {
+        const string v3Json = """
+            {
+              "schemaVersion": 3,
+              "profiles": [
+                {
+                  "profileId": "legacy-v3",
+                  "name": "Legacy V3",
+                  "keyboardLayoutId": "ansi-104",
+                  "controllerVisualLayoutId": "xbox-360",
+                  "mappings": []
+                }
+              ]
+            }
+            """;
+
+        var document = MappingProfileStore.FromJsonDocument(v3Json);
+        Assert.Equal(MappingProfileStore.CurrentSchemaVersion, document.SchemaVersion);
+        Assert.Null(document.SelectedSlot);
+        Assert.Empty(document.SlotProfiles);
+        var profile = Assert.Single(document.Profiles);
+        Assert.Equal(4, profile.SchemaVersion);
+        Assert.Empty(profile.MouseLayout.PartOverrides);
+        Assert.Empty(profile.MouseLayout.HiddenControls);
+    }
+
+    [Fact]
+    public void LoadDocument_InvalidSlotValuesInSchemaFourAreIgnored()
+    {
+        const string json = """
+            {
+              "schemaVersion": 4,
+              "selectedSlot": 9,
+              "slotProfiles": {
+                "0": "a",
+                "2": "b",
+                "5": "c"
+              },
+              "profiles": []
+            }
+            """;
+
+        var document = MappingProfileStore.FromJsonDocument(json);
+        Assert.Null(document.SelectedSlot);
+        Assert.Equal("b", Assert.Single(document.SlotProfiles).Value);
+        Assert.Equal(2u, document.SlotProfiles.Keys.Single());
     }
 }

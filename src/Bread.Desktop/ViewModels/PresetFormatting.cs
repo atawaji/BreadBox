@@ -70,11 +70,52 @@ internal static class PresetFormatting
     {
         var extras = preset.CustomFunctions.Count + preset.Chords.Count + preset.Toggles.Count + preset.Macros.Count;
         var summary = $"{preset.Buttons.Count} buttons · {preset.Triggers.Count} triggers · {preset.Axes.Count} axes · {preset.Dpads.Count} D-pad";
-        return extras > 0 ? $"{summary} · {extras} extra" : summary;
+        if (extras > 0)
+        {
+            summary += $" · {extras} extra";
+        }
+
+        var circular = DescribeCircular(preset);
+        if (circular.Length > 0)
+        {
+            summary += $" · {circular}";
+        }
+
+        return summary;
     }
 
     public static string DetailSummary(IPreset preset) =>
         $"{preset.Buttons.Count} buttons · {preset.Triggers.Count} triggers · {preset.Axes.Count} axes · " +
         $"{preset.Dpads.Count} D-pad · {preset.CustomFunctions.Count} custom · {preset.Chords.Count} chords · " +
-        $"{preset.Toggles.Count} toggles · {preset.Macros.Count} macros";
+        $"{preset.Toggles.Count} toggles · {preset.Macros.Count} macros · {DescribeCircular(preset, includeOff: true)}";
+
+    private static string DescribeCircular(IPreset preset, bool includeOff = false)
+    {
+        var left = preset.CircularMotion?.LeftStick?.Enabled == true;
+        var right = preset.CircularMotion?.RightStick?.Enabled == true;
+        var parts = new List<string>(3);
+        if (left && right)
+        {
+            parts.Add("circular L+R");
+        }
+        else if (left)
+        {
+            parts.Add("circular L");
+        }
+        else if (right)
+        {
+            parts.Add("circular R");
+        }
+        else if (includeOff)
+        {
+            parts.Add("circular off");
+        }
+
+        if (preset.FullRotations.Count > 0)
+        {
+            parts.Add($"360° {preset.FullRotations.Count}");
+        }
+
+        return string.Join(" · ", parts);
+    }
 }

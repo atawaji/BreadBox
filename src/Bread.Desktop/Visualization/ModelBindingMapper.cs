@@ -163,6 +163,47 @@ public static class ModelBindingMapper
     }
 
     /// <summary>
+    /// Maps a mouse model binding (<c>mouse:mouse_left</c>, <c>mouse:mouse_scroll_xy</c>,
+    /// <c>mouse:mouse_xy</c>, ...) onto every mouse control id the mesh represents. The scroll
+    /// wheel mesh serves both wheel-up and wheel-down; the movement mesh serves the pseudo
+    /// <see cref="MouseControls.Movement"/> control.
+    /// </summary>
+    public static IReadOnlyList<string> GetMouseControlIds(string? binding)
+    {
+        if (string.IsNullOrEmpty(binding))
+        {
+            return Array.Empty<string>();
+        }
+
+        const string prefix = "mouse:";
+        if (!binding.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return Array.Empty<string>();
+        }
+
+        var code = binding[prefix.Length..].Trim().ToLowerInvariant();
+        return code switch
+        {
+            "mouse_left" => new[] { MouseControls.Left },
+            "mouse_right" => new[] { MouseControls.Right },
+            "mouse_middle" => new[] { MouseControls.Middle },
+            "mouse_4" => new[] { MouseControls.Button4 },
+            "mouse_5" => new[] { MouseControls.Button5 },
+            "mouse_scroll_xy" => new[] { MouseControls.WheelUp, MouseControls.WheelDown },
+            "mouse_hscroll" => new[] { MouseControls.WheelLeft, MouseControls.WheelRight },
+            "mouse_xy" => new[] { MouseControls.Movement },
+            _ => Array.Empty<string>(),
+        };
+    }
+
+    /// <summary>Parses a mouse binding into the primary control id, or null for shell/no binding.</summary>
+    public static string? GetMouseControlId(string? binding)
+    {
+        var ids = GetMouseControlIds(binding);
+        return ids.Count > 0 ? ids[0] : null;
+    }
+
+    /// <summary>
     /// Resolves the layout-specific control id for a model binding, or <see langword="null"/>
     /// when the binding is not an interactive controller control.
     /// </summary>

@@ -443,7 +443,7 @@ public class VisualizationTests
     [Fact]
     public void ModelPaths_ResolveBundledModelFolders()
     {
-        foreach (var name in new[] { ModelPaths.Keyboard, ModelPaths.XboxOne, ModelPaths.DualSense })
+        foreach (var name in new[] { ModelPaths.Keyboard, ModelPaths.Mouse, ModelPaths.XboxOne, ModelPaths.DualSense })
         {
             var directory = ModelPaths.GetModelDirectory(name);
             Assert.True(File.Exists(Path.Combine(directory, "info.json")), $"Missing info.json in {directory}.");

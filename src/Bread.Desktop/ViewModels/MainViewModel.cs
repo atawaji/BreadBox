@@ -1,6 +1,7 @@
 namespace Bread.Desktop.ViewModels;
 
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Globalization;
 using System.Windows.Threading;
 using Bread.Application;
@@ -32,23 +33,30 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private bool _isStatusError;
     private bool _isInputRunning;
     private bool _isEmulationStarted;
+    private bool _circularDiagnosticsEnabled;
     private bool _disposed;
 
     public MainViewModel(
         BreadHost host,
         LogHub logHub,
         Action<Action>? dispatch = null,
-        Func<bool>? installDriver = null)
+        Func<bool>? installDriver = null,
+        Func<string, bool>? confirmDiscard = null)
     {
         _host = host ?? throw new ArgumentNullException(nameof(host));
         _logHub = logHub ?? throw new ArgumentNullException(nameof(logHub));
         _dispatch = dispatch ?? DefaultDispatch;
         _installDriver = installDriver ?? (() => DriverInstallation.Install(_host));
         _logger = logHub.CreateLogger<MainViewModel>();
+        var discardPrompt = confirmDiscard ?? (_ => true);
 
-        Presets = new PresetsViewModel(host, SetStatus);
+        // One shared editor instance keeps the Presets tab and the Visual Mapper tab editing
+        // the exact same preset circular-motion/full-rotation settings.
+        var circularEditor = new PresetCircularMotionViewModel(host);
+        Presets = new PresetsViewModel(host, SetStatus, circularEditor, discardPrompt);
         GameProfiles = new GameProfilesViewModel(host, SetStatus);
         Masking = new MaskingViewModel(host, SetStatus);
+        About = new AboutViewModel();
 
         var layoutRegistry = new VisualLayoutRegistry();
 
@@ -61,7 +69,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 SetStatus,
                 host.InputStateStore,
                 layoutRegistry,
-                host.ActiveMappingProfile);
+                host.ActiveMappingProfile,
+                circularEditor,
+                discardPrompt);
         }
         catch (Exception ex)
         {
@@ -79,6 +89,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         RemoveSlotCommand = new RelayCommand(RemoveSlot, () => !_isEmulationStarted && Slots.Count > 1);
         AutoAssignDevicesCommand = new RelayCommand(AutoAssignDevices, () => !_isEmulationStarted);
         RefreshDiagnosticsCommand = new RelayCommand(RefreshDiagnostics);
+        ClearCircularDiagnosticsCommand = new RelayCommand(ClearCircularDiagnostics);
         ClearLogsCommand = new RelayCommand(ClearLogs);
         InstallDriverCommand = new RelayCommand(InstallDriver, () => !IsDriverInstalled);
 
@@ -91,7 +102,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _host.PresetsChanged += OnHostPresetsChanged;
         _host.ProfilesChanged += OnHostProfilesChanged;
         _host.PresetLoadFailed += OnHostPresetLoadFailed;
+        _host.PropertyChanged += OnHostPropertyChanged;
         Presets.PresetsChanged += OnPresetsChanged;
+        Presets.MappingProfileCopied += OnMappingProfileCopied;
+        VisualMapper.PresetsChanged += OnVisualMapperPresetsChanged;
         _logHub.LogAdded += OnLogAdded;
 
         _isInputRunning = _host.IsInputRunning;
@@ -111,6 +125,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public AnalogLabViewModel AnalogLab { get; }
 
+    public AboutViewModel About { get; }
+
     public ObservableCollection<LogEntry> LogEntries { get; } = new();
 
     public RelayCommand StartEmulationCommand { get; }
@@ -128,6 +144,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public RelayCommand AutoAssignDevicesCommand { get; }
 
     public RelayCommand RefreshDiagnosticsCommand { get; }
+
+    public RelayCommand ClearCircularDiagnosticsCommand { get; }
 
     public RelayCommand ClearLogsCommand { get; }
 
@@ -240,6 +258,31 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public string DiagMaskingRuleCount => _diagnostics?.MaskingRuleCount.ToString() ?? "0";
 
     /// <summary>
+    /// Opts in to recording requested and emitted circular-motion stick positions. Off by
+    /// default; toggling either way clears the bounded in-memory buffer.
+    /// </summary>
+    public bool CircularDiagnosticsEnabled
+    {
+        get => _circularDiagnosticsEnabled;
+        set
+        {
+            if (_disposed || _circularDiagnosticsEnabled == value)
+            {
+                return;
+            }
+
+            _circularDiagnosticsEnabled = value;
+            _host.SetCircularDiagnosticsEnabled(value);
+            _host.AnalogRuntime.ClearCircularDiagnostics();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(DiagCircularDiagnostics));
+        }
+    }
+
+    public string DiagCircularDiagnostics =>
+        $"{_host.AnalogRuntime.GetCircularDiagnostics().Count} sample(s) recorded (bounded to 4096; session only)";
+
+    /// <summary>
     /// Called once by the application after the main window is shown: starts input capture
     /// (which also performs initial device assignment and game profile polling).
     /// </summary>
@@ -311,6 +354,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         GameProfiles.RefreshActiveState();
         Masking.RefreshStatus();
+        Presets.RefreshTargetsFromHost();
+        VisualMapper.RefreshTargetOptions();
         RefreshDiagnostics();
         RaiseCommandStates();
     }
@@ -335,7 +380,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _host.PresetsChanged -= OnHostPresetsChanged;
         _host.ProfilesChanged -= OnHostProfilesChanged;
         _host.PresetLoadFailed -= OnHostPresetLoadFailed;
+        _host.PropertyChanged -= OnHostPropertyChanged;
         Presets.PresetsChanged -= OnPresetsChanged;
+        Presets.MappingProfileCopied -= OnMappingProfileCopied;
+        VisualMapper.PresetsChanged -= OnVisualMapperPresetsChanged;
         _logHub.LogAdded -= OnLogAdded;
 
         VisualMapper.Dispose();
@@ -422,6 +470,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             }
 
             Presets.RefreshFromHost();
+            VisualMapper.RefreshCircularPresets();
             GameProfiles.RefreshPresetOptions();
             RefreshFromHost();
         });
@@ -455,6 +504,61 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         });
     }
 
+    private void OnHostPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is not (nameof(BreadHost.SelectedSlot)
+            or nameof(BreadHost.ActiveMappingProfile)
+            or nameof(BreadHost.SelectedPreset)))
+        {
+            return;
+        }
+
+        _dispatch(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            // Visual Mapper subscribes to the host directly; the Presets editor only needs its
+            // target pickers reconciled, never a discard prompt (RefreshTargetsFromHost is silent).
+            Presets.RefreshTargetsFromHost();
+        });
+    }
+
+    private void OnMappingProfileCopied(object? sender, EventArgs e) =>
+        _dispatch(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            // The Presets tab rewrote the active profile in place; rebuild the Visual Mapper
+            // editor from that same profile object so both tabs stay on one model.
+            VisualMapper.RefreshAfterExternalProfileUpdate();
+            RefreshFromHost();
+        });
+
+    private void OnVisualMapperPresetsChanged(object? sender, EventArgs e) =>
+        _dispatch(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            // Saving the Visual Mapper profile can sync bindings back into the selected custom
+            // preset, so the Presets tab, circular picker and game-profile pickers all refresh.
+            Presets.RefreshFromHost();
+            VisualMapper.RefreshCircularPresets();
+            GameProfiles.RefreshPresetOptions();
+            foreach (var slot in Slots)
+            {
+                slot.RefreshFromHost();
+            }
+        });
+
     private void OnPresetsChanged(object? sender, EventArgs e) =>
         _dispatch(() =>
         {
@@ -464,7 +568,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             }
 
             // Presets created, renamed or removed in the Presets tab must show up in the
-            // slot preset pickers and the game-profile preset choices right away.
+            // slot preset pickers, the Visual Mapper circular preset picker and game profiles.
+            VisualMapper.RefreshCircularPresets();
             GameProfiles.RefreshPresetOptions();
             foreach (var slot in Slots)
             {
@@ -719,6 +824,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(DiagMaskingAvailability));
         OnPropertyChanged(nameof(DiagMaskingProxy));
         OnPropertyChanged(nameof(DiagMaskingRuleCount));
+        OnPropertyChanged(nameof(DiagCircularDiagnostics));
+    }
+
+    private void ClearCircularDiagnostics()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _host.AnalogRuntime.ClearCircularDiagnostics();
+        OnPropertyChanged(nameof(DiagCircularDiagnostics));
     }
 
     private void ClearLogs()

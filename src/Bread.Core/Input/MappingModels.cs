@@ -14,6 +14,9 @@ public enum MappingDirection
 
     /// <summary>Physical gamepad control → keyboard key output.</summary>
     GamepadToKeyboard,
+
+    /// <summary>Physical mouse button, wheel or relative movement → virtual gamepad control.</summary>
+    MouseToGamepad,
 }
 
 /// <summary>
@@ -25,6 +28,7 @@ public enum TargetActionType
     VirtualGamepadAxis,
     VirtualGamepadTrigger,
     VirtualGamepadDpad,
+    VirtualGamepadFullRotation,
     KeyboardKey,
 }
 
@@ -132,7 +136,7 @@ public sealed class MappingProfile
         string name,
         string keyboardLayoutId,
         string controllerVisualLayoutId,
-        int schemaVersion = 3,
+        int schemaVersion = 4,
         string? selectedPhysicalDeviceId = null)
     {
         ProfileId = profileId ?? throw new ArgumentNullException(nameof(profileId));
@@ -158,6 +162,9 @@ public sealed class MappingProfile
 
     /// <summary>Default mouse-to-stick configuration for this mapping profile.</summary>
     public MouseStickOptions MouseStick { get; set; } = new();
+
+    /// <summary>Per-profile mouse model layout corrections (part overrides and hidden controls).</summary>
+    public MouseLayoutProfile MouseLayout { get; set; } = new();
 
     /// <summary>
     /// Optional per-game mouse-to-stick overrides keyed by game profile name or process name.
@@ -402,6 +409,15 @@ public sealed class MappingProfile
             errors.AddRange(pair.Value.Validate().Select(error => $"Backend calibration '{pair.Key}': {error}"));
         }
 
+        if (MouseLayout is null)
+        {
+            errors.Add("Mouse layout configuration is missing.");
+        }
+        else
+        {
+            errors.AddRange(MouseLayout.Validate());
+        }
+
         return errors;
     }
 
@@ -476,7 +492,67 @@ public sealed class MappingProfile
             return;
         }
 
-        if (mapping.Direction != MappingDirection.KeyboardToGamepad)
+        if (mapping.Direction == MappingDirection.MouseToGamepad)
+        {
+            if (!MouseControls.IsMouseDevice(mapping.SourceInputId.DeviceId))
+            {
+                errors.Add(
+                    $"Mapping '{id}' is a mouse mapping but its source device id is " +
+                    $"'{mapping.SourceInputId.DeviceId}'; expected '{MouseControls.DeviceId}' or a mouse device key.");
+                return;
+            }
+
+            var mouseSource = mapping.SourceInputId.SemanticId;
+            if (!MouseControls.IsMovementSource(mapping.SourceInputId)
+                && !MouseControls.TryGetBySemantic(mouseSource, out _))
+            {
+                errors.Add($"Mapping '{id}' has an unknown mouse source; expected a Mouse.* control id.");
+                return;
+            }
+
+            if (MouseControls.IsMovementSource(mapping.SourceInputId))
+            {
+                if (action.Type != TargetActionType.VirtualGamepadAxis)
+                {
+                    errors.Add(
+                        $"Mapping '{id}' maps relative mouse movement, so its target must be a stick axis " +
+                        $"(VirtualGamepadAxis) but was {action.Type}.");
+                    return;
+                }
+
+                var movementSemantic = MappingTargetSemantics.ResolveSemanticId(action);
+                var expectsX = string.Equals(mouseSource, MouseControls.MoveX, StringComparison.OrdinalIgnoreCase);
+                var validAxis = expectsX
+                    ? movementSemantic is "Pad.LeftStickX" or "Pad.RightStickX"
+                    : movementSemantic is "Pad.LeftStickY" or "Pad.RightStickY";
+                if (movementSemantic is null || !validAxis)
+                {
+                    errors.Add(
+                        $"Mapping '{id}' maps {(expectsX ? "horizontal (X)" : "vertical (Y)")} mouse movement to " +
+                        $"'{movementSemantic ?? action.Label ?? action.ControlId.ToString()}'; movement X must target a stick X " +
+                        "axis and movement Y a stick Y axis.");
+                    return;
+                }
+
+                return;
+            }
+        }
+        else if (mapping.Direction == MappingDirection.KeyboardToGamepad
+            && MouseControls.IsMouseDevice(mapping.SourceInputId.DeviceId))
+        {
+            errors.Add($"Mapping '{id}' has a mouse source but uses the keyboard direction; use MouseToGamepad.");
+            return;
+        }
+
+        if (mapping.Direction == MappingDirection.MouseToGamepad
+            && action.Type == TargetActionType.KeyboardKey)
+        {
+            errors.Add($"Mapping '{id}' maps mouse input to the controller, so its target cannot be KeyboardKey.");
+            return;
+        }
+
+        if (mapping.Direction != MappingDirection.KeyboardToGamepad
+            && mapping.Direction != MappingDirection.MouseToGamepad)
         {
             return;
         }
@@ -484,7 +560,7 @@ public sealed class MappingProfile
         if (action.Type == TargetActionType.KeyboardKey)
         {
             errors.Add(
-                $"Mapping '{id}' maps keyboard input to the controller, so its target cannot be KeyboardKey.");
+                $"Mapping '{id}' maps input to the controller, so its target cannot be KeyboardKey.");
             return;
         }
 
@@ -512,7 +588,7 @@ public sealed class MappingProfile
         {
             errors.Add(
                 $"Mapping '{id}' targets unknown controller control '{semantic}'. " +
-                $"Supported semantic ids: {string.Join(", ", MappingTargetSemantics.GetSemanticIds(ResolvedTargetKind.Button).Concat(MappingTargetSemantics.GetSemanticIds(ResolvedTargetKind.Trigger)).Concat(MappingTargetSemantics.GetSemanticIds(ResolvedTargetKind.Dpad)).Concat(MappingTargetSemantics.GetSemanticIds(ResolvedTargetKind.Axis)))}.");
+                $"Supported semantic ids: {string.Join(", ", MappingTargetSemantics.GetSemanticIds(ResolvedTargetKind.Button).Concat(MappingTargetSemantics.GetSemanticIds(ResolvedTargetKind.Trigger)).Concat(MappingTargetSemantics.GetSemanticIds(ResolvedTargetKind.Dpad)).Concat(MappingTargetSemantics.GetSemanticIds(ResolvedTargetKind.Axis)).Concat(MappingTargetSemantics.GetSemanticIds(ResolvedTargetKind.Rotation)))}.");
         }
         else
         {

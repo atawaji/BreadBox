@@ -6,6 +6,23 @@ using System.Text.Json.Serialization;
 using Bread.Core.Analog;
 
 /// <summary>
+/// The persisted mapping document: every mapping profile plus the editing-target state that
+/// binds profiles to virtual controller slots (1-4).
+/// </summary>
+public sealed class MappingProfileStoreDocument
+{
+    public int SchemaVersion { get; set; } = MappingProfileStore.CurrentSchemaVersion;
+
+    public List<MappingProfile> Profiles { get; set; } = new();
+
+    /// <summary>Slot number (1-4) currently selected as the editing and runtime target.</summary>
+    public uint? SelectedSlot { get; set; }
+
+    /// <summary>Maps a virtual controller slot number (1-4) to a <see cref="MappingProfile.ProfileId"/>.</summary>
+    public Dictionary<uint, string> SlotProfiles { get; set; } = new();
+}
+
+/// <summary>
 /// Persists visual <see cref="MappingProfile"/> definitions as a human-readable JSON file
 /// in the Bread data directory.
 /// </summary>
@@ -15,10 +32,12 @@ public sealed class MappingProfileStore
 
     /// <summary>
     /// Current persisted mapping schema. Version 2 added per-mapping priority; version 3
-    /// adds analogue calibration, response curves, source arbitration and mouse-to-stick
-    /// configuration. Older files migrate on load with safe defaults.
+    /// added analogue calibration, response curves, source arbitration and mouse-to-stick
+    /// configuration; version 4 adds the selected editing slot, per-slot profile assignment
+    /// and the mouse model layout correction layer. Older files migrate on load with safe
+    /// defaults.
     /// </summary>
-    public const int CurrentSchemaVersion = 3;
+    public const int CurrentSchemaVersion = 4;
 
     private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
 
@@ -33,23 +52,42 @@ public sealed class MappingProfileStore
     /// <summary>
     /// Loads all profiles from <see cref="FilePath"/>. A missing file yields an empty list.
     /// </summary>
-    public IReadOnlyList<MappingProfile> Load()
+    public IReadOnlyList<MappingProfile> Load() => LoadDocument().Profiles;
+
+    /// <summary>
+    /// Loads the full document (profiles, selected slot and slot assignments). A missing file
+    /// yields an empty document at the current schema version.
+    /// </summary>
+    public MappingProfileStoreDocument LoadDocument()
     {
         if (!File.Exists(FilePath))
         {
-            return Array.Empty<MappingProfile>();
+            return new MappingProfileStoreDocument();
         }
 
         var json = File.ReadAllText(FilePath);
-        return FromJson(json);
+        return FromJsonDocument(json);
     }
 
     /// <summary>
     /// Saves the given profiles to <see cref="FilePath"/> using an atomic temp-file replace.
+    /// Editing-target state is not included; use <see cref="SaveDocument"/> to persist it.
     /// </summary>
     public void Save(IEnumerable<MappingProfile> profiles)
     {
         ArgumentNullException.ThrowIfNull(profiles);
+        SaveDocument(new MappingProfileStoreDocument
+        {
+            Profiles = profiles.ToList(),
+        });
+    }
+
+    /// <summary>
+    /// Saves the full document to <see cref="FilePath"/> using an atomic temp-file replace.
+    /// </summary>
+    public void SaveDocument(MappingProfileStoreDocument document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
 
         var directory = Path.GetDirectoryName(Path.GetFullPath(FilePath));
         if (!string.IsNullOrEmpty(directory))
@@ -57,7 +95,7 @@ public sealed class MappingProfileStore
             Directory.CreateDirectory(directory);
         }
 
-        var json = ToJson(profiles);
+        var json = ToJson(document);
         var tempPath = FilePath + ".tmp";
         File.WriteAllText(tempPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         File.Move(tempPath, FilePath, overwrite: true);
@@ -66,26 +104,42 @@ public sealed class MappingProfileStore
     public static string ToJson(IEnumerable<MappingProfile> profiles)
     {
         ArgumentNullException.ThrowIfNull(profiles);
-
-        var document = new MappingProfileDocument
+        return ToJson(new MappingProfileStoreDocument
         {
-            SchemaVersion = CurrentSchemaVersion,
-            Profiles = profiles.Select(MappingProfileDto.FromModel).ToList(),
-        };
-        return JsonSerializer.Serialize(document, JsonOptions);
+            Profiles = profiles.ToList(),
+        });
     }
 
-    public static IReadOnlyList<MappingProfile> FromJson(string json)
+    public static string ToJson(MappingProfileStoreDocument document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+
+        var dto = new MappingProfileDocument
+        {
+            SchemaVersion = CurrentSchemaVersion,
+            SelectedSlot = document.SelectedSlot,
+            SlotProfiles = document.SlotProfiles is { Count: > 0 }
+                ? document.SlotProfiles.ToDictionary(pair => pair.Key, pair => pair.Value)
+                : null,
+            Profiles = document.Profiles.Select(MappingProfileDto.FromModel).ToList(),
+        };
+        return JsonSerializer.Serialize(dto, JsonOptions);
+    }
+
+    public static IReadOnlyList<MappingProfile> FromJson(string json) =>
+        FromJsonDocument(json).Profiles;
+
+    public static MappingProfileStoreDocument FromJsonDocument(string json)
     {
         if (string.IsNullOrWhiteSpace(json))
         {
-            return Array.Empty<MappingProfile>();
+            return new MappingProfileStoreDocument();
         }
 
-        var document = JsonSerializer.Deserialize<MappingProfileDocument>(json, JsonOptions)
+        var dto = JsonSerializer.Deserialize<MappingProfileDocument>(json, JsonOptions)
             ?? throw new InvalidDataException("Mapping profile JSON is empty or invalid.");
 
-        var documentSchema = document.SchemaVersion > 0 ? document.SchemaVersion : 1;
+        var documentSchema = dto.SchemaVersion > 0 ? dto.SchemaVersion : 1;
         if (documentSchema > CurrentSchemaVersion)
         {
             throw new InvalidDataException(
@@ -93,7 +147,33 @@ public sealed class MappingProfileStore
                 "Update Bread or restore a backup of the file.");
         }
 
-        return document.Profiles.Select(dto => dto.ToModel(documentSchema)).ToList();
+        var profiles = dto.Profiles.Select(profile => profile.ToModel(documentSchema)).ToList();
+        var document = new MappingProfileStoreDocument
+        {
+            SchemaVersion = CurrentSchemaVersion,
+            Profiles = profiles,
+        };
+
+        if (documentSchema >= 4)
+        {
+            if (dto.SelectedSlot is >= 1 and <= 4)
+            {
+                document.SelectedSlot = dto.SelectedSlot;
+            }
+
+            if (dto.SlotProfiles is not null)
+            {
+                foreach (var pair in dto.SlotProfiles)
+                {
+                    if (pair.Key is >= 1 and <= 4 && !string.IsNullOrWhiteSpace(pair.Value))
+                    {
+                        document.SlotProfiles[pair.Key] = pair.Value;
+                    }
+                }
+            }
+        }
+
+        return document;
     }
 
     private static JsonSerializerOptions CreateJsonOptions()
@@ -115,6 +195,10 @@ public sealed class MappingProfileStore
     {
         public int SchemaVersion { get; set; } = CurrentSchemaVersion;
 
+        public uint? SelectedSlot { get; set; }
+
+        public Dictionary<uint, string>? SlotProfiles { get; set; }
+
         public List<MappingProfileDto> Profiles { get; set; } = new();
     }
 
@@ -134,6 +218,7 @@ public sealed class MappingProfileStore
         public MouseStickOptionsDto? MouseStick { get; set; }
         public Dictionary<string, MouseStickOptionsDto>? GameMouseStickProfiles { get; set; }
         public Dictionary<string, AnalogCalibrationProfileDto>? BackendAnalogCalibrations { get; set; }
+        public MouseLayoutDto? MouseLayout { get; set; }
 
         public static MappingProfileDto FromModel(MappingProfile profile)
         {
@@ -157,6 +242,7 @@ public sealed class MappingProfileStore
                 BackendAnalogCalibrations = backendCalibrations.Count == 0
                     ? null
                     : backendCalibrations.ToDictionary(pair => pair.Key, pair => AnalogCalibrationProfileDto.FromModel(pair.Value)),
+                MouseLayout = MouseLayoutDto.FromModel(profile.MouseLayout),
             };
         }
 
@@ -204,6 +290,9 @@ public sealed class MappingProfileStore
                     }
                 }
             }
+
+            // Version 4 mouse layout correction layer; absent in older files means defaults.
+            profile.MouseLayout = MouseLayout?.ToModel() ?? new MouseLayoutProfile();
 
             return profile;
         }

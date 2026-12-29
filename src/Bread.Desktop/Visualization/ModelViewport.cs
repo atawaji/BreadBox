@@ -487,6 +487,7 @@ public sealed class ModelViewport : UserControl
                 if (result is RayMeshGeometry3DHitTestResult ray &&
                     ray.ModelHit is GeometryModel3D geometry &&
                     _partLookup.TryGetValue(geometry, out var part) &&
+                    part.IsVisible &&
                     ray.DistanceToRayOrigin < bestDistance)
                 {
                     best = part;

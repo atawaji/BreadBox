@@ -56,6 +56,8 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="12" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="12" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
                 <!-- Session -->
@@ -201,6 +203,46 @@
                             <ui:TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Stored rules" />
                             <ui:TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagMaskingRuleCount}" />
                         </Grid>
+                    </StackPanel>
+                </ui:Card>
+
+                <!-- Opt-in circular-motion diagnostics -->
+                <ui:Card Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="3" Padding="16">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="Record24"
+                                           FontSize="18"
+                                           Margin="0,0,8,0"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                            <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Circular motion diagnostics" />
+                        </StackPanel>
+                        <CheckBox Margin="0,10,0,0"
+                                  IsChecked="{Binding CircularDiagnosticsEnabled, Mode=TwoWay}"
+                                  Content="Record requested and emitted stick positions (opt-in, off by default)" />
+                        <Grid Margin="0,8,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="150" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ui:TextBlock Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Recorded samples" />
+                            <ui:TextBlock Grid.Column="1"
+                                          Style="{StaticResource MetricValue}"
+                                          Text="{Binding DiagCircularDiagnostics}" />
+                            <ui:Button Grid.Column="2"
+                                       Content="Clear"
+                                       Command="{Binding ClearCircularDiagnosticsCommand}"
+                                       Icon="{ui:SymbolIcon Delete24}"
+                                       Appearance="Secondary"
+                                       Padding="10,4"
+                                       ToolTip="Clear the recorded circular-motion samples." />
+                        </Grid>
+                        <ui:TextBlock Margin="0,6,0,0"
+                                      Appearance="Secondary"
+                                      FontSize="11.5"
+                                      TextWrapping="Wrap"
+                                      Text="Samples contain only requested and emitted normalized stick positions and timestamps. They stay in memory for this session and are cleared whenever this option is toggled." />
                     </StackPanel>
                 </ui:Card>
             </Grid>

@@ -959,6 +959,8 @@ public sealed class RawInputMonitor : IInputMonitor
     {
         var timerKey = (device.StrongName, key);
         var cts = new CancellationTokenSource();
+        // Capture the token before the source can be disposed by a stop/cancel/replacement.
+        var token = cts.Token;
         int generation;
 
         lock (_sync)
@@ -977,42 +979,61 @@ public sealed class RawInputMonitor : IInputMonitor
         {
             try
             {
-                await Task.Delay(delay, cts.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-
-            if (!_isRunning)
-            {
-                return;
-            }
-
-            bool wasDown = false;
-            lock (_sync)
-            {
-                if (_releaseTimers.TryGetValue(timerKey, out var current) && ReferenceEquals(current, cts))
+                try
                 {
-                    _releaseTimers.Remove(timerKey);
+                    await Task.Delay(delay, token).ConfigureAwait(false);
                 }
-
-                if (generation != _generation || !device.IsAttached || !_stateTracker.IsDown(device.StrongName, key))
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                catch (ObjectDisposedException)
                 {
                     return;
                 }
 
-                // Auto-release is deliberately forwarded without duplicate filtering; drive
-                // the tracker's state directly so the next real press is seen as a transition.
-                _stateTracker.TryAccept(
-                    device.StrongName,
-                    new RawInputKeyEvent(key, IsDown: false, AutoRelease: false, Timestamp: Stopwatch.GetTimestamp()));
-                wasDown = true;
-            }
+                if (!_isRunning)
+                {
+                    return;
+                }
 
-            if (wasDown)
+                bool wasDown = false;
+                lock (_sync)
+                {
+                    if (_releaseTimers.TryGetValue(timerKey, out var current) && ReferenceEquals(current, cts))
+                    {
+                        _releaseTimers.Remove(timerKey);
+                    }
+                    else if (_generation != generation)
+                    {
+                        return;
+                    }
+
+                    if (generation != _generation || !device.IsAttached || !_stateTracker.IsDown(device.StrongName, key))
+                    {
+                        return;
+                    }
+
+                    // Auto-release is deliberately forwarded without duplicate filtering; drive
+                    // the tracker's state directly so the next real press is seen as a transition.
+                    _stateTracker.TryAccept(
+                        device.StrongName,
+                        new RawInputKeyEvent(key, IsDown: false, AutoRelease: false, Timestamp: Stopwatch.GetTimestamp()));
+                    wasDown = true;
+                }
+
+                if (wasDown)
+                {
+                    RaiseInputActivity(device, key, isDown: false, Stopwatch.GetTimestamp());
+                }
+            }
+            catch (Exception exception)
             {
-                RaiseInputActivity(device, key, isDown: false, Stopwatch.GetTimestamp());
+                _logger?.LogDebug(exception, "Delayed auto-release of {Key} failed", key);
+            }
+            finally
+            {
+                cts.Dispose();
             }
         });
     }
