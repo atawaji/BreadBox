@@ -52,6 +52,9 @@
                 <ui:NavigationViewItem Content="Devices"
                                        Icon="{ui:SymbolIcon UsbStick24}"
                                        TargetPageType="{x:Type pages:DevicesPage}" />
+                <ui:NavigationViewItem Content="Controller Testing"
+                                       Icon="{ui:SymbolIcon Joystick20}"
+                                       TargetPageType="{x:Type pages:ControllerTestingPage}" />
                 <ui:NavigationViewItem Content="Presets"
                                        Icon="{ui:SymbolIcon DocumentText24}"
                                        TargetPageType="{x:Type pages:PresetsPage}" />

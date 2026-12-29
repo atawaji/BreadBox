@@ -84,6 +84,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Timeline = new TimelineViewModel(host, SetStatus);
         Macros = new MacroStudioViewModel(host, SetStatus, discardPrompt, _dispatch);
         Devices = new DeviceAssignmentsViewModel(host, SetStatus, _dispatch);
+        ControllerTesting = new ControllerTestingViewModel(host, SetStatus, _dispatch);
 
         StartEmulationCommand = new RelayCommand(StartEmulation, () => !_isEmulationStarted);
         StopEmulationCommand = new RelayCommand(StopEmulation, () => _isEmulationStarted);
@@ -137,6 +138,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public MacroStudioViewModel Macros { get; }
 
     public DeviceAssignmentsViewModel Devices { get; }
+
+    public ControllerTestingViewModel ControllerTesting { get; }
 
     public AboutViewModel About { get; }
 
@@ -368,6 +371,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         GameProfiles.RefreshActiveState();
         Masking.RefreshStatus();
         Devices.RefreshFromHost();
+        ControllerTesting.RefreshNow();
         Presets.RefreshTargetsFromHost();
         VisualMapper.RefreshTargetOptions();
         RefreshDiagnostics();
@@ -407,6 +411,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Timeline.Dispose();
         Macros.Dispose();
         Devices.Dispose();
+        ControllerTesting.Dispose();
 
         foreach (var slot in Slots)
         {

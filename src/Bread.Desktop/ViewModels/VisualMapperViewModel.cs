@@ -55,7 +55,7 @@ public sealed record BindingFilterOption(string Label, BindingFilterMode Mode);
 /// Drives the real 3D models, exposes per-control visual states, live mouse movement feedback,
 /// the click-to-map workflow in all directions, layout correction, undo/redo and binding tools.
 /// </summary>
-public sealed class VisualMapperViewModel : ObservableObject, IDisposable
+public sealed class VisualMapperViewModel : ObservableObject, IControllerVisualSource, IDisposable
 {
     private const int MaxUndoDepth = 100;
 

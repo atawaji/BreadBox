@@ -10,7 +10,8 @@ using Bread.Desktop.Visualization;
 
 /// <summary>
 /// Visual controller view: renders the real 3D Xbox / DualSense model with orbit/zoom/pan and
-/// maps part highlights and clicks onto the visual mapper view model.
+/// maps part highlights and clicks onto any <see cref="IControllerVisualSource"/> (the visual
+/// mapper or the controller testing studio).
 /// </summary>
 public partial class ControllerVisualView : UserControl
 {
@@ -20,7 +21,7 @@ public partial class ControllerVisualView : UserControl
     private readonly Dictionary<string, List<VisualModelPart>> _partsByControlId = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<VisualControlState> _subscribedStates = new();
 
-    private VisualMapperViewModel? _vm;
+    private IControllerVisualSource? _vm;
     private VisualModel? _model;
     private string? _loadedLayoutId;
     private string? _loadedModelName;
@@ -39,7 +40,7 @@ public partial class ControllerVisualView : UserControl
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        AttachViewModel(DataContext as VisualMapperViewModel);
+        AttachViewModel(DataContext as IControllerVisualSource);
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -51,11 +52,11 @@ public partial class ControllerVisualView : UserControl
     {
         if (IsLoaded)
         {
-            AttachViewModel(e.NewValue as VisualMapperViewModel);
+            AttachViewModel(e.NewValue as IControllerVisualSource);
         }
     }
 
-    private void AttachViewModel(VisualMapperViewModel? vm)
+    private void AttachViewModel(IControllerVisualSource? vm)
     {
         if (ReferenceEquals(_vm, vm))
         {
@@ -97,7 +98,7 @@ public partial class ControllerVisualView : UserControl
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(VisualMapperViewModel.SelectedControllerLayout))
+        if (e.PropertyName is nameof(IControllerVisualSource.SelectedControllerLayout))
         {
             SyncModelWithLayout();
             SyncAllStates();

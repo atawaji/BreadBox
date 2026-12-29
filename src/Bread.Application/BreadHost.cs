@@ -14,6 +14,7 @@ using Bread.Core.Masking;
 using Bread.Core.Preset;
 using Bread.Core.Profiles;
 using Bread.Core.Services;
+using Bread.Core.Testing;
 using Bread.Core.Translation;
 using Bread.Infrastructure.HidMaestro;
 using Bread.Infrastructure.Keyboard;
@@ -58,6 +59,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
     private int _lastAppliedMacroOverlayVersion;
     private readonly Dictionary<uint, string> _slotMappingProfiles = new();
     private readonly Dictionary<(uint Slot, string DeviceKey), DeviceLayerExecutor> _deviceLayerExecutors = new();
+    private readonly ControllerTestStudio _controllerTestStudio = new();
     private DeviceAssignmentSet _deviceAssignments = new();
     private DeviceAssignmentSet _deviceRoutingSnapshot = new();
     private const double TimelineAnalogEpsilon = 0.002;
@@ -314,6 +316,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
 
         ReloadProfilesCore();
         RefreshActiveGameProfile();
+        PublishIdleTestFrames(InputStateStore.CreateSnapshot(), _timeProvider.GetTimestamp());
     }
 
     /// <summary>Raised when capture, emulation, profiles, presets or masking state changes.</summary>
@@ -1207,14 +1210,23 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         public string ProfileId { get; set; }
     }
 
+    private sealed record DeviceLayerApplication(
+        uint SlotNumber,
+        string DeviceKey,
+        MappingProfile Profile,
+        MappingExecutionResult Result);
+
     private static readonly string DeviceLayerContributorPrefix =
         ControllerOutputService.VisualProfileContributor + ":";
 
     private static string DeviceLayerContributor(string deviceKey) =>
         DeviceLayerContributorPrefix + deviceKey;
 
-    private void ApplyDeviceLayersLocked(InputSnapshot snapshot, long timestamp)
+    private Dictionary<uint, List<DeviceLayerApplication>> ApplyDeviceLayersLocked(
+        InputSnapshot snapshot,
+        long timestamp)
     {
+        var results = new Dictionary<uint, List<DeviceLayerApplication>>();
         var routing = Volatile.Read(ref _deviceRoutingSnapshot);
         var seen = new HashSet<(uint Slot, string DeviceKey)>();
         foreach (var slotDevice in routing.Slots)
@@ -1254,7 +1266,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                 }
 
                 var deviceSnapshot = FilterSnapshotForDevice(snapshot, binding);
-                layer.Executor.Apply(
+                var result = layer.Executor.Apply(
                     deviceSnapshot,
                     slot.Output,
                     _keyboardOutput,
@@ -1263,6 +1275,17 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                     fullRotationSink: null,
                     timestampTicks: timestamp,
                     contributor: DeviceLayerContributor(binding.DeviceKey));
+                if (!results.TryGetValue(slot.SlotNumber, out var list))
+                {
+                    list = new List<DeviceLayerApplication>();
+                    results[slot.SlotNumber] = list;
+                }
+
+                list.Add(new DeviceLayerApplication(
+                    slot.SlotNumber,
+                    binding.DeviceKey,
+                    profile,
+                    result));
             }
         }
 
@@ -1281,6 +1304,8 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
 
             _deviceLayerExecutors.Remove(pair.Key);
         }
+
+        return results;
     }
 
     private static InputSnapshot FilterSnapshotForDevice(InputSnapshot snapshot, DeviceAssignment binding)
@@ -1446,6 +1471,12 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
     public AnalogControlRuntime AnalogRuntime => _analogRuntime;
 
     public IEmulationManager EmulationManager { get; }
+
+    /// <summary>
+    /// Controller Testing Studio store. Host publishes slot frames, update rates and bounded
+    /// in-memory recordings here; replay is simulation-only and never drives a gamepad.
+    /// </summary>
+    public ControllerTestStudio ControllerTesting => _controllerTestStudio;
 
     public Splitter Splitter { get; }
 
@@ -3154,6 +3185,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
 
         _disposed = true;
         _macroRecorder.Cancel();
+        _controllerTestStudio.CancelRecording();
         DisposeProfileTimer();
         DisposeAnalogTimer();
 
@@ -3485,12 +3517,14 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                 _deviceRoutingSnapshot = _deviceAssignments.Clone();
                 ResetAllDeviceLayerExecutorsLocked();
                 Splitter.RefreshAssignedDevices();
+                PruneControllerTestSlotsLocked(existing);
                 if (removedAssignments.Count > 0 || selectedChanged || _deviceAssignments.Slots.Count > 0)
                 {
                     PersistMappingDocument();
                 }
             }
 
+            PublishIdleTestFrames(InputStateStore.CreateSnapshot(), _timeProvider.GetTimestamp());
             if (selectedChanged)
             {
                 OnPropertyChanged(nameof(SelectedSlot));
@@ -3539,12 +3573,14 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             var existing = EmulationManager.Slots.Select(slot => slot.SlotNumber).ToHashSet();
             var assignmentsBefore = _deviceAssignments.Slots.Count;
             _deviceAssignments.PruneSlots(existing);
+            PruneControllerTestSlotsLocked(existing);
             if (e.Action == NotifyCollectionChangedAction.Replace && e.NewItems is not null)
             {
                 foreach (IEmulationSlot slot in e.NewItems)
                 {
                     _deviceAssignments.ClearSlot(slot.SlotNumber);
                     ResetDeviceLayerExecutorsForSlotLocked(slot.SlotNumber);
+                    _controllerTestStudio.RemoveSlot(slot.SlotNumber);
                 }
             }
 
@@ -3561,6 +3597,13 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             {
                 PersistMappingDocument();
             }
+        }
+
+        if (e.Action is NotifyCollectionChangedAction.Add
+            or NotifyCollectionChangedAction.Remove
+            or NotifyCollectionChangedAction.Replace)
+        {
+            PublishIdleTestFrames(InputStateStore.CreateSnapshot(), _timeProvider.GetTimestamp());
         }
 
         if (slotsChanged)
@@ -3660,6 +3703,13 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                     _lastMappingSnapshot = null;
                     _contextResolution = _contextController.Cancel();
                     _contextSignature = BuildContextSignature(_contextResolution);
+                    PublishTestFramesLocked(
+                        InputStateStore.CreateSnapshot(),
+                        Math.Max(_timeProvider.GetTimestamp(), _lastAnalogTimestamp),
+                        selectedSlot: null,
+                        baseResult: null,
+                        baseMappings: null,
+                        layerResults: null);
                 }
             }
             catch (Exception exception)
@@ -4238,8 +4288,14 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
 
     private void ApplyMappingsLocked(InputSnapshot snapshot, long? explicitTimestamp)
     {
-        if (_disposed || !EmulationManager.IsEmulationStarted)
+        if (_disposed)
         {
+            return;
+        }
+
+        if (!EmulationManager.IsEmulationStarted)
+        {
+            PublishIdleTestFrames(snapshot, explicitTimestamp);
             return;
         }
 
@@ -4289,10 +4345,17 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                     (right, rawValue) => _analogRuntime.CalibrateTrigger(right, rawValue),
                     fullRotationSink: _analogRuntime,
                     timestampTicks: timestamp);
-                ApplyDeviceLayersLocked(merged, timestamp);
+                var layerResults = ApplyDeviceLayersLocked(merged, timestamp);
                 ApplyMacroMouseDeltaLocked(slot, timestamp);
                 RecordTimelineMappingAndOutputLocked(mappingResult, timestamp);
                 PublishAnalogLocked(slot, timestamp);
+                PublishTestFramesLocked(
+                    merged,
+                    timestamp,
+                    slot,
+                    mappingResult,
+                    _contextResolution.EffectiveMappings,
+                    layerResults);
                 _lastAppliedMacroOverlayVersion = _macroScheduler.OverlayVersion;
                 if (contextChanged)
                 {
@@ -4304,6 +4367,181 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         {
             _logger?.LogDebug(exception, "Applying visual mapping failed");
         }
+    }
+
+    private void PublishIdleTestFrames(InputSnapshot snapshot, long? explicitTimestamp = null)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        lock (_mappingSync)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            var timestamp = Math.Max(
+                explicitTimestamp
+                    ?? (snapshot.TimestampTicks > 0 ? snapshot.TimestampTicks : _timeProvider.GetTimestamp()),
+                _lastAnalogTimestamp);
+            PublishTestFramesLocked(
+                snapshot,
+                timestamp,
+                selectedSlot: null,
+                baseResult: null,
+                baseMappings: null,
+                layerResults: null);
+        }
+    }
+
+    private void PublishTestFramesLocked(
+        InputSnapshot rawSnapshot,
+        long timestamp,
+        IEmulationSlot? selectedSlot,
+        MappingExecutionResult? baseResult,
+        IReadOnlyList<InputMapping>? baseMappings,
+        IReadOnlyDictionary<uint, List<DeviceLayerApplication>>? layerResults)
+    {
+        foreach (var slot in EmulationManager.Slots)
+        {
+            var virtualState = EmulationManager.IsEmulationStarted
+                ? ControllerTestStateReader.ReadVirtual(slot.Output)
+                : ControllerVirtualState.Neutral;
+            var attribution = BuildTestAttributionsLocked(
+                slot,
+                rawSnapshot,
+                selectedSlot,
+                baseResult,
+                baseMappings,
+                layerResults,
+                virtualState);
+            _controllerTestStudio.Publish(CreateTestFrameLocked(
+                slot,
+                rawSnapshot,
+                timestamp,
+                virtualState,
+                attribution));
+        }
+    }
+
+    private void PruneControllerTestSlotsLocked(HashSet<uint> existingSlots)
+    {
+        foreach (var frame in _controllerTestStudio.GetLatestFrames())
+        {
+            if (!existingSlots.Contains(frame.SlotNumber))
+            {
+                _controllerTestStudio.RemoveSlot(frame.SlotNumber);
+            }
+        }
+    }
+
+    private void PublishAnalogTestFrameLocked(IEmulationSlot slot, long timestamp)
+    {
+        var rawSnapshot = _lastMappingSnapshot ?? InputStateStore.CreateSnapshot();
+        var virtualState = ControllerTestStateReader.ReadVirtual(slot.Output);
+        var attribution = _controllerTestStudio.GetLatest(slot.SlotNumber)?.Attribution
+            ?? Array.Empty<ControllerInputAttribution>();
+        _controllerTestStudio.Publish(CreateTestFrameLocked(
+            slot,
+            rawSnapshot,
+            timestamp,
+            virtualState,
+            attribution));
+    }
+
+    private IReadOnlyList<ControllerInputAttribution> BuildTestAttributionsLocked(
+        IEmulationSlot slot,
+        InputSnapshot rawSnapshot,
+        IEmulationSlot? selectedSlot,
+        MappingExecutionResult? baseResult,
+        IReadOnlyList<InputMapping>? baseMappings,
+        IReadOnlyDictionary<uint, List<DeviceLayerApplication>>? layerResults,
+        ControllerVirtualState virtualState)
+    {
+        var attributions = new List<ControllerInputAttribution>();
+        var slotSnapshot = FilterSnapshotForSlot(slot, rawSnapshot);
+        var physicalReadings = ControllerTestStateReader.ReadPhysical(slotSnapshot).Inputs;
+        if (selectedSlot is not null
+            && slot.SlotNumber == selectedSlot.SlotNumber
+            && baseResult is not null
+            && baseMappings is not null)
+        {
+            var profile = GetMappingProfileForSlot(slot.SlotNumber);
+            ControllerTestAttributionBuilder.AddMappingAttributions(
+                attributions,
+                baseResult,
+                baseMappings,
+                "Visual mapping",
+                profile.Name,
+                deviceKey: null,
+                physicalReadings: physicalReadings);
+        }
+
+        if (layerResults is not null && layerResults.TryGetValue(slot.SlotNumber, out var layers))
+        {
+            foreach (var layer in layers)
+            {
+                ControllerTestAttributionBuilder.AddMappingAttributions(
+                    attributions,
+                    layer.Result,
+                    layer.Profile.Mappings,
+                    "Device layer",
+                    layer.Profile.Name,
+                    layer.DeviceKey,
+                    physicalReadings);
+            }
+        }
+
+        attributions.AddRange(PresetInputAttributionResolver.Resolve(
+            slot.Preset,
+            slotSnapshot,
+            virtualState));
+        return attributions;
+    }
+
+    private ControllerTestFrame CreateTestFrameLocked(
+        IEmulationSlot slot,
+        InputSnapshot rawSnapshot,
+        long timestamp,
+        ControllerVirtualState virtualState,
+        IReadOnlyList<ControllerInputAttribution> attribution)
+    {
+        var profile = GetMappingProfileForSlot(slot.SlotNumber);
+        var (layoutId, layoutName) = ResolveControllerTestLayout(profile);
+        var physical = ControllerTestStateReader.ReadPhysical(FilterSnapshotForSlot(slot, rawSnapshot));
+        var controllerName = string.IsNullOrWhiteSpace(slot.Gamepad.FriendlyName)
+            ? layoutName
+            : slot.Gamepad.FriendlyName;
+        return new ControllerTestFrame(
+            slot.SlotNumber,
+            _controllerTestStudio.NextSequence(),
+            timestamp,
+            controllerName,
+            $"{profile.Name} ({profile.ProfileId})",
+            layoutId,
+            layoutName,
+            EmulationManager.IsEmulationStarted,
+            slot.Gamepad.Exists,
+            IsSimulated: false,
+            physical,
+            virtualState,
+            attribution);
+    }
+
+    private static (string LayoutId, string LayoutName) ResolveControllerTestLayout(MappingProfile profile)
+    {
+        if (string.Equals(
+                profile.ControllerVisualLayoutId,
+                DualSenseControllerLayout.LayoutId,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return (DualSenseControllerLayout.LayoutId, DualSenseControllerLayout.DisplayName);
+        }
+
+        return (XboxControllerLayout.LayoutId, XboxControllerLayout.DisplayName);
     }
 
     private static HashSet<InputKey> ExtractHeldKeys(InputSnapshot snapshot)
@@ -4915,6 +5153,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                 {
                     ApplyMacroMouseDeltaLocked(slot, timestamp);
                     PublishAnalogLocked(slot, timestamp);
+                    PublishAnalogTestFrameLocked(slot, timestamp);
                 }
 
                 RecordTimelineTrajectoryProgressLocked(timestamp);
