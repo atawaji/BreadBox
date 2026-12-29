@@ -24,6 +24,16 @@ public interface IInputMonitor : IDisposable
     event EventHandler<InputDeviceChangedEventArgs>? InputDeviceChanged;
 
     /// <summary>
+    /// Raised for raw relative mouse movement. Monitors that do not surface relative
+    /// deltas keep the default no-op implementation.
+    /// </summary>
+    event EventHandler<MouseMovementEventArgs>? MouseMovement
+    {
+        add { }
+        remove { }
+    }
+
+    /// <summary>
     /// Gets the currently connected keyboards.
     /// </summary>
     IReadOnlyList<Keyboard> Keyboards { get; }

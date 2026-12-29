@@ -135,6 +135,7 @@ public sealed class ControllerVisualControlDefinition
         double radiusX,
         double radiusY,
         ControllerControl? axisPair = null,
+        ControllerControl? axisPairY = null,
         bool isLeftSide = false)
     {
         ControlId = controlId ?? throw new ArgumentNullException(nameof(controlId));
@@ -147,6 +148,7 @@ public sealed class ControllerVisualControlDefinition
         RadiusX = radiusX;
         RadiusY = radiusY;
         AxisPair = axisPair;
+        AxisPairY = axisPairY;
         IsLeftSide = isLeftSide;
     }
 
@@ -169,8 +171,42 @@ public sealed class ControllerVisualControlDefinition
 
     public double RadiusY { get; }
 
-    /// <summary>Optional axis pair for stick controls.</summary>
+    /// <summary>Optional horizontal (X) axis for stick controls.</summary>
     public ControllerControl? AxisPair { get; }
+
+    /// <summary>Optional vertical (Y) axis for stick controls.</summary>
+    public ControllerControl? AxisPairY { get; }
+
+    /// <summary>Gets the horizontal or vertical axis control for a stick definition.</summary>
+    public ControllerControl? GetAxisControl(bool yAxis) => yAxis ? AxisPairY : AxisPair;
+
+    /// <summary>Gets every axis semantic id owned by this control (both axes for a stick).</summary>
+    public IEnumerable<string> GetOwnedTargetSemanticIds()
+    {
+        if (AxisPair is not null)
+        {
+            yield return AxisPair.SemanticId;
+        }
+
+        if (AxisPairY is not null)
+        {
+            yield return AxisPairY.SemanticId;
+        }
+    }
+
+    /// <summary>Gets every axis control id owned by this control.</summary>
+    public IEnumerable<string> GetOwnedAxisControlIds()
+    {
+        if (AxisPair is not null)
+        {
+            yield return AxisPair.ControlId;
+        }
+
+        if (AxisPairY is not null)
+        {
+            yield return AxisPairY.ControlId;
+        }
+    }
 
     public bool IsLeftSide { get; }
 

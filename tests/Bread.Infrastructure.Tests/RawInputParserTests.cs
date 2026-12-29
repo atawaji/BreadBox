@@ -77,6 +77,27 @@ public class RawInputParserTests
     }
 
     [Fact]
+    public void ParseKeyboard_RejectsMalformedScanCodesAndPrefixCombinations()
+    {
+        // Scan code set 1 make codes are a single byte.
+        Assert.Null(RawInputParser.ParseKeyboard(0x100, 0, 0x53));
+        Assert.Null(RawInputParser.ParseKeyboard(0xFFFF, 0, 0x53));
+
+        // E0 and E1 prefixes cannot both be present on a real key stroke.
+        Assert.Null(RawInputParser.ParseKeyboard(
+            (ushort)InputKey.LeftControl,
+            RawInputParser.RiKeyE0 | RawInputParser.RiKeyE1,
+            0));
+
+        // Pause with the E1 prefix is recognized, but a make code outside the map is not.
+        Assert.NotNull(RawInputParser.ParseKeyboard(
+            (ushort)InputKey.LeftControl,
+            RawInputParser.RiKeyE1,
+            0));
+        Assert.Null(RawInputParser.ParseKeyboard(0xFF, 0, 0));
+    }
+
+    [Fact]
     public void ParseMouse_Buttons_AreReportedWithTheirDirection()
     {
         var events = RawInputParser.ParseMouse(
@@ -166,5 +187,60 @@ public class RawInputParserTests
 
         // Absolute coordinates (tablets, RDP) must not be treated as movement deltas.
         Assert.Empty(RawInputParser.ParseMouse(RawInputParser.MouseMoveAbsolute, 0, 0, 4000, -4000, moveDeadZone: 1));
+    }
+
+    [Fact]
+    public void ParseMouse_NegativeDeadZoneTreatedAsZero_AndUnknownFlagsIgnored()
+    {
+        var moved = Assert.Single(RawInputParser.ParseMouse(0, 0, 0, 1, 0, moveDeadZone: -5));
+        Assert.Equal(InputKey.MouseMoveRight, moved.Key);
+
+        Assert.Empty(RawInputParser.ParseMouse(0, buttonFlags: 0x8000, buttonData: 0, lastX: 0, lastY: 0, moveDeadZone: 1));
+    }
+
+    [Fact]
+    public void ParseMouseDelta_ReturnsRelativeMovementIndependentOfDeadzone()
+    {
+        var delta = RawInputParser.ParseMouseDelta(flags: 0, lastX: 12, lastY: -4, timestamp: 12345);
+
+        Assert.NotNull(delta);
+        Assert.Equal(12, delta.Value.DeltaX);
+        Assert.Equal(-4, delta.Value.DeltaY);
+        Assert.Equal(12345, delta.Value.Timestamp);
+    }
+
+    [Fact]
+    public void ParseMouseDelta_SmallDeltaIsNotFilteredByMonitorDeadzone()
+    {
+        // The monitor deadzone only controls move-key pulses; mouse-to-stick owns its own deadzone.
+        var events = RawInputParser.ParseMouse(flags: 0, buttonFlags: 0, buttonData: 0, lastX: 1, lastY: 0, moveDeadZone: 5);
+        Assert.Empty(events);
+        Assert.Equal(new RawMouseDelta(1, 0, 777), RawInputParser.ParseMouseDelta(0, 1, 0, timestamp: 777));
+    }
+
+    [Fact]
+    public void ParseMouseDelta_ReturnsNullForAbsoluteZeroOrBothZero()
+    {
+        Assert.Null(RawInputParser.ParseMouseDelta(RawInputParser.MouseMoveAbsolute, 100, 200));
+        Assert.Null(RawInputParser.ParseMouseDelta(0, 0, 0));
+        var onlyX = RawInputParser.ParseMouseDelta(0, -7, 0, timestamp: 1);
+        Assert.NotNull(onlyX);
+        Assert.Equal(-7, onlyX.Value.DeltaX);
+        Assert.Equal(0, onlyX.Value.DeltaY);
+        var onlyY = RawInputParser.ParseMouseDelta(0, 0, 9, timestamp: 2);
+        Assert.NotNull(onlyY);
+        Assert.Equal(0, onlyY.Value.DeltaX);
+        Assert.Equal(9, onlyY.Value.DeltaY);
+    }
+
+    [Fact]
+    public void ParseMouseDelta_WithoutTimestampUsesStopwatch()
+    {
+        var before = System.Diagnostics.Stopwatch.GetTimestamp();
+        var delta = RawInputParser.ParseMouseDelta(0, 3, 4);
+        var after = System.Diagnostics.Stopwatch.GetTimestamp();
+
+        Assert.NotNull(delta);
+        Assert.InRange(delta.Value.Timestamp, before, after);
     }
 }

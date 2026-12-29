@@ -26,7 +26,8 @@ public static class XboxControllerLayout
 
         // Left stick
         Add(controls, "left_stick", "Pad.LeftStick", "Left Stick", ControllerControlType.Stick, 3.25, 4.5, 1.1, 1.1,
-            axisPair: new ControllerControl("left_stick_x", "Pad.LeftStickX", "Left Stick X", ControllerControlType.Stick));
+            axisPair: new ControllerControl("left_stick_x", "Pad.LeftStickX", "Left Stick X", ControllerControlType.Stick),
+            axisPairY: new ControllerControl("left_stick_y", "Pad.LeftStickY", "Left Stick Y", ControllerControlType.Stick));
 
         // Face buttons (right side, diamond layout)
         Add(controls, "face_a", "Pad.FaceSouth", "A", ControllerControlType.FaceButton, 6.25, 6.0, 0.65, 0.65);
@@ -55,7 +56,8 @@ public static class XboxControllerLayout
 
         // Right stick
         Add(controls, "right_stick", "Pad.RightStick", "Right Stick", ControllerControlType.Stick, 6.75, 6.375, 1.1, 1.1,
-            axisPair: new ControllerControl("right_stick_x", "Pad.RightStickX", "Right Stick X", ControllerControlType.Stick));
+            axisPair: new ControllerControl("right_stick_x", "Pad.RightStickX", "Right Stick X", ControllerControlType.Stick),
+            axisPairY: new ControllerControl("right_stick_y", "Pad.RightStickY", "Right Stick Y", ControllerControlType.Stick));
 
         return new ControllerLayoutDefinition(
             LayoutId,
@@ -78,6 +80,7 @@ public static class XboxControllerLayout
         double radiusX,
         double radiusY,
         ControllerControl? axisPair = null,
+        ControllerControl? axisPairY = null,
         bool isLeftSide = false)
     {
         controls.Add(new ControllerVisualControlDefinition(
@@ -91,6 +94,7 @@ public static class XboxControllerLayout
             radiusX,
             radiusY,
             axisPair,
+            axisPairY,
             isLeftSide));
     }
 }
@@ -116,7 +120,8 @@ public static class DualSenseControllerLayout
 
         // Left stick
         Add(controls, "left_stick", "Pad.LeftStick", "L3", ControllerControlType.Stick, 2.75, 4.75, 1.1, 1.1,
-            axisPair: new ControllerControl("left_stick_x", "Pad.LeftStickX", "Left Stick X", ControllerControlType.Stick));
+            axisPair: new ControllerControl("left_stick_x", "Pad.LeftStickX", "Left Stick X", ControllerControlType.Stick),
+            axisPairY: new ControllerControl("left_stick_y", "Pad.LeftStickY", "Left Stick Y", ControllerControlType.Stick));
 
         // Face buttons (right side, circle/cross/square/triangle)
         Add(controls, "face_cross", "Pad.FaceSouth", "×", ControllerControlType.FaceButton, 6.25, 6.25, 0.65, 0.65);
@@ -145,7 +150,8 @@ public static class DualSenseControllerLayout
 
         // Right stick
         Add(controls, "right_stick", "Pad.RightStick", "R3", ControllerControlType.Stick, 7.25, 6.625, 1.1, 1.1,
-            axisPair: new ControllerControl("right_stick_x", "Pad.RightStickX", "Right Stick X", ControllerControlType.Stick));
+            axisPair: new ControllerControl("right_stick_x", "Pad.RightStickX", "Right Stick X", ControllerControlType.Stick),
+            axisPairY: new ControllerControl("right_stick_y", "Pad.RightStickY", "Right Stick Y", ControllerControlType.Stick));
 
         // Touchpad (center top)
         Add(controls, "touchpad", "Pad.Touchpad", "Touchpad", ControllerControlType.Touchpad, 4.5, 1.5, 2.5, 0.9);
@@ -171,6 +177,7 @@ public static class DualSenseControllerLayout
         double radiusX,
         double radiusY,
         ControllerControl? axisPair = null,
+        ControllerControl? axisPairY = null,
         bool isLeftSide = false)
     {
         controls.Add(new ControllerVisualControlDefinition(
@@ -184,6 +191,7 @@ public static class DualSenseControllerLayout
             radiusX,
             radiusY,
             axisPair,
+            axisPairY,
             isLeftSide));
     }
 }

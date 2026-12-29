@@ -15,4 +15,11 @@ public sealed record SplitterDiagnostics(
     long MacroStepsExecuted,
     double AverageCaptureToTranslationMs,
     double MaxCaptureToTranslationMs,
-    double P95CaptureToTranslationMs);
+    double P95CaptureToTranslationMs,
+    double AverageTranslationToOutputMs = 0,
+    double MaxTranslationToOutputMs = 0,
+    double P95TranslationToOutputMs = 0,
+    long QueueHighWaterMark = 0,
+    long BackpressureDrops = 0,
+    long MovementDrops = 0,
+    long ReconciledEvents = 0);

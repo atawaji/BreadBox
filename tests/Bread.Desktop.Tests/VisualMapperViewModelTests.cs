@@ -511,4 +511,75 @@ public class VisualMapperViewModelTests
         Assert.All(vm.ControlStates, state => Assert.False(state.IsMapped));
         Assert.All(vm.KeyStates, state => Assert.False(state.IsMapped));
     }
+
+    [Fact]
+    public void StickTargets_UseSelectedAxisAndProduceAxisTargetSemantics()
+    {
+        using var context = new TestContext();
+        var vm = context.Vm;
+        var leftStick = vm.ControlStates.Single(state => state.ControlId == "left_stick");
+        var rightStick = vm.ControlStates.Single(state => state.ControlId == "right_stick");
+
+        Assert.Equal(StickAxisTarget.X, vm.SelectedStickAxis);
+        Assert.Equal(0, vm.SelectedStickAxisIndex);
+
+        vm.SelectControl("left_stick");
+        Assert.Equal("Controller control: Left Stick (X axis)", vm.SelectionSummary);
+
+        CreateKeyboardToGamepadMapping(vm, InputKey.S, "left_stick");
+        var xMapping = Assert.Single(context.Profile.Mappings);
+        Assert.Equal(TargetActionType.VirtualGamepadAxis, xMapping.TargetAction.Type);
+        Assert.Equal("Pad.LeftStickX", xMapping.TargetAction.SemanticId);
+        Assert.Equal("Left Stick X", xMapping.TargetAction.Label);
+        Assert.Equal(Fnv1a("left_stick_x"), xMapping.TargetAction.ControlId);
+        Assert.True(leftStick.IsMapped);
+
+        vm.SelectedStickAxisIndex = 1;
+        Assert.Equal(StickAxisTarget.Y, vm.SelectedStickAxis);
+        Assert.Equal("Stick target axis: Y", vm.StatusMessage);
+        vm.SelectControl("right_stick");
+        Assert.Equal("Controller control: Right Stick (Y axis)", vm.SelectionSummary);
+
+        CreateKeyboardToGamepadMapping(vm, InputKey.D, "right_stick");
+        var yMapping = context.Profile.Mappings.Single(mapping => mapping.SourceInputId.SemanticId == "Key.D");
+        Assert.Equal(TargetActionType.VirtualGamepadAxis, yMapping.TargetAction.Type);
+        Assert.Equal("Pad.RightStickY", yMapping.TargetAction.SemanticId);
+        Assert.Equal("Right Stick Y", yMapping.TargetAction.Label);
+        Assert.Equal(Fnv1a("right_stick_y"), yMapping.TargetAction.ControlId);
+        Assert.True(rightStick.IsMapped);
+    }
+
+    [Fact]
+    public void StickMappingHighlights_SharedByAxesAndClearUsesSelectedAxis()
+    {
+        using var context = new TestContext();
+        var vm = context.Vm;
+        var leftStick = vm.ControlStates.Single(state => state.ControlId == "left_stick");
+
+        vm.SelectedStickAxis = StickAxisTarget.X;
+        CreateKeyboardToGamepadMapping(vm, InputKey.W, "left_stick");
+        vm.SelectedStickAxis = StickAxisTarget.Y;
+        CreateKeyboardToGamepadMapping(vm, InputKey.S, "left_stick");
+
+        Assert.Equal(2, context.Profile.Mappings.Count);
+        Assert.True(leftStick.IsMapped);
+        Assert.False(leftStick.IsSelected);
+
+        // Selecting the stick highlights it regardless of the active axis.
+        vm.SelectControl("left_stick");
+        Assert.True(leftStick.IsSelected);
+        Assert.Equal("Controller control: Left Stick (Y axis)", vm.SelectionSummary);
+
+        // Clearing while Y is selected removes the Y mapping and keeps the X mapping.
+        vm.ClearSelectedMappingCommand.Execute(null);
+        var remaining = Assert.Single(context.Profile.Mappings);
+        Assert.Equal("Pad.LeftStickX", remaining.TargetAction.SemanticId);
+        Assert.True(leftStick.IsMapped);
+
+        vm.SelectedStickAxis = StickAxisTarget.X;
+        vm.SelectControl("left_stick");
+        vm.ClearSelectedMappingCommand.Execute(null);
+        Assert.Empty(context.Profile.Mappings);
+        Assert.False(leftStick.IsMapped);
+    }
 }

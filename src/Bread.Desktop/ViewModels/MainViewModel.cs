@@ -1,6 +1,7 @@
 namespace Bread.Desktop.ViewModels;
 
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Windows.Threading;
 using Bread.Application;
 using Bread.Application.Logging;
@@ -68,6 +69,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             throw;
         }
 
+        AnalogLab = new AnalogLabViewModel(host, SetStatus);
+
         StartEmulationCommand = new RelayCommand(StartEmulation, () => !_isEmulationStarted);
         StopEmulationCommand = new RelayCommand(StopEmulation, () => _isEmulationStarted);
         StartCaptureCommand = new RelayCommand(StartCapture, () => !_isInputRunning);
@@ -105,6 +108,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public MaskingViewModel Masking { get; }
 
     public VisualMapperViewModel VisualMapper { get; }
+
+    public AnalogLabViewModel AnalogLab { get; }
 
     public ObservableCollection<LogEntry> LogEntries { get; } = new();
 
@@ -186,6 +191,20 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public string DiagDroppedEvents => _diagnostics?.Pipeline.DroppedEvents.ToString() ?? "0";
 
+    public string DiagBackpressureDrops => _diagnostics?.Pipeline.BackpressureDrops.ToString() ?? "0";
+
+    public string DiagMovementDrops => _diagnostics?.Pipeline.MovementDrops.ToString() ?? "0";
+
+    public string DiagReconciledEvents => _diagnostics?.Pipeline.ReconciledEvents.ToString() ?? "0";
+
+    public string DiagQueueHighWaterMark => _diagnostics?.Pipeline.QueueHighWaterMark.ToString() ?? "0";
+
+    public string DiagTranslationLatency => _diagnostics is { } latency
+        ? string.Create(
+            CultureInfo.InvariantCulture,
+            $"{latency.Pipeline.AverageTranslationToOutputMs:0.00} ms avg · {latency.Pipeline.P95TranslationToOutputMs:0.00} ms p95 · {latency.Pipeline.MaxTranslationToOutputMs:0.00} ms max")
+        : "—";
+
     public string DiagStuckKeyReleases => _diagnostics?.Pipeline.StuckKeyReleases.ToString() ?? "0";
 
     public string DiagPendingReconnects => _diagnostics?.Pipeline.PendingReconnectSlots.ToString() ?? "0";
@@ -202,6 +221,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public string DiagRawInputEvents => _diagnostics?.RawInput is { } raw
         ? $"Keyboard events {raw.KeyboardEvents} · mouse events {raw.MouseEvents} · device changes {raw.DeviceChangeEvents}"
+        : "—";
+
+    public string DiagRawInputFiltering => _diagnostics?.RawInput is { } raw
+        ? $"Duplicates filtered {raw.DuplicateEventsFiltered} · malformed packets {raw.MalformedPackets}"
         : "—";
 
     public string DiagMaskingAvailability => _diagnostics is null
@@ -316,6 +339,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _logHub.LogAdded -= OnLogAdded;
 
         VisualMapper.Dispose();
+        AnalogLab.Dispose();
 
         foreach (var slot in Slots)
         {
@@ -679,6 +703,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(DiagQueuedEvents));
         OnPropertyChanged(nameof(DiagProcessedEvents));
         OnPropertyChanged(nameof(DiagDroppedEvents));
+        OnPropertyChanged(nameof(DiagBackpressureDrops));
+        OnPropertyChanged(nameof(DiagMovementDrops));
+        OnPropertyChanged(nameof(DiagReconciledEvents));
+        OnPropertyChanged(nameof(DiagQueueHighWaterMark));
+        OnPropertyChanged(nameof(DiagTranslationLatency));
         OnPropertyChanged(nameof(DiagStuckKeyReleases));
         OnPropertyChanged(nameof(DiagPendingReconnects));
         OnPropertyChanged(nameof(DiagTrackedPressedKeys));
@@ -686,6 +715,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(DiagMacroSteps));
         OnPropertyChanged(nameof(DiagRawInputSummary));
         OnPropertyChanged(nameof(DiagRawInputEvents));
+        OnPropertyChanged(nameof(DiagRawInputFiltering));
         OnPropertyChanged(nameof(DiagMaskingAvailability));
         OnPropertyChanged(nameof(DiagMaskingProxy));
         OnPropertyChanged(nameof(DiagMaskingRuleCount));

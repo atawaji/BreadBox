@@ -184,7 +184,7 @@ public sealed class MacroEngine : IDisposable
                 var delay = Math.Max(0, step.DelayMilliseconds);
 
                 pressedStep = step;
-                _slot.Gamepad.SetCustomFunctionState((uint)step.Function, true);
+                _slot.Output.SetCustomFunction(ControllerOutputService.PresetMacroContributor, (uint)step.Function, true);
                 Interlocked.Increment(ref _macroStepsExecuted);
                 _logger?.LogDebug(
                     "Macro {Key} on slot #{Slot}: {Function} down for {Hold}ms",
@@ -198,7 +198,7 @@ public sealed class MacroEngine : IDisposable
                     await Task.Delay(TimeSpan.FromMilliseconds(hold), _timeProvider, cancellationToken).ConfigureAwait(false);
                 }
 
-                _slot.Gamepad.SetCustomFunctionState((uint)step.Function, false);
+                _slot.Output.SetCustomFunction(ControllerOutputService.PresetMacroContributor, (uint)step.Function, false);
                 pressedStep = null;
 
                 if (delay > 0)
@@ -221,7 +221,7 @@ public sealed class MacroEngine : IDisposable
             {
                 try
                 {
-                    _slot.Gamepad.SetCustomFunctionState((uint)pressedStep.Function, false);
+                    _slot.Output.SetCustomFunction(ControllerOutputService.PresetMacroContributor, (uint)pressedStep.Function, false);
                 }
                 catch (Exception exception)
                 {

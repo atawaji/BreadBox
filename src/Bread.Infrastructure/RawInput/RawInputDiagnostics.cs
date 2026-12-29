@@ -10,4 +10,7 @@ public sealed record RawInputDiagnostics(
     long InputPackets,
     long KeyboardEvents,
     long MouseEvents,
-    long DeviceChangeEvents);
+    long DeviceChangeEvents,
+    long DuplicateEventsFiltered = 0,
+    long MalformedPackets = 0,
+    long MouseMovementSamples = 0);

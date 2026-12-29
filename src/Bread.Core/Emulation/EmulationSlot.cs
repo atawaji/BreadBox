@@ -24,6 +24,7 @@ public class EmulationSlot : ObservableObject, IEmulationSlot
 
         SlotNumber = slotNumber;
         Gamepad = gamepad;
+        Output = new ControllerOutputService(gamepad);
         _keyboard = keyboard;
         _mouse = mouse;
         _preset = preset;
@@ -39,6 +40,9 @@ public class EmulationSlot : ObservableObject, IEmulationSlot
     public uint SlotNumber { get; }
 
     public IVirtualGamepad Gamepad { get; }
+
+    /// <summary>Gets the single authoritative output owner for <see cref="Gamepad"/>.</summary>
+    public ControllerOutputService Output { get; }
 
     public Keyboard Keyboard
     {

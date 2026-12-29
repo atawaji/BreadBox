@@ -21,15 +21,17 @@ public enum ProcessingMode
     Asynchronous,
 
     /// <summary>
-    /// Asynchronous with a larger queue and faster watchdog. Optimized for high-throughput
-    /// input (rapid key presses, fast mouse movement) at the cost of slightly higher latency.
+    /// Asynchronous with a larger discrete queue and movement queue plus a faster watchdog.
+    /// Optimized for high-throughput input (rapid key presses, fast mouse movement) at the
+    /// cost of slightly higher worst-case queueing latency.
     /// </summary>
     Performance,
 
     /// <summary>
-    /// Asynchronous with a small queue and <see cref="BoundedChannelFullMode.DropNewest"/>
-    /// so only the most recent events are processed. Fast watchdog sweeps minimize stale
-    /// state. Best for minimum input-to-output latency.
+    /// Asynchronous with small queues and the fastest watchdog sweeps. Minimizes
+    /// input-to-output latency; when overloaded, excess movement is dropped and discrete
+    /// transitions are reconciled from their latest state instead of queueing behind stale
+    /// work.
     /// </summary>
     LowLatency,
 
@@ -49,8 +51,8 @@ public static class ProcessingModePresets
             ProcessingMode.Synchronous => new SplitterOptions
             {
                 Mode = ProcessingMode.Synchronous,
-                InputQueueCapacity = 0,
-                FullMode = BoundedChannelFullMode.DropOldest,
+                InputQueueCapacity = 64,
+                MovementQueueCapacity = 64,
                 StuckKeyTimeout = TimeSpan.FromSeconds(10),
                 StuckKeySweepInterval = TimeSpan.FromSeconds(1),
             },
@@ -58,7 +60,7 @@ public static class ProcessingModePresets
             {
                 Mode = ProcessingMode.Asynchronous,
                 InputQueueCapacity = 2048,
-                FullMode = BoundedChannelFullMode.DropOldest,
+                MovementQueueCapacity = 64,
                 StuckKeyTimeout = TimeSpan.FromSeconds(10),
                 StuckKeySweepInterval = TimeSpan.FromSeconds(1),
             },
@@ -66,15 +68,15 @@ public static class ProcessingModePresets
             {
                 Mode = ProcessingMode.Performance,
                 InputQueueCapacity = 4096,
-                FullMode = BoundedChannelFullMode.DropOldest,
+                MovementQueueCapacity = 256,
                 StuckKeyTimeout = TimeSpan.FromSeconds(5),
                 StuckKeySweepInterval = TimeSpan.FromMilliseconds(250),
             },
             ProcessingMode.LowLatency => new SplitterOptions
             {
                 Mode = ProcessingMode.LowLatency,
-                InputQueueCapacity = 256,
-                FullMode = BoundedChannelFullMode.DropNewest,
+                InputQueueCapacity = 64,
+                MovementQueueCapacity = 16,
                 StuckKeyTimeout = TimeSpan.FromSeconds(2),
                 StuckKeySweepInterval = TimeSpan.FromMilliseconds(100),
             },
@@ -82,7 +84,7 @@ public static class ProcessingModePresets
             {
                 Mode = ProcessingMode.Conservative,
                 InputQueueCapacity = 512,
-                FullMode = BoundedChannelFullMode.DropOldest,
+                MovementQueueCapacity = 32,
                 StuckKeyTimeout = TimeSpan.FromSeconds(30),
                 StuckKeySweepInterval = TimeSpan.FromSeconds(2),
             },
@@ -109,16 +111,31 @@ public sealed class SplitterOptions
     public bool ProcessInputSynchronously => Mode == ProcessingMode.Synchronous;
 
     /// <summary>
-    /// Gets the capacity of the bounded input queue used in asynchronous modes.
-    /// When the queue is full the oldest event is dropped (and logged) so input latency never
-    /// grows without bound.
+    /// Gets the capacity of the bounded discrete key/button transition queue used in
+    /// asynchronous modes. When the queue is full the incoming transition is coalesced into
+    /// a per-key reconciliation entry (the latest desired state) that is applied after the
+    /// queue drains, so bounded backpressure never silently loses a key-up.
     /// </summary>
     public int InputQueueCapacity { get; init; } = 2048;
 
     /// <summary>
-    /// Gets the channel behavior when <see cref="InputQueueCapacity"/> is reached.
+    /// Gets the historical saturation policy kept for configuration compatibility.
     /// </summary>
+    /// <remarks>
+    /// The async pipeline never silently evicts queued key/button transitions (which could
+    /// drop a key-up and leave a virtual button stuck), so this value no longer selects
+    /// DropOldest/DropNewest behavior. The pipeline always uses write-drop plus per-key
+    /// reconciliation for discrete transitions and drops excess high-frequency mouse
+    /// movement instead of letting it evict critical transitions.
+    /// </remarks>
     public BoundedChannelFullMode FullMode { get; init; } = BoundedChannelFullMode.DropOldest;
+
+    /// <summary>
+    /// Gets the capacity of the bounded high-frequency mouse-movement queue used in
+    /// asynchronous modes. Movement events are coalesced under pressure and never displace
+    /// discrete key/button transitions.
+    /// </summary>
+    public int MovementQueueCapacity { get; init; } = 64;
 
     /// <summary>
     /// Gets how long a pressed key may remain down without a matching key-up before the
@@ -137,4 +154,12 @@ public sealed class SplitterOptions
     /// (for example movement keys) to have shorter timeouts than rarely-used keys.
     /// </summary>
     public Dictionary<InputKey, TimeSpan> PerKeyStuckKeyTimeouts { get; init; } = new();
+
+    /// <summary>
+    /// Gets optional per-device stuck-key timeout overrides keyed by <c>InputDevice.StrongName</c>.
+    /// A per-key override takes precedence over a per-device override, which takes precedence
+    /// over <see cref="StuckKeyTimeout"/>.
+    /// </summary>
+    public Dictionary<string, TimeSpan> PerDeviceStuckKeyTimeouts { get; init; } =
+        new(StringComparer.OrdinalIgnoreCase);
 }

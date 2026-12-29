@@ -14,6 +14,8 @@ internal sealed class FakeInputMonitor : IInputMonitor
 
     public event EventHandler<InputDeviceChangedEventArgs>? InputDeviceChanged;
 
+    public event EventHandler<MouseMovementEventArgs>? MouseMovement;
+
     public List<Keyboard> KeyboardsList { get; } = new();
 
     public List<Mouse> MiceList { get; } = new();
@@ -71,6 +73,11 @@ internal sealed class FakeInputMonitor : IInputMonitor
     public void RaiseDeviceChanged(InputDevice device, bool isRemoved)
     {
         InputDeviceChanged?.Invoke(this, new InputDeviceChangedEventArgs(device, isRemoved));
+    }
+
+    public void RaiseMouseMovement(InputDevice device, int deltaX, int deltaY, long? timestampTicks = null)
+    {
+        MouseMovement?.Invoke(this, new MouseMovementEventArgs(device, deltaX, deltaY, timestampTicks));
     }
 
     public void Dispose()
@@ -343,9 +350,22 @@ internal sealed class ManualTimerProvider : TimeProvider
 {
     public DateTimeOffset UtcNow { get; set; } = new(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
+    /// <summary>Deterministic monotonic timestamp returned by <see cref="GetTimestamp"/>.</summary>
+    public long Timestamp { get; set; } = global::System.Diagnostics.Stopwatch.GetTimestamp();
+
     public List<ManualTimer> Timers { get; } = new();
 
     public override DateTimeOffset GetUtcNow() => UtcNow;
+
+    public override long GetTimestamp() => Timestamp;
+
+    public void Advance(TimeSpan delta)
+    {
+        UtcNow += delta;
+        Timestamp += (long)(delta.TotalSeconds * global::System.Diagnostics.Stopwatch.Frequency);
+    }
+
+    public IEnumerable<ManualTimer> ActiveTimers => Timers.Where(timer => !timer.Disposed);
 
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {

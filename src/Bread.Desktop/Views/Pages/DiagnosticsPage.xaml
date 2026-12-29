@@ -81,6 +81,7 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
 
                             <ui:TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Input capture" />
@@ -95,6 +96,8 @@
                             <ui:TextBlock Grid.Row="4" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagRawInputSummary}" />
                             <ui:TextBlock Grid.Row="5" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Raw Input events" />
                             <ui:TextBlock Grid.Row="5" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagRawInputEvents}" />
+                            <ui:TextBlock Grid.Row="6" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Raw Input filtering" />
+                            <ui:TextBlock Grid.Row="6" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagRawInputFiltering}" />
                         </Grid>
                     </StackPanel>
                 </ui:Card>
@@ -125,6 +128,11 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
 
                             <ui:TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Mode" />
@@ -135,16 +143,26 @@
                             <ui:TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagProcessedEvents}" />
                             <ui:TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Dropped events" />
                             <ui:TextBlock Grid.Row="3" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagDroppedEvents}" />
-                            <ui:TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Stuck-key releases" />
-                            <ui:TextBlock Grid.Row="4" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagStuckKeyReleases}" />
-                            <ui:TextBlock Grid.Row="5" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Pending reconnects" />
-                            <ui:TextBlock Grid.Row="5" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagPendingReconnects}" />
-                            <ui:TextBlock Grid.Row="6" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Tracked pressed keys" />
-                            <ui:TextBlock Grid.Row="6" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagTrackedPressedKeys}" />
-                            <ui:TextBlock Grid.Row="7" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Active macros" />
-                            <ui:TextBlock Grid.Row="7" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagActiveMacros}" />
-                            <ui:TextBlock Grid.Row="8" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Macro steps executed" />
-                            <ui:TextBlock Grid.Row="8" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagMacroSteps}" />
+                            <ui:TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Backpressure drops" />
+                            <ui:TextBlock Grid.Row="4" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagBackpressureDrops}" />
+                            <ui:TextBlock Grid.Row="5" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Movement drops" />
+                            <ui:TextBlock Grid.Row="5" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagMovementDrops}" />
+                            <ui:TextBlock Grid.Row="6" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Reconciled events" />
+                            <ui:TextBlock Grid.Row="6" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagReconciledEvents}" />
+                            <ui:TextBlock Grid.Row="7" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Queue high-water mark" />
+                            <ui:TextBlock Grid.Row="7" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagQueueHighWaterMark}" />
+                            <ui:TextBlock Grid.Row="8" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Translation-to-output" />
+                            <ui:TextBlock Grid.Row="8" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagTranslationLatency}" />
+                            <ui:TextBlock Grid.Row="9" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Stuck-key releases" />
+                            <ui:TextBlock Grid.Row="9" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagStuckKeyReleases}" />
+                            <ui:TextBlock Grid.Row="10" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Pending reconnects" />
+                            <ui:TextBlock Grid.Row="10" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagPendingReconnects}" />
+                            <ui:TextBlock Grid.Row="11" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Tracked pressed keys" />
+                            <ui:TextBlock Grid.Row="11" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagTrackedPressedKeys}" />
+                            <ui:TextBlock Grid.Row="12" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Active macros" />
+                            <ui:TextBlock Grid.Row="12" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagActiveMacros}" />
+                            <ui:TextBlock Grid.Row="13" Grid.Column="0" Style="{StaticResource MetricLabel}" Text="Macro steps executed" />
+                            <ui:TextBlock Grid.Row="13" Grid.Column="1" Style="{StaticResource MetricValue}" Text="{Binding DiagMacroSteps}" />
                         </Grid>
                     </StackPanel>
                 </ui:Card>

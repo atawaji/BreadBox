@@ -6,7 +6,7 @@
                  xmlns:pages="clr-namespace:Bread.Desktop.Views.Pages"
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  x:Name="Root"
-                 Title="Bread - Virtual controllers for Windows 11"
+                 Title="Bread - Virtual controllers for Windows 11 (pre-release)"
                  Width="1180"
                  Height="820"
                  MinWidth="1000"
@@ -64,6 +64,9 @@
                 <ui:NavigationViewItem Content="Visual Mapper"
                                        Icon="{ui:SymbolIcon Keyboard24}"
                                        TargetPageType="{x:Type pages:VisualMapperPage}" />
+                <ui:NavigationViewItem Content="Analog Lab"
+                                       Icon="{ui:SymbolIcon Options24}"
+                                       TargetPageType="{x:Type pages:AnalogLabPage}" />
             </ui:NavigationView.MenuItems>
 
             <ui:NavigationView.Header>
@@ -226,7 +229,7 @@
         <!-- Custom title bar integrated with the NavigationView pane. -->
         <ui:TitleBar x:Name="TitleBar"
                      Grid.Row="0"
-                     Title="Bread - Virtual controllers for Windows 11"
+                     Title="Bread - Virtual controllers for Windows 11 (pre-release)"
                      CloseWindowByDoubleClickOnIcon="True">
             <ui:TitleBar.Icon>
                 <ui:ImageIcon Source="pack://application:,,,/Assets/app.ico" />

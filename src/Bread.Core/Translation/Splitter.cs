@@ -1,5 +1,6 @@
 namespace Bread.Core.Translation;
 
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Threading.Channels;
 using Bread.Core.Common;
@@ -34,28 +35,32 @@ public sealed class Splitter : ObservableObject, IDisposable
     private readonly Dictionary<IEmulationSlot, MacroEngine> _macroEngines = new();
 
     private readonly Channel<QueuedInput>? _channel;
+    private readonly Channel<QueuedInput>? _movementChannel;
+    private readonly SemaphoreSlim? _workSignal;
     private readonly CancellationTokenSource? _workerCts;
     private readonly Task? _workerTask;
     private readonly ITimer? _watchdogTimer;
     private readonly CancellationTokenSource _lifetimeCts = new();
     private readonly SocdResolver _socdResolver = new();
     private readonly MappingEngine _mappingEngine = new();
+    private readonly ConcurrentDictionary<string, int> _deviceEpochs = new(StringComparer.Ordinal);
+    private readonly object _reconcileSync = new();
+    private readonly Dictionary<(string Device, InputKey Key), QueuedInput> _reconciliations = new();
+    private readonly LatencySampler _captureToTranslationLatency = new();
+    private readonly LatencySampler _translationToOutputLatency = new();
 
     private long _pressSequence;
     private long _queuedEvents;
     private long _processedEvents;
     private long _droppedEvents;
     private long _stuckKeyReleases;
+    private long _queueHighWaterMark;
+    private long _backpressureDrops;
+    private long _movementDrops;
+    private long _reconciledEvents;
     private bool _shouldBlockKeyboards = true;
     private bool _shouldBlockMice;
-    private bool _disposed;
-
-    // Capture-to-translation latency samples (monotonic clock, milliseconds).
-    private static readonly int LatencySampleCapacity = 512;
-    private readonly long[] _latencySamples = new long[LatencySampleCapacity];
-    private int _latencySampleIndex;
-    private int _latencySampleCount;
-    private long _latencyMaxMs;
+    private volatile bool _disposed;
 
     public Splitter(
         IInputManager inputManager,
@@ -70,24 +75,40 @@ public sealed class Splitter : ObservableObject, IDisposable
         _options = options ?? new SplitterOptions();
         _timeProvider = timeProvider ?? TimeProvider.System;
 
-        if (_options.InputQueueCapacity <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(options), "InputQueueCapacity must be positive.");
-        }
-
         if (!_options.ProcessInputSynchronously)
         {
-            var channel = Channel.CreateBounded<QueuedInput>(new BoundedChannelOptions(_options.InputQueueCapacity)
+            if (_options.InputQueueCapacity <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(options), "InputQueueCapacity must be positive.");
+            }
+
+            if (_options.MovementQueueCapacity <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(options), "MovementQueueCapacity must be positive.");
+            }
+
+            // Critical key/button transitions and high-frequency mouse movement use
+            // separate bounded queues. DropWrite plus per-key reconciliation guarantees a
+            // full queue can never silently evict a key-up (or a any other transition).
+            _channel = Channel.CreateBounded<QueuedInput>(new BoundedChannelOptions(_options.InputQueueCapacity)
             {
                 SingleReader = true,
                 SingleWriter = false,
-                FullMode = _options.FullMode,
+                FullMode = BoundedChannelFullMode.DropWrite,
                 AllowSynchronousContinuations = false
             });
-
-            _channel = channel;
+            _movementChannel = Channel.CreateBounded<QueuedInput>(new BoundedChannelOptions(_options.MovementQueueCapacity)
+            {
+                SingleReader = true,
+                SingleWriter = false,
+                FullMode = BoundedChannelFullMode.DropWrite,
+                AllowSynchronousContinuations = false
+            });
+            // Binary wake signal: coalesces concurrent wakeups and cannot accumulate an
+            // unbounded surplus when one wakeup drains many queued events.
+            _workSignal = new SemaphoreSlim(0, 1);
             _workerCts = new CancellationTokenSource();
-            _workerTask = Task.Run(() => ProcessQueueAsync(channel.Reader, _workerCts.Token));
+            _workerTask = Task.Run(() => ProcessQueueAsync(_workerCts.Token));
 
             if (_options.StuckKeyTimeout > TimeSpan.Zero && _options.StuckKeySweepInterval > TimeSpan.Zero)
             {
@@ -125,7 +146,8 @@ public sealed class Splitter : ObservableObject, IDisposable
         {
             lock (_processLock)
             {
-                var (averageMs, maxMs, p95Ms) = ComputeLatencyStats();
+                var capture = _captureToTranslationLatency.GetStats();
+                var output = _translationToOutputLatency.GetStats();
                 return new SplitterDiagnostics(
                     IsAsyncPipeline: !_options.ProcessInputSynchronously,
                     QueuedEvents: Interlocked.Read(ref _queuedEvents),
@@ -136,9 +158,16 @@ public sealed class Splitter : ObservableObject, IDisposable
                     TrackedPressedKeys: _pressedKeys.Count,
                     ActiveMacros: _macroEngines.Values.Sum(e => e.ActiveMacrosCount),
                     MacroStepsExecuted: _macroEngines.Values.Sum(e => e.MacroStepsExecuted),
-                    AverageCaptureToTranslationMs: averageMs,
-                    MaxCaptureToTranslationMs: maxMs,
-                    P95CaptureToTranslationMs: p95Ms);
+                    AverageCaptureToTranslationMs: capture.AverageMs,
+                    MaxCaptureToTranslationMs: capture.MaxMs,
+                    P95CaptureToTranslationMs: capture.P95Ms,
+                    AverageTranslationToOutputMs: output.AverageMs,
+                    MaxTranslationToOutputMs: output.MaxMs,
+                    P95TranslationToOutputMs: output.P95Ms,
+                    QueueHighWaterMark: Interlocked.Read(ref _queueHighWaterMark),
+                    BackpressureDrops: Interlocked.Read(ref _backpressureDrops),
+                    MovementDrops: Interlocked.Read(ref _movementDrops),
+                    ReconciledEvents: Interlocked.Read(ref _reconciledEvents));
             }
         }
     }
@@ -164,6 +193,7 @@ public sealed class Splitter : ObservableObject, IDisposable
             return;
         }
 
+        _disposed = true;
         _inputManager.EmergencyStop -= OnEmergencyStop;
         _inputManager.EmergencyLeft -= OnEmergencyLeft;
         _inputManager.EmergencyRight -= OnEmergencyRight;
@@ -177,7 +207,20 @@ public sealed class Splitter : ObservableObject, IDisposable
         _watchdogTimer?.Dispose();
         _lifetimeCts.Cancel();
         _channel?.Writer.TryComplete();
+        _movementChannel?.Writer.TryComplete();
         _workerCts?.Cancel();
+
+        // Wake the worker if it is waiting on the signal semaphore.
+        try
+        {
+            _workSignal?.Release();
+        }
+        catch (SemaphoreFullException)
+        {
+        }
+        catch (ObjectDisposedException)
+        {
+        }
 
         if (_workerTask is not null)
         {
@@ -194,15 +237,26 @@ public sealed class Splitter : ObservableObject, IDisposable
         if (_workerTask?.IsCompleted != false)
         {
             _workerCts?.Dispose();
+            _workSignal?.Dispose();
         }
+
+        _lifetimeCts.Dispose();
 
         lock (_processLock)
         {
-            _disposed = true;
             _keyStates.Clear();
             _pressedKeys.Clear();
             _pressOrder.Clear();
             _pendingReconnects.Clear();
+            foreach (var slot in _emulationManager.Slots)
+            {
+                slot.Output.ReleaseContributors(ControllerOutputService.PresetContributorPrefix);
+            }
+        }
+
+        lock (_reconcileSync)
+        {
+            _reconciliations.Clear();
         }
 
         lock (_macroEngines)
@@ -239,52 +293,231 @@ public sealed class Splitter : ObservableObject, IDisposable
             return;
         }
 
-        if (_channel is null)
+        if (_channel is null || _movementChannel is null)
         {
             return;
         }
 
-        // Mouse movement events are high-frequency and transient: when the channel is under
-        // pressure they should be dropped first so they cannot displace critical button and
-        // key transitions (bounded backpressure with event-type priority).
-        var isMouseMovement = KeysHelper.IsMouseMoveKey(e.Key);
-        var channelFull = _channel.Reader.Count >= _options.InputQueueCapacity;
+        var queued = new QueuedInput(
+            e,
+            IsSynthetic: false,
+            DeviceEpoch: GetDeviceEpoch(e.InputDevice.StrongName));
 
-        if (isMouseMovement && channelFull)
+        if (KeysHelper.IsMouseMoveKey(e.Key))
         {
-            Interlocked.Increment(ref _droppedEvents);
+            EnqueueMovement(queued);
+        }
+        else
+        {
+            EnqueueDiscrete(queued);
+        }
+    }
+
+    /// <summary>
+    /// Reconciles tracked pressed state with the platform's physical key state. Intended to
+    /// be called after focus changes or other interruptions where transitions could have been
+    /// missed. Keys known to be physically up are synthesized as releases.
+    /// </summary>
+    public void ReconcileWithPhysicalState()
+    {
+        if (_disposed)
+        {
             return;
         }
 
-        if (channelFull)
+        List<InputEventArgs>? releases = null;
+        lock (_processLock)
         {
-            Interlocked.Increment(ref _droppedEvents);
+            if (_disposed)
+            {
+                return;
+            }
+
+            foreach (var (id, info) in _pressedKeys.ToArray())
+            {
+                if (info.ReleasePending)
+                {
+                    continue;
+                }
+
+                bool? physicallyDown;
+                try
+                {
+                    physicallyDown = _inputManager.IsPhysicallyDown(info.Device, info.Key);
+                }
+                catch (Exception exception)
+                {
+                    _logger?.LogDebug(exception, "Physical key state check failed for {Key}", info.Key);
+                    physicallyDown = null;
+                }
+
+                if (physicallyDown == false)
+                {
+                    releases ??= new List<InputEventArgs>();
+                    releases.Add(new InputEventArgs(info.Device, info.Key, isDown: false, handled: false));
+                }
+            }
+
+            if (_options.ProcessInputSynchronously && releases is not null)
+            {
+                foreach (var release in releases)
+                {
+                    Interlocked.Increment(ref _reconciledEvents);
+                    ProcessInputLocked(release, countAsProcessed: false);
+                }
+
+                return;
+            }
         }
 
-        if (_channel.Writer.TryWrite(new QueuedInput(e, IsSynthetic: false)))
+        if (releases is null || _channel is null)
         {
+            return;
+        }
+
+        foreach (var release in releases)
+        {
+            var queued = new QueuedInput(
+                release,
+                IsSynthetic: true,
+                DeviceEpoch: GetDeviceEpoch(release.InputDevice.StrongName),
+                IsReconciliation: true);
             Interlocked.Increment(ref _queuedEvents);
+            if (!TryWriteAndSignal(_channel, queued))
+            {
+                Interlocked.Increment(ref _droppedEvents);
+                Interlocked.Increment(ref _backpressureDrops);
+                RecordReconciliation(queued);
+            }
+        }
+    }
+
+    private void EnqueueDiscrete(QueuedInput queued)
+    {
+        var channel = _channel!;
+        var id = (queued.Args.InputDevice.StrongName, queued.Args.Key);
+
+        // QueuedEvents represents every discrete event submitted to the pipeline; dropped
+        // events are still accounted here and separately in DroppedEvents/BackpressureDrops.
+        Interlocked.Increment(ref _queuedEvents);
+
+        // Hold the reconciliation lock across the write so a newly queued event always
+        // supersedes any older dropped state for the same physical key. This preserves
+        // ordering between queued transitions and the reconciliation pass.
+        bool written;
+        lock (_reconcileSync)
+        {
+            _reconciliations.Remove(id);
+            written = channel.Reader.Count < _options.InputQueueCapacity
+                && channel.Writer.TryWrite(queued);
+            if (!written)
+            {
+                // Coalesce to the newest desired state for the key; it is applied once the
+                // worker has drained the bounded queue (state reconciliation).
+                _reconciliations[id] = queued;
+            }
+        }
+
+        SignalWorker();
+
+        if (written)
+        {
+            UpdateQueueHighWater();
         }
         else
         {
             Interlocked.Increment(ref _droppedEvents);
+            Interlocked.Increment(ref _backpressureDrops);
         }
     }
 
-    private async Task ProcessQueueAsync(ChannelReader<QueuedInput> reader, CancellationToken cancellationToken)
+    private void EnqueueMovement(QueuedInput queued)
+    {
+        var channel = _movementChannel!;
+
+        // Movement is relative and composite (direction pulses), so it is coalesced by
+        // dropping under pressure rather than replayed later; it never enters the discrete
+        // queue and cannot evict a key/button transition.
+        Interlocked.Increment(ref _queuedEvents);
+        if (channel.Reader.Count >= _options.MovementQueueCapacity
+            || !TryWriteAndSignal(channel, queued))
+        {
+            Interlocked.Increment(ref _droppedEvents);
+            Interlocked.Increment(ref _backpressureDrops);
+            Interlocked.Increment(ref _movementDrops);
+            return;
+        }
+
+        UpdateQueueHighWater();
+    }
+
+    private bool TryWriteAndSignal(Channel<QueuedInput> channel, QueuedInput queued)
+    {
+        if (!channel.Writer.TryWrite(queued))
+        {
+            return false;
+        }
+
+        SignalWorker();
+        return true;
+    }
+
+    private void SignalWorker()
     {
         try
         {
-            await foreach (var queued in reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
-            {
-                lock (_processLock)
-                {
-                    if (_disposed)
-                    {
-                        return;
-                    }
+            _workSignal?.Release();
+        }
+        catch (SemaphoreFullException)
+        {
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
 
-                    ProcessInputLocked(queued.Args);
+    private void UpdateQueueHighWater()
+    {
+        var depth = (_channel?.Reader.Count ?? 0) + (_movementChannel?.Reader.Count ?? 0);
+        while (true)
+        {
+            var current = Interlocked.Read(ref _queueHighWaterMark);
+            if (depth <= current)
+            {
+                return;
+            }
+
+            if (Interlocked.CompareExchange(ref _queueHighWaterMark, depth, current) == current)
+            {
+                return;
+            }
+        }
+    }
+
+    private void RecordReconciliation(QueuedInput queued)
+    {
+        lock (_reconcileSync)
+        {
+            // Coalesce to the newest desired state per physical key so a dropped key-up can
+            // never be followed by a stale key-down for the same control.
+            _reconciliations[(queued.Args.InputDevice.StrongName, queued.Args.Key)] = queued;
+        }
+
+        SignalWorker();
+    }
+
+    private async Task ProcessQueueAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                await _workSignal!.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+                var processedAny = DrainQueuedWork(cancellationToken);
+                while (processedAny && !cancellationToken.IsCancellationRequested)
+                {
+                    processedAny = DrainQueuedWork(cancellationToken);
                 }
             }
         }
@@ -293,101 +526,215 @@ public sealed class Splitter : ObservableObject, IDisposable
         }
     }
 
-    private void ProcessInputLocked(InputEventArgs e)
+    private bool DrainQueuedWork(CancellationToken cancellationToken)
     {
-        RecordCaptureToTranslationLatency(e);
-
-        UpdateKeyState(e);
-
-        if (_emulationManager.IsEmulationStarted)
+        var processedAny = false;
+        while (!cancellationToken.IsCancellationRequested
+            && _channel!.Reader.TryRead(out var queued))
         {
-            if (_assignedInputDevices.Any(device => device.Match(e.InputDevice)))
-            {
-                e.Handled = e.InputDevice.IsKeyboard ? ShouldBlockKeyboards : ShouldBlockMice;
-            }
-
-            foreach (var slot in _emulationManager.Slots)
-            {
-                if (!MatchesSlot(slot, e.InputDevice))
-                {
-                    continue;
-                }
-
-                if (ProcessSpecialInput(e, slot))
-                {
-                    continue;
-                }
-
-                TranslateInput(e, slot, FunctionType.Button);
-                TranslateInput(e, slot, FunctionType.Trigger);
-                TranslateInput(e, slot, FunctionType.Axis);
-                TranslateInput(e, slot, FunctionType.Dpad);
-            }
+            ProcessQueued(queued, reconciled: false);
+            processedAny = true;
         }
 
-        Interlocked.Increment(ref _processedEvents);
+        while (!cancellationToken.IsCancellationRequested
+            && _movementChannel!.Reader.TryRead(out var queued))
+        {
+            ProcessQueued(queued, reconciled: false);
+            processedAny = true;
+        }
+
+        if (!cancellationToken.IsCancellationRequested && DrainReconciliations(cancellationToken))
+        {
+            processedAny = true;
+        }
+
+        return processedAny;
+    }
+
+    private bool DrainReconciliations(CancellationToken cancellationToken)
+    {
+        List<QueuedInput> pending;
+        lock (_reconcileSync)
+        {
+            if (_reconciliations.Count == 0)
+            {
+                return false;
+            }
+
+            pending = _reconciliations.Values.ToList();
+            _reconciliations.Clear();
+        }
+
+        var processedAny = false;
+        foreach (var queued in pending)
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+
+            ProcessQueued(queued, reconciled: true);
+            processedAny = true;
+        }
+
+        return processedAny;
+    }
+
+    private void ProcessQueued(QueuedInput queued, bool reconciled)
+    {
+        lock (_processLock)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (!IsCurrentDeviceEpoch(queued.Args.InputDevice.StrongName, queued.DeviceEpoch))
+            {
+                // Device was removed/reattached after this event was enqueued; applying a
+                // stale transition could leave a ghost press. Drop it safely.
+                return;
+            }
+
+            var isReconciliation = reconciled || queued.IsReconciliation;
+            ProcessInputLocked(queued.Args, countAsProcessed: !isReconciliation);
+            if (isReconciliation)
+            {
+                Interlocked.Increment(ref _reconciledEvents);
+            }
+        }
+    }
+
+    private void ProcessInputLocked(InputEventArgs e, bool countAsProcessed = true)
+    {
+        var translationStarted = Stopwatch.GetTimestamp();
+        RecordCaptureToTranslationLatency(e, translationStarted);
+
+        try
+        {
+            UpdateKeyState(e);
+
+            if (_emulationManager.IsEmulationStarted)
+            {
+                if (_assignedInputDevices.Any(device => device.Match(e.InputDevice)))
+                {
+                    e.Handled = e.InputDevice.IsKeyboard ? ShouldBlockKeyboards : ShouldBlockMice;
+                }
+
+                foreach (var slot in _emulationManager.Slots)
+                {
+                    if (!MatchesSlot(slot, e.InputDevice))
+                    {
+                        continue;
+                    }
+
+                    if (ProcessSpecialInput(e, slot))
+                    {
+                        continue;
+                    }
+
+                    TranslateInput(e, slot, FunctionType.Button);
+                    TranslateInput(e, slot, FunctionType.Trigger);
+                    TranslateInput(e, slot, FunctionType.Axis);
+                    TranslateInput(e, slot, FunctionType.Dpad);
+                }
+            }
+
+            if (countAsProcessed)
+            {
+                Interlocked.Increment(ref _processedEvents);
+            }
+        }
+        finally
+        {
+            var elapsedMs = (Stopwatch.GetTimestamp() - translationStarted) * (1000.0 / Stopwatch.Frequency);
+            _translationToOutputLatency.Add(elapsedMs);
+        }
     }
 
     /// <summary>
     /// Records the capture-to-translation latency for the input event using the monotonic
     /// clock timestamp captured on the input thread.
     /// </summary>
-    private void RecordCaptureToTranslationLatency(InputEventArgs e)
+    private void RecordCaptureToTranslationLatency(InputEventArgs e, long translationStarted)
     {
-        var now = Stopwatch.GetTimestamp();
-        var elapsedMs = (now - e.Timestamp) * (1000.0 / Stopwatch.Frequency);
+        var elapsedMs = (translationStarted - e.Timestamp) * (1000.0 / Stopwatch.Frequency);
+        _captureToTranslationLatency.Add(elapsedMs);
+    }
 
-        var index = _latencySampleIndex;
-        _latencySamples[index] = (long)Math.Round(elapsedMs);
-        _latencySampleIndex = (index + 1) % LatencySampleCapacity;
-        if (_latencySampleCount < LatencySampleCapacity)
-        {
-            _latencySampleCount++;
-        }
+    private int GetDeviceEpoch(string strongName) => _deviceEpochs.GetOrAdd(strongName, 0);
 
-        var msRounded = (long)Math.Round(elapsedMs);
-        if (msRounded > _latencyMaxMs)
+    private void AdvanceDeviceEpoch(string strongName)
+    {
+        _deviceEpochs.AddOrUpdate(strongName, 1, static (_, value) => unchecked(value + 1));
+    }
+
+    private bool IsCurrentDeviceEpoch(string strongName, int epoch) => GetDeviceEpoch(strongName) == epoch;
+
+    private void ClearReconciliationsForDevice(string strongName)
+    {
+        lock (_reconcileSync)
         {
-            _latencyMaxMs = msRounded;
+            var keys = _reconciliations.Keys
+                .Where(key => string.Equals(key.Device, strongName, StringComparison.Ordinal))
+                .ToList();
+            foreach (var key in keys)
+            {
+                _reconciliations.Remove(key);
+            }
         }
     }
 
-    /// <summary>
-    /// Computes the average, max and P95 capture-to-translation latency from the sample buffer.
-    /// </summary>
-    private (double AverageMs, double MaxMs, double P95Ms) ComputeLatencyStats()
+    private sealed class LatencySampler
     {
-        if (_latencySampleCount == 0)
-        {
-            return (0, 0, 0);
-        }
+        private const int Capacity = 512;
+        private readonly long[] _samples = new long[Capacity];
+        private int _index;
+        private int _count;
 
-        var count = _latencySampleCount;
-        var sum = 0L;
-        var max = 0L;
-        var sorted = new long[count];
-
-        for (var i = 0; i < count; i++)
+        public void Add(double elapsedMs)
         {
-            var idx = (_latencySampleIndex + i) % LatencySampleCapacity;
-            var sample = _latencySamples[idx];
-            sorted[i] = sample;
-            sum += sample;
-            if (sample > max)
+            var rounded = (long)Math.Round(Math.Max(0, elapsedMs));
+            _samples[_index] = rounded;
+            _index = (_index + 1) % Capacity;
+            if (_count < Capacity)
             {
-                max = sample;
+                _count++;
             }
         }
 
-        Array.Sort(sorted);
-        var p95Index = (int)Math.Ceiling(count * 0.95) - 1;
-        if (p95Index < 0) p95Index = 0;
-        if (p95Index >= count) p95Index = count - 1;
+        public (double AverageMs, double MaxMs, double P95Ms) GetStats()
+        {
+            if (_count == 0)
+            {
+                return (0, 0, 0);
+            }
 
-        return (
-            AverageMs: sum / (double)count,
-            MaxMs: max,
-            P95Ms: sorted[p95Index]);
+            var sum = 0L;
+            var max = 0L;
+            var sorted = new long[_count];
+            for (var i = 0; i < _count; i++)
+            {
+                var index = (_index + i) % Capacity;
+                var sample = _samples[index];
+                sorted[i] = sample;
+                sum += sample;
+                if (sample > max)
+                {
+                    max = sample;
+                }
+            }
+
+            Array.Sort(sorted);
+            var p95Index = (int)Math.Ceiling(_count * 0.95) - 1;
+            if (p95Index < 0) p95Index = 0;
+            if (p95Index >= _count) p95Index = _count - 1;
+
+            return (
+                AverageMs: sum / (double)_count,
+                MaxMs: max,
+                P95Ms: sorted[p95Index]);
+        }
     }
 
     /// <summary>
@@ -426,8 +773,8 @@ public sealed class Splitter : ObservableObject, IDisposable
                 continue;
             }
 
-            var newValue = !slot.Gamepad.GetButtonState(toggle.Button);
-            slot.Gamepad.SetButtonState(toggle.Button, newValue);
+            var newValue = !slot.Output.GetButtonState(ControllerOutputService.PresetToggleContributor, toggle.Button);
+            slot.Output.SetButton(ControllerOutputService.PresetToggleContributor, toggle.Button, newValue);
             LogTranslation(e, slot, $"Toggle {(XboxButton)toggle.Button} {(newValue ? "On" : "Off")}");
         }
 
@@ -452,13 +799,14 @@ public sealed class Splitter : ObservableObject, IDisposable
             }
 
             var allDown = keys.All(key => IsKeyDownLocal(e.InputDevice, key));
-            var current = slot.Gamepad.GetButtonState(chord.Button);
+            var contributor = $"preset.chord:{chord.Button}:{string.Join('+', keys)}";
+            var current = slot.Output.GetButtonState(contributor, chord.Button);
             if (current == allDown)
             {
                 continue;
             }
 
-            slot.Gamepad.SetButtonState(chord.Button, allDown);
+            slot.Output.SetButton(contributor, chord.Button, allDown);
             LogTranslation(e, slot, $"Chord {(XboxButton)chord.Button} {(allDown ? "Down" : "Up")}");
         }
 
@@ -550,10 +898,12 @@ public sealed class Splitter : ObservableObject, IDisposable
             physicallyDown = null;
         }
 
-        var keyTimeout = _options.PerKeyStuckKeyTimeouts.TryGetValue(id.Key, out var overrideTimeout)
-            ? overrideTimeout
-            : _options.StuckKeyTimeout;
-        var expired = now - info.Since >= keyTimeout;
+        var timeout = _options.PerKeyStuckKeyTimeouts.TryGetValue(id.Key, out var keyOverride)
+            ? keyOverride
+            : _options.PerDeviceStuckKeyTimeouts.TryGetValue(id.Device, out var deviceOverride)
+                ? deviceOverride
+                : _options.StuckKeyTimeout;
+        var expired = now - info.Since >= timeout;
         if (physicallyDown == true)
         {
             if (expired)
@@ -616,23 +966,10 @@ public sealed class Splitter : ObservableObject, IDisposable
                 release.InputDevice.StrongName,
                 _options.StuckKeyTimeout);
 
-            if (_channel.Writer.TryWrite(new QueuedInput(release, IsSynthetic: true)))
-            {
-                Interlocked.Increment(ref _queuedEvents);
-            }
-            else
-            {
-                Interlocked.Increment(ref _droppedEvents);
-                lock (_processLock)
-                {
-                    var id = (release.InputDevice.StrongName, release.Key);
-                    if (_pressedKeys.TryGetValue(id, out var current) && current.ReleasePending)
-                    {
-                        // Retry on the next sweep.
-                        _pressedKeys[id] = current with { ReleasePending = false };
-                    }
-                }
-            }
+            EnqueueDiscrete(new QueuedInput(
+                release,
+                IsSynthetic: true,
+                DeviceEpoch: GetDeviceEpoch(release.InputDevice.StrongName)));
         }
     }
 
@@ -664,16 +1001,16 @@ public sealed class Splitter : ObservableObject, IDisposable
             switch (functionType)
             {
                 case FunctionType.Button:
-                    functionName = SetButton(slot.Gamepad, mapping, e.IsDown);
+                    functionName = SetButton(slot.Output, mapping, e.IsDown);
                     break;
                 case FunctionType.Axis:
-                    functionName = SetAxis(slot.Gamepad, mapping, e.IsDown, HasOppositeAxisKeysDown(slot, mapping, e.InputDevice));
+                    functionName = SetAxis(slot.Output, mapping, e.IsDown, HasOppositeAxisKeysDown(slot, mapping, e.InputDevice));
                     break;
                 case FunctionType.Dpad:
-                    functionName = SetDpad(slot.Gamepad, mapping, e.IsDown);
+                    functionName = SetDpad(slot.Output, mapping, e.IsDown);
                     break;
                 case FunctionType.Trigger:
-                    functionName = SetTrigger(slot.Gamepad, mapping, e.IsDown);
+                    functionName = SetTrigger(slot.Output, mapping, e.IsDown);
                     break;
                 default:
                     throw new NotImplementedException("Not implemented function type: " + functionType);
@@ -726,13 +1063,13 @@ public sealed class Splitter : ObservableObject, IDisposable
             maxActive,
             key => GetPressOrder(e.InputDevice, key));
 
-        var current = slot.Gamepad.GetAxisState(axis);
-        if (current == desired)
+        var current = slot.Output.GetAxisState(axis);
+        slot.Output.SetAxis(ControllerOutputService.PresetContributor, axis, desired);
+        if (slot.Output.GetAxisState(axis) == current)
         {
             return;
         }
 
-        slot.Gamepad.SetAxisState(axis, desired);
         LogTranslation(e, slot, $"{(XboxAxis)axis} Axis {(XboxAxisPosition)desired}");
     }
 
@@ -751,13 +1088,13 @@ public sealed class Splitter : ObservableObject, IDisposable
             GetActiveKeys(e.InputDevice, rightKeys),
             key => GetPressOrder(e.InputDevice, key));
 
-        var current = slot.Gamepad.GetDpadState();
-        if (current == desired)
+        var current = slot.Output.GetDpadState();
+        slot.Output.SetDpadMask(ControllerOutputService.PresetContributor, desired);
+        if (slot.Output.GetDpadState() == current)
         {
             return;
         }
 
-        slot.Gamepad.SetDpadState(desired);
         LogTranslation(e, slot, ((XboxDpadDirection)desired).ToString());
     }
 
@@ -787,38 +1124,38 @@ public sealed class Splitter : ObservableObject, IDisposable
             slot.Preset.Name);
     }
 
-    private static string? SetButton(IVirtualGamepad gamepad, Mapping mapping, bool isKeyDown)
+    private static string? SetButton(ControllerOutputService output, Mapping mapping, bool isKeyDown)
     {
         var button = mapping.Function;
-        var currentValue = gamepad.GetButtonState(button);
-        if (currentValue == isKeyDown)
+        var before = output.GetButtonState(button);
+        output.SetButton(ControllerOutputService.PresetContributor, button, isKeyDown);
+        if (output.GetButtonState(button) == before)
         {
             return null;
         }
 
-        gamepad.SetButtonState(button, isKeyDown);
         return ((XboxButton)button).ToString();
     }
 
-    private static string? SetTrigger(IVirtualGamepad gamepad, Mapping mapping, bool isKeyDown)
+    private static string? SetTrigger(ControllerOutputService output, Mapping mapping, bool isKeyDown)
     {
         var trigger = mapping.Function;
-        var currentValue = gamepad.GetTriggerState(trigger);
+        var before = output.GetTriggerState(trigger);
         var newValue = isKeyDown ? byte.MaxValue : byte.MinValue;
-        if (currentValue == newValue)
+        output.SetTrigger(ControllerOutputService.PresetContributor, trigger, newValue);
+        if (output.GetTriggerState(trigger) == before)
         {
             return null;
         }
 
-        gamepad.SetTriggerState(trigger, newValue);
         return ((XboxTrigger)trigger).ToString();
     }
 
-    private static string? SetAxis(IVirtualGamepad gamepad, Mapping mapping, bool isKeyDown, bool hasOppositeDown)
+    private static string? SetAxis(ControllerOutputService output, Mapping mapping, bool isKeyDown, bool hasOppositeDown)
     {
         var axis = mapping.Function;
         var axisValue = mapping.TargetValue ?? 0;
-        var oldValue = gamepad.GetAxisState(axis);
+        var before = output.GetAxisState(axis);
         var newValue = isKeyDown ? axisValue : (short)XboxAxisPosition.Center;
 
         if (hasOppositeDown && !isKeyDown)
@@ -828,27 +1165,27 @@ public sealed class Splitter : ObservableObject, IDisposable
                 : (short)XboxAxisPosition.Min;
         }
 
-        if (oldValue == newValue)
+        output.SetAxis(ControllerOutputService.PresetContributor, axis, newValue);
+        if (output.GetAxisState(axis) == before)
         {
             return null;
         }
 
-        gamepad.SetAxisState(axis, newValue);
         return $"{(XboxAxis)axis} Axis {(XboxAxisPosition)newValue}";
     }
 
-    private static string? SetDpad(IVirtualGamepad gamepad, Mapping mapping, bool isKeyDown)
+    private static string? SetDpad(ControllerOutputService output, Mapping mapping, bool isKeyDown)
     {
         var direction = (int)mapping.Function;
-        var oldValue = gamepad.GetDpadState();
-        var newValue = isKeyDown ? oldValue | direction : oldValue & ~direction;
-        if (oldValue == newValue)
+        var oldValue = output.GetDpadState();
+        output.SetDpadDirection(ControllerOutputService.PresetContributor, direction, isKeyDown);
+        var merged = output.GetDpadState();
+        if (merged == oldValue)
         {
             return null;
         }
 
-        gamepad.SetDpadState(newValue);
-        return ((XboxDpadDirection)newValue).ToString();
+        return ((XboxDpadDirection)merged).ToString();
     }
 
     private bool HasOppositeAxisKeysDown(IEmulationSlot slot, Mapping mapping, InputDevice inputDevice)
@@ -921,6 +1258,7 @@ public sealed class Splitter : ObservableObject, IDisposable
             if (slot.Keyboard is null || slot.Keyboard.Match(changedDevice))
             {
                 slot.InvalidateReason = SlotInvalidationReason.Keyboard_Unplugged;
+                slot.Output.ResetAll();
                 slot.Gamepad.Unplug(false);
                 AddPendingReconnect(slot, changedDevice, isKeyboard: true);
             }
@@ -928,6 +1266,7 @@ public sealed class Splitter : ObservableObject, IDisposable
             if (slot.Mouse is null || slot.Mouse.Match(changedDevice))
             {
                 slot.InvalidateReason = SlotInvalidationReason.Mouse_Unplugged;
+                slot.Output.ResetAll();
                 slot.Gamepad.Unplug(false);
                 AddPendingReconnect(slot, changedDevice, isKeyboard: false);
             }
@@ -948,10 +1287,14 @@ public sealed class Splitter : ObservableObject, IDisposable
     {
         var strongName = device.StrongName;
 
-        List<InputEventArgs> releases;
+        // Invalidate any queued/reconciled events from the removed device generation so a
+        // stale transition can never be applied after the device is gone.
+        AdvanceDeviceEpoch(strongName);
+        ClearReconciliationsForDevice(strongName);
+
         lock (_processLock)
         {
-            releases = _pressedKeys
+            var releases = _pressedKeys
                 .Where(pair => pair.Key.Device == strongName && pair.Value.ReleasePending == false)
                 .Select(pair => new InputEventArgs(device, pair.Key.Key, isDown: false, handled: false))
                 .ToList();
@@ -963,12 +1306,14 @@ public sealed class Splitter : ObservableObject, IDisposable
                 _pressedKeys.Remove(id);
                 _pressOrder.Remove(id);
             }
-        }
 
-        foreach (var release in releases)
-        {
-            Interlocked.Increment(ref _stuckKeyReleases);
-            ProcessInputLocked(release);
+            // Release immediately on disconnection (spec 1.4) while serialized with the
+            // worker via _processLock, regardless of pipeline mode.
+            foreach (var release in releases)
+            {
+                Interlocked.Increment(ref _stuckKeyReleases);
+                ProcessInputLocked(release, countAsProcessed: false);
+            }
         }
     }
 
@@ -1160,6 +1505,11 @@ public sealed class Splitter : ObservableObject, IDisposable
         lock (_processLock)
         {
             CancelAllMacroEngines();
+            foreach (var slot in _emulationManager.Slots)
+            {
+                slot.Output.ResetAll();
+            }
+
             _assignedInputDevices.Clear();
             _pendingReconnects.RemoveAll(p => !_emulationManager.Slots.Contains(p.Slot));
         }
@@ -1176,7 +1526,11 @@ public sealed class Splitter : ObservableObject, IDisposable
         }
     }
 
-    private readonly record struct QueuedInput(InputEventArgs Args, bool IsSynthetic);
+    private readonly record struct QueuedInput(
+        InputEventArgs Args,
+        bool IsSynthetic,
+        int DeviceEpoch,
+        bool IsReconciliation = false);
 
     private readonly record struct PressedKeyInfo(InputDevice Device, InputKey Key, DateTimeOffset Since, bool ReleasePending = false);
 

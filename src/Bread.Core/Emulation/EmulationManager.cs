@@ -103,6 +103,9 @@ public sealed class EmulationManager : ObservableObject, IEmulationManager
                 throw new SlotInvalidatedException($"Slot #{slot.SlotNumber} has no valid input device selected.");
             }
 
+            // Guarantee a clean neutral state before a (re)start.
+            slot.Output.ResetAll();
+
             bool success;
             try
             {
@@ -172,6 +175,7 @@ public sealed class EmulationManager : ObservableObject, IEmulationManager
         foreach (var slot in Slots)
         {
             slot.Gamepad.Disconnected -= OnGamepadDisconnected;
+            slot.Output.ResetAll();
 
             if (slot.Gamepad.LedNumber != 0)
             {
@@ -331,6 +335,7 @@ public sealed class EmulationManager : ObservableObject, IEmulationManager
                 slot.Gamepad.LedNumber = 0;
             }
 
+            slot.Output.ResetAll();
             slot.Unlock();
             if (slot.Gamepad.IsOwned)
             {
@@ -438,6 +443,8 @@ public sealed class EmulationManager : ObservableObject, IEmulationManager
                 return;
             }
         }
+
+        slot.Output.ResetAll();
 
         var keyboard = slot.Keyboard;
         if (!IsDeviceSelected(keyboard)

@@ -10,6 +10,11 @@ using Bread.Core.Input;
 public readonly record struct RawInputKeyEvent(InputKey Key, bool IsDown, bool AutoRelease, long Timestamp);
 
 /// <summary>
+/// A raw relative mouse movement sample decoded from a Raw Input mouse packet.
+/// </summary>
+public readonly record struct RawMouseDelta(int DeltaX, int DeltaY, long Timestamp);
+
+/// <summary>
 /// Pure, platform-independent translation of Raw Input packets into logical key events.
 /// </summary>
 public static class RawInputParser
@@ -34,19 +39,30 @@ public static class RawInputParser
     public const ushort RiMouseHWheel = 0x0800;
 
     /// <summary>
-    /// Decodes a raw keyboard packet. Returns <see langword="null"/> for fake keys
-    /// (<c>VKey == 0xFF</c>) and corrected keys that map to <see cref="InputKey.Unknown"/>.
+    /// Decodes a raw keyboard packet. Returns <see langword="null"/> for malformed packets,
+    /// fake keys (<c>VKey == 0xFF</c>) and scan codes that do not map to a logical key.
     /// </summary>
     public static RawInputKeyEvent? ParseKeyboard(ushort makeCode, ushort flags, ushort virtualKey)
     {
-        if (makeCode == 0 || virtualKey == 0xFF)
+        // Scan code set 1 make codes are a single byte. Reject zero, out-of-range values
+        // and the fake-key marker Windows uses for injected packets.
+        if (makeCode is 0 or > byte.MaxValue || virtualKey == 0xFF)
         {
             return null;
         }
 
-        var state = (KeyState)(flags & (RiKeyBreak | RiKeyE0 | RiKeyE1));
+        // Reject impossible prefix combinations (E0 and E1 are mutually exclusive).
+        var rawState = flags & (RiKeyBreak | RiKeyE0 | RiKeyE1);
+        if ((rawState & RiKeyE0) != 0 && (rawState & RiKeyE1) != 0)
+        {
+            return null;
+        }
+
+        var state = (KeyState)rawState;
         var corrected = KeysHelper.GetCorrectedKey((InputKey)makeCode, state);
-        if (corrected == InputKey.Unknown)
+        if (corrected is InputKey.None or InputKey.Unknown
+            || !Enum.IsDefined(corrected)
+            || (ushort)corrected >= (ushort)InputKey.MouseLeftButton)
         {
             return null;
         }
@@ -54,6 +70,26 @@ public static class RawInputParser
         var isDown = (state & KeyState.Up) == 0;
         var timestamp = Stopwatch.GetTimestamp();
         return new RawInputKeyEvent(corrected, isDown, AutoRelease: false, Timestamp: timestamp);
+    }
+
+    /// <summary>
+    /// Decodes raw relative mouse movement for analogue mouse-to-stick consumers. Returns
+    /// <see langword="null"/> for absolute pointing devices and zero movement; the monitor
+    /// movement deadzone is not applied because mouse-to-stick owns its own deadzone.
+    /// </summary>
+    public static RawMouseDelta? ParseMouseDelta(ushort flags, int lastX, int lastY, long? timestamp = null)
+    {
+        if ((flags & MouseMoveAbsolute) != 0)
+        {
+            return null;
+        }
+
+        if (lastX == 0 && lastY == 0)
+        {
+            return null;
+        }
+
+        return new RawMouseDelta(lastX, lastY, timestamp ?? Stopwatch.GetTimestamp());
     }
 
     /// <summary>
@@ -70,6 +106,7 @@ public static class RawInputParser
     {
         var events = new List<RawInputKeyEvent>(8);
         var timestamp = Stopwatch.GetTimestamp();
+        var deadZone = Math.Max(0, moveDeadZone);
 
         AddButton(events, buttonFlags, RiMouseLeftButtonDown, RiMouseLeftButtonUp, InputKey.MouseLeftButton, timestamp);
         AddButton(events, buttonFlags, RiMouseRightButtonDown, RiMouseRightButtonUp, InputKey.MouseRightButton, timestamp);
@@ -104,20 +141,20 @@ public static class RawInputParser
         // Absolute pointing devices (tablets, RDP) report coordinates, not deltas.
         if ((flags & MouseMoveAbsolute) == 0)
         {
-            if (lastX < -moveDeadZone)
+            if (lastX < -deadZone)
             {
                 events.Add(new RawInputKeyEvent(InputKey.MouseMoveLeft, IsDown: true, AutoRelease: true, Timestamp: timestamp));
             }
-            else if (lastX > moveDeadZone)
+            else if (lastX > deadZone)
             {
                 events.Add(new RawInputKeyEvent(InputKey.MouseMoveRight, IsDown: true, AutoRelease: true, Timestamp: timestamp));
             }
 
-            if (lastY < -moveDeadZone)
+            if (lastY < -deadZone)
             {
                 events.Add(new RawInputKeyEvent(InputKey.MouseMoveUp, IsDown: true, AutoRelease: true, Timestamp: timestamp));
             }
-            else if (lastY > moveDeadZone)
+            else if (lastY > deadZone)
             {
                 events.Add(new RawInputKeyEvent(InputKey.MouseMoveDown, IsDown: true, AutoRelease: true, Timestamp: timestamp));
             }

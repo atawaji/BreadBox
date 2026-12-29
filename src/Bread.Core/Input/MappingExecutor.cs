@@ -1,6 +1,7 @@
 namespace Bread.Core.Input;
 
 using System.Diagnostics;
+using Bread.Core.Analog;
 using Bread.Core.Domain;
 using Bread.Core.Emulation;
 
@@ -14,13 +15,15 @@ public sealed class MappingExecutionResult
         int dpad,
         IReadOnlyDictionary<uint, byte> triggers,
         IReadOnlyCollection<InputKey> keyboardKeys,
-        IReadOnlyCollection<string> activatedMappingIds)
+        IReadOnlyCollection<string> activatedMappingIds,
+        IReadOnlyDictionary<uint, short>? axes = null)
     {
         Buttons = buttons;
         Dpad = dpad;
         Triggers = triggers;
         KeyboardKeys = keyboardKeys;
         ActivatedMappingIds = activatedMappingIds;
+        Axes = axes ?? new Dictionary<uint, short>();
     }
 
     public IReadOnlyCollection<uint> Buttons { get; }
@@ -28,6 +31,8 @@ public sealed class MappingExecutionResult
     public int Dpad { get; }
 
     public IReadOnlyDictionary<uint, byte> Triggers { get; }
+
+    public IReadOnlyDictionary<uint, short> Axes { get; }
 
     public IReadOnlyCollection<InputKey> KeyboardKeys { get; }
 
@@ -40,82 +45,20 @@ public sealed class MappingExecutionResult
 /// (gamepad-to-keyboard mappings).
 /// </summary>
 /// <remarks>
-/// Pure with respect to the outside world: outputs are only written through the supplied
-/// <see cref="IVirtualGamepad"/> and <see cref="IKeyboardOutput"/> abstractions, so the
-/// engine is fully testable without hardware or UI.
+/// Pure with respect to the outside world: outputs are only written through a supplied
+/// <see cref="ControllerOutputService"/> (or the <see cref="IVirtualGamepad"/> test
+/// overload) and <see cref="IKeyboardOutput"/> abstraction, so the engine is fully
+/// testable without hardware or UI. All public operations are thread-safe.
 /// </remarks>
 public sealed class MappingExecutor
 {
-    private static readonly Dictionary<string, XboxButton> ButtonBySemantic = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["Pad.FaceSouth"] = XboxButton.A,
-        ["Pad.FaceEast"] = XboxButton.B,
-        ["Pad.FaceWest"] = XboxButton.X,
-        ["Pad.FaceNorth"] = XboxButton.Y,
-        ["Pad.LeftShoulder"] = XboxButton.LeftBumper,
-        ["Pad.RightShoulder"] = XboxButton.RightBumper,
-        ["Pad.MenuBack"] = XboxButton.Back,
-        ["Pad.MenuStart"] = XboxButton.Start,
-        ["Pad.SystemGuide"] = XboxButton.Guide,
-        ["Pad.LeftStickClick"] = XboxButton.LeftThumb,
-        ["Pad.RightStickClick"] = XboxButton.RightThumb,
-    };
-
-    private static readonly Dictionary<string, XboxDpadDirection> DpadBySemantic = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["Pad.DPadUp"] = XboxDpadDirection.Up,
-        ["Pad.DPadDown"] = XboxDpadDirection.Down,
-        ["Pad.DPadLeft"] = XboxDpadDirection.Left,
-        ["Pad.DPadRight"] = XboxDpadDirection.Right,
-    };
-
-    private static readonly Dictionary<string, XboxTrigger> TriggerBySemantic = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["Pad.LeftTrigger"] = XboxTrigger.Left,
-        ["Pad.RightTrigger"] = XboxTrigger.Right,
-    };
-
-    private static readonly Dictionary<string, string> SemanticByLabel = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["A"] = "Pad.FaceSouth",
-        ["×"] = "Pad.FaceSouth",
-        ["B"] = "Pad.FaceEast",
-        ["○"] = "Pad.FaceEast",
-        ["X"] = "Pad.FaceWest",
-        ["□"] = "Pad.FaceWest",
-        ["Y"] = "Pad.FaceNorth",
-        ["△"] = "Pad.FaceNorth",
-        ["LB"] = "Pad.LeftShoulder",
-        ["L1"] = "Pad.LeftShoulder",
-        ["RB"] = "Pad.RightShoulder",
-        ["R1"] = "Pad.RightShoulder",
-        ["LT"] = "Pad.LeftTrigger",
-        ["L2"] = "Pad.LeftTrigger",
-        ["RT"] = "Pad.RightTrigger",
-        ["R2"] = "Pad.RightTrigger",
-        ["View"] = "Pad.MenuBack",
-        ["Create"] = "Pad.MenuBack",
-        ["Menu"] = "Pad.MenuStart",
-        ["Options"] = "Pad.MenuStart",
-        ["Xbox"] = "Pad.SystemGuide",
-        ["PS"] = "Pad.SystemGuide",
-        ["LS"] = "Pad.LeftStickClick",
-        ["L3 Click"] = "Pad.LeftStickClick",
-        ["RS"] = "Pad.RightStickClick",
-        ["R3 Click"] = "Pad.RightStickClick",
-        ["D-pad Up"] = "Pad.DPadUp",
-        ["▲"] = "Pad.DPadUp",
-        ["D-pad Down"] = "Pad.DPadDown",
-        ["▼"] = "Pad.DPadDown",
-        ["D-pad Left"] = "Pad.DPadLeft",
-        ["◀"] = "Pad.DPadLeft",
-        ["D-pad Right"] = "Pad.DPadRight",
-        ["▶"] = "Pad.DPadRight",
-    };
-
     private readonly MappingProfile _profile;
+    private readonly object _sync = new();
+    private readonly Dictionary<IVirtualGamepad, ControllerOutputService> _implicitOutputs =
+        new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<uint> _activeButtons = new();
     private readonly Dictionary<uint, byte> _activeTriggers = new();
+    private readonly Dictionary<uint, short> _activeAxes = new();
     private readonly HashSet<InputKey> _activeKeys = new();
     private int _activeDpad;
 
@@ -131,13 +74,127 @@ public sealed class MappingExecutor
     public MappingExecutionResult Apply(
         InputSnapshot snapshot,
         IVirtualGamepad? gamepad = null,
-        IKeyboardOutput? keyboardOutput = null)
+        IKeyboardOutput? keyboardOutput = null,
+        IAnalogOutputSink? analogSink = null,
+        Func<bool, byte, byte>? triggerCalibration = null)
     {
-        var buttons = new HashSet<uint>();
-        var triggers = new Dictionary<uint, byte>();
-        var keys = new HashSet<InputKey>();
-        var activated = new HashSet<string>(StringComparer.Ordinal);
-        var dpad = 0;
+        lock (_sync)
+        {
+            var evaluation = Evaluate(snapshot);
+            ApplyTriggerCalibration(evaluation, triggerCalibration);
+            var result = evaluation.ToResult();
+            if (gamepad is not null)
+            {
+                var output = GetOrCreateImplicitOutput(gamepad);
+                ApplyServiceDiff(output, evaluation, skipAxes: analogSink is not null);
+            }
+
+            if (keyboardOutput is not null)
+            {
+                ApplyKeyboardDiff(keyboardOutput, evaluation.Keys);
+            }
+
+            if (analogSink is not null)
+            {
+                SubmitAnalogSources(analogSink, result, ResolveTimestamp(snapshot));
+            }
+
+            CommitActiveState(evaluation);
+            return result;
+        }
+    }
+
+    /// <summary>
+    /// Evaluates all enabled mappings against <paramref name="snapshot"/> and publishes the
+    /// result as the visual-profile contribution to <paramref name="output"/>.
+    /// </summary>
+    public MappingExecutionResult Apply(
+        InputSnapshot snapshot,
+        ControllerOutputService output,
+        IKeyboardOutput? keyboardOutput = null,
+        IAnalogOutputSink? analogSink = null,
+        Func<bool, byte, byte>? triggerCalibration = null)
+    {
+        ArgumentNullException.ThrowIfNull(output);
+        lock (_sync)
+        {
+            var evaluation = Evaluate(snapshot);
+            ApplyTriggerCalibration(evaluation, triggerCalibration);
+            var result = evaluation.ToResult();
+            ApplyServiceDiff(output, evaluation, skipAxes: analogSink is not null);
+            if (keyboardOutput is not null)
+            {
+                ApplyKeyboardDiff(keyboardOutput, evaluation.Keys);
+            }
+
+            if (analogSink is not null)
+            {
+                SubmitAnalogSources(analogSink, result, ResolveTimestamp(snapshot));
+            }
+
+            CommitActiveState(evaluation);
+            return result;
+        }
+    }
+
+    /// <summary>
+    /// Releases every output previously produced by this executor.
+    /// </summary>
+    public void Reset(IVirtualGamepad? gamepad = null, IKeyboardOutput? keyboardOutput = null)
+    {
+        lock (_sync)
+        {
+            if (gamepad is not null)
+            {
+                if (_implicitOutputs.TryGetValue(gamepad, out var output))
+                {
+                    ApplyServiceDiff(output, Evaluation.Empty);
+                }
+                else
+                {
+                    ApplyGamepadDiff(
+                        gamepad,
+                        new HashSet<uint>(),
+                        0,
+                        new Dictionary<uint, byte>(),
+                        new Dictionary<uint, short>());
+                }
+            }
+
+            if (keyboardOutput is not null)
+            {
+                ApplyKeyboardDiff(keyboardOutput, new HashSet<InputKey>());
+            }
+
+            ClearActiveState();
+        }
+    }
+
+    /// <summary>
+    /// Releases the visual-profile contribution previously published to
+    /// <paramref name="output"/>.
+    /// </summary>
+    public void Reset(ControllerOutputService output, IKeyboardOutput? keyboardOutput = null)
+    {
+        ArgumentNullException.ThrowIfNull(output);
+        lock (_sync)
+        {
+            ApplyServiceDiff(output, Evaluation.Empty);
+            if (keyboardOutput is not null)
+            {
+                ApplyKeyboardDiff(keyboardOutput, new HashSet<InputKey>());
+            }
+
+            ClearActiveState();
+        }
+    }
+
+    private Evaluation Evaluate(InputSnapshot snapshot)
+    {
+        var evaluation = new Evaluation();
+        var timestamp = snapshot.TimestampTicks > 0
+            ? snapshot.TimestampTicks
+            : Stopwatch.GetTimestamp();
 
         foreach (var mapping in _profile.Mappings)
         {
@@ -153,103 +210,189 @@ public sealed class MappingExecutor
 
             if (mapping.Direction == MappingDirection.KeyboardToGamepad)
             {
-                var semanticId = ResolveTargetSemantic(mapping.TargetAction);
-                if (semanticId is null)
+                if (!MappingTargetSemantics.TryResolve(mapping.TargetAction, out var target))
                 {
                     continue;
                 }
 
-                if (ButtonBySemantic.TryGetValue(semanticId, out var button))
+                switch (target.Kind)
                 {
-                    buttons.Add((uint)button);
-                    activated.Add(mapping.MappingId);
-                }
-                else if (DpadBySemantic.TryGetValue(semanticId, out var direction))
-                {
-                    dpad |= (int)direction;
-                    activated.Add(mapping.MappingId);
-                }
-                else if (TriggerBySemantic.TryGetValue(semanticId, out var trigger))
-                {
-                    var triggerValue = ResolveTriggerValue(mapping.SourceInputId, analogValue);
-                    var triggerId = (uint)trigger;
-                    if (!triggers.TryGetValue(triggerId, out var existing) || triggerValue > existing)
+                    case ResolvedTargetKind.Button:
+                        evaluation.Buttons.Add(target.ControlId);
+                        break;
+
+                    case ResolvedTargetKind.Dpad:
+                        evaluation.Dpad |= (int)target.ControlId;
+                        break;
+
+                    case ResolvedTargetKind.Trigger:
                     {
-                        triggers[triggerId] = triggerValue;
+                        var triggerValue = ResolveTriggerValue(mapping.SourceInputId, analogValue);
+                        evaluation.SelectTrigger(
+                            target.ControlId,
+                            triggerValue,
+                            mapping.Priority,
+                            mapping.MappingId);
+                        break;
                     }
 
-                    activated.Add(mapping.MappingId);
+                    case ResolvedTargetKind.Axis:
+                    {
+                        var axisValue = ResolveAxisValue(mapping.SourceInputId, analogValue);
+                        if (mapping.TargetAction.AxisInversion)
+                        {
+                            axisValue = (short)Math.Clamp(-(int)axisValue, short.MinValue, short.MaxValue);
+                        }
+
+                        evaluation.SelectAxis(
+                            target.ControlId,
+                            axisValue,
+                            mapping.Priority,
+                            mapping.MappingId);
+                        break;
+                    }
+
+                    default:
+                        continue;
                 }
+
+                evaluation.Activated.Add(mapping.MappingId);
             }
             else
             {
                 if (mapping.TargetAction.Type == TargetActionType.KeyboardKey
                     && mapping.TargetAction.ControlId is > 0 and <= ushort.MaxValue)
                 {
-                    keys.Add((InputKey)(ushort)mapping.TargetAction.ControlId);
-                    activated.Add(mapping.MappingId);
+                    evaluation.Keys.Add((InputKey)(ushort)mapping.TargetAction.ControlId);
+                    evaluation.Activated.Add(mapping.MappingId);
                 }
             }
 
-            mapping.LastActivatedAt = Stopwatch.GetTimestamp();
+            mapping.MarkActivated(timestamp);
         }
 
-        if (gamepad is not null)
-        {
-            ApplyGamepadDiff(gamepad, buttons, dpad, triggers);
-        }
-
-        if (keyboardOutput is not null)
-        {
-            ApplyKeyboardDiff(keyboardOutput, keys);
-        }
-
-        _activeButtons.Clear();
-        _activeButtons.UnionWith(buttons);
-        _activeTriggers.Clear();
-        foreach (var pair in triggers)
-        {
-            _activeTriggers[pair.Key] = pair.Value;
-        }
-
-        _activeDpad = dpad;
-        _activeKeys.Clear();
-        _activeKeys.UnionWith(keys);
-
-        return new MappingExecutionResult(
-            buttons.ToList(),
-            dpad,
-            new Dictionary<uint, byte>(triggers),
-            keys.ToList(),
-            activated.ToList());
+        evaluation.Seal();
+        return evaluation;
     }
 
-    /// <summary>
-    /// Releases every output previously produced by this executor.
-    /// </summary>
-    public void Reset(IVirtualGamepad? gamepad = null, IKeyboardOutput? keyboardOutput = null)
+    private static long ResolveTimestamp(InputSnapshot snapshot) =>
+        snapshot.TimestampTicks > 0 ? snapshot.TimestampTicks : Stopwatch.GetTimestamp();
+
+    private static void ApplyTriggerCalibration(Evaluation evaluation, Func<bool, byte, byte>? triggerCalibration)
     {
-        if (gamepad is not null)
+        if (triggerCalibration is null || evaluation.Triggers.Count == 0)
         {
-            ApplyGamepadDiff(gamepad, new HashSet<uint>(), 0, new Dictionary<uint, byte>());
+            return;
         }
 
-        if (keyboardOutput is not null)
+        foreach (var key in evaluation.Triggers.Keys.ToList())
         {
-            ApplyKeyboardDiff(keyboardOutput, new HashSet<InputKey>());
+            evaluation.Triggers[key] = triggerCalibration(key == (uint)XboxTrigger.Right, evaluation.Triggers[key]);
+        }
+    }
+
+    private static void SubmitAnalogSources(IAnalogOutputSink sink, MappingExecutionResult result, long timestampTicks)
+    {
+        double leftX = NormalizeAxis(result.Axes, XboxAxis.X);
+        double leftY = NormalizeAxis(result.Axes, XboxAxis.Y);
+        double rightX = NormalizeAxis(result.Axes, XboxAxis.Rx);
+        double rightY = NormalizeAxis(result.Axes, XboxAxis.Ry);
+
+        sink.SubmitSource(AnalogStickId.Left, AnalogSourceKind.Keyboard, leftX, leftY, leftX != 0 || leftY != 0, timestampTicks);
+        sink.SubmitSource(AnalogStickId.Right, AnalogSourceKind.Keyboard, rightX, rightY, rightX != 0 || rightY != 0, timestampTicks);
+    }
+
+    private static double NormalizeAxis(IReadOnlyDictionary<uint, short> axes, XboxAxis axis)
+    {
+        if (!axes.TryGetValue((uint)axis, out var raw) || raw == 0)
+        {
+            return 0;
         }
 
-        _activeButtons.Clear();
-        _activeTriggers.Clear();
-        _activeDpad = 0;
-        _activeKeys.Clear();
+        return raw > 0 ? raw / (double)short.MaxValue : raw / (double)-short.MinValue;
+    }
+
+    private void ApplyServiceDiff(ControllerOutputService output, Evaluation evaluation, bool skipAxes = false)
+    {
+        foreach (var oldButton in _activeButtons)
+        {
+            if (!evaluation.Buttons.Contains(oldButton))
+            {
+                output.SetButton(ControllerOutputService.VisualProfileContributor, oldButton, false);
+            }
+        }
+
+        foreach (var button in evaluation.Buttons)
+        {
+            if (!_activeButtons.Contains(button))
+            {
+                output.SetButton(ControllerOutputService.VisualProfileContributor, button, true);
+            }
+        }
+
+        foreach (var oldTrigger in _activeTriggers)
+        {
+            if (!evaluation.Triggers.TryGetValue(oldTrigger.Key, out var value))
+            {
+                output.SetTrigger(ControllerOutputService.VisualProfileContributor, oldTrigger.Key, 0);
+            }
+            else if (oldTrigger.Value != value)
+            {
+                output.SetTrigger(ControllerOutputService.VisualProfileContributor, oldTrigger.Key, value);
+            }
+        }
+
+        foreach (var trigger in evaluation.Triggers)
+        {
+            if (!_activeTriggers.TryGetValue(trigger.Key, out var oldValue))
+            {
+                output.SetTrigger(ControllerOutputService.VisualProfileContributor, trigger.Key, trigger.Value);
+            }
+            else if (oldValue != trigger.Value)
+            {
+                output.SetTrigger(ControllerOutputService.VisualProfileContributor, trigger.Key, trigger.Value);
+            }
+        }
+
+        if (!skipAxes)
+        {
+            foreach (var oldAxis in _activeAxes)
+            {
+                if (!evaluation.Axes.TryGetValue(oldAxis.Key, out var value))
+                {
+                    output.SetAxis(ControllerOutputService.VisualProfileContributor, oldAxis.Key, 0);
+                }
+                else if (oldAxis.Value != value)
+                {
+                    output.SetAxis(ControllerOutputService.VisualProfileContributor, oldAxis.Key, value);
+                }
+            }
+
+            foreach (var axis in evaluation.Axes)
+            {
+                if (!_activeAxes.TryGetValue(axis.Key, out var oldValue))
+                {
+                    output.SetAxis(ControllerOutputService.VisualProfileContributor, axis.Key, axis.Value);
+                }
+                else if (oldValue != axis.Value)
+                {
+                    output.SetAxis(ControllerOutputService.VisualProfileContributor, axis.Key, axis.Value);
+                }
+            }
+        }
+
+        if (_activeDpad != evaluation.Dpad)
+        {
+            output.SetDpadMask(ControllerOutputService.VisualProfileContributor, evaluation.Dpad);
+        }
     }
 
     private void ApplyGamepadDiff(
         IVirtualGamepad gamepad,
         HashSet<uint> buttons,
         int dpad,
-        Dictionary<uint, byte> triggers)
+        Dictionary<uint, byte> triggers,
+        Dictionary<uint, short> axes)
     {
         foreach (var oldButton in _activeButtons)
         {
@@ -291,6 +434,30 @@ public sealed class MappingExecutor
             }
         }
 
+        foreach (var oldAxis in _activeAxes)
+        {
+            if (!axes.TryGetValue(oldAxis.Key, out var value))
+            {
+                gamepad.SetAxisState(oldAxis.Key, (short)XboxAxisPosition.Center);
+            }
+            else if (oldAxis.Value != value)
+            {
+                gamepad.SetAxisState(oldAxis.Key, value);
+            }
+        }
+
+        foreach (var axis in axes)
+        {
+            if (!_activeAxes.TryGetValue(axis.Key, out var oldValue))
+            {
+                gamepad.SetAxisState(axis.Key, axis.Value);
+            }
+            else if (oldValue != axis.Value)
+            {
+                gamepad.SetAxisState(axis.Key, axis.Value);
+            }
+        }
+
         if (_activeDpad != dpad)
         {
             gamepad.SetDpadState(dpad);
@@ -314,6 +481,47 @@ public sealed class MappingExecutor
                 keyboardOutput.SetKeyState(key, true);
             }
         }
+    }
+
+    private void CommitActiveState(Evaluation evaluation)
+    {
+        _activeButtons.Clear();
+        _activeButtons.UnionWith(evaluation.Buttons);
+        _activeTriggers.Clear();
+        foreach (var pair in evaluation.Triggers)
+        {
+            _activeTriggers[pair.Key] = pair.Value;
+        }
+
+        _activeAxes.Clear();
+        foreach (var pair in evaluation.Axes)
+        {
+            _activeAxes[pair.Key] = pair.Value;
+        }
+
+        _activeDpad = evaluation.Dpad;
+        _activeKeys.Clear();
+        _activeKeys.UnionWith(evaluation.Keys);
+    }
+
+    private void ClearActiveState()
+    {
+        _activeButtons.Clear();
+        _activeTriggers.Clear();
+        _activeAxes.Clear();
+        _activeDpad = 0;
+        _activeKeys.Clear();
+    }
+
+    private ControllerOutputService GetOrCreateImplicitOutput(IVirtualGamepad gamepad)
+    {
+        if (!_implicitOutputs.TryGetValue(gamepad, out var output))
+        {
+            output = new ControllerOutputService(gamepad);
+            _implicitOutputs[gamepad] = output;
+        }
+
+        return output;
     }
 
     private static bool IsSourceActive(PhysicalInputId source, InputSnapshot snapshot, out double analogValue)
@@ -402,22 +610,6 @@ public sealed class MappingExecutor
         return InputKey.None;
     }
 
-    private static string? ResolveTargetSemantic(TargetAction action)
-    {
-        if (!string.IsNullOrWhiteSpace(action.SemanticId))
-        {
-            return action.SemanticId;
-        }
-
-        if (!string.IsNullOrWhiteSpace(action.Label)
-            && SemanticByLabel.TryGetValue(action.Label.Trim(), out var semantic))
-        {
-            return semantic;
-        }
-
-        return null;
-    }
-
     private static byte ResolveTriggerValue(PhysicalInputId source, double analogValue)
     {
         if (source.InputKind == InputKind.Key)
@@ -431,5 +623,101 @@ public sealed class MappingExecutor
         }
 
         return (byte)Math.Clamp(Math.Round(analogValue * byte.MaxValue), 0, byte.MaxValue);
+    }
+
+    private static short ResolveAxisValue(PhysicalInputId source, double analogValue)
+    {
+        if (source.InputKind == InputKind.Key)
+        {
+            return (short)XboxAxisPosition.Max;
+        }
+
+        var clamped = Math.Clamp(analogValue, -1.0, 1.0);
+        return (short)Math.Clamp(
+            Math.Round(clamped * (clamped < 0 ? -short.MinValue : short.MaxValue)),
+            short.MinValue,
+            short.MaxValue);
+    }
+
+    private sealed class Evaluation
+    {
+        public static readonly Evaluation Empty = CreateEmpty();
+
+        private readonly Dictionary<uint, Candidate<byte>> _triggerCandidates = new();
+        private readonly Dictionary<uint, Candidate<short>> _axisCandidates = new();
+
+        public HashSet<uint> Buttons { get; } = new();
+
+        public Dictionary<uint, byte> Triggers { get; private set; } = new();
+
+        public Dictionary<uint, short> Axes { get; private set; } = new();
+
+        public HashSet<InputKey> Keys { get; } = new();
+
+        public HashSet<string> Activated { get; } = new(StringComparer.Ordinal);
+
+        public int Dpad { get; set; }
+
+        public void SelectTrigger(uint controlId, byte value, int priority, string mappingId)
+        {
+            if (!_triggerCandidates.TryGetValue(controlId, out var current)
+                || IsBetter(priority, value, mappingId, current))
+            {
+                _triggerCandidates[controlId] = new Candidate<byte>(value, priority, mappingId);
+            }
+        }
+
+        public void SelectAxis(uint controlId, short value, int priority, string mappingId)
+        {
+            if (!_axisCandidates.TryGetValue(controlId, out var current)
+                || IsBetter(priority, Math.Abs((int)value), mappingId, current))
+            {
+                _axisCandidates[controlId] = new Candidate<short>(value, priority, mappingId);
+            }
+        }
+
+        public void Seal()
+        {
+            Triggers = _triggerCandidates.ToDictionary(pair => pair.Key, pair => pair.Value.Value);
+            Axes = _axisCandidates.ToDictionary(pair => pair.Key, pair => pair.Value.Value);
+        }
+
+        public MappingExecutionResult ToResult() =>
+            new(
+                Buttons.ToList(),
+                Dpad,
+                new Dictionary<uint, byte>(Triggers),
+                Keys.ToList(),
+                Activated.ToList(),
+                new Dictionary<uint, short>(Axes));
+
+        private static Evaluation CreateEmpty()
+        {
+            var empty = new Evaluation();
+            empty.Seal();
+            return empty;
+        }
+
+        private static bool IsBetter<TCandidate>(
+            int priority,
+            int magnitude,
+            string mappingId,
+            Candidate<TCandidate> current)
+        {
+            if (priority != current.Priority)
+            {
+                return priority > current.Priority;
+            }
+
+            var currentMagnitude = Math.Abs(Convert.ToInt32(current.Value));
+            if (magnitude != currentMagnitude)
+            {
+                return magnitude > currentMagnitude;
+            }
+
+            return string.CompareOrdinal(mappingId, current.MappingId) < 0;
+        }
+
+        private readonly record struct Candidate<T>(T Value, int Priority, string MappingId);
     }
 }

@@ -61,6 +61,11 @@ public class MainViewModelTests
         Assert.Equal("0", vm.DiagQueuedEvents);
         Assert.Equal("0", vm.DiagProcessedEvents);
         Assert.Equal("0", vm.DiagDroppedEvents);
+        Assert.Equal("0", vm.DiagBackpressureDrops);
+        Assert.Equal("0", vm.DiagMovementDrops);
+        Assert.Equal("0", vm.DiagReconciledEvents);
+        Assert.Equal("0", vm.DiagQueueHighWaterMark);
+        Assert.Equal("0.00 ms avg · 0.00 ms p95 · 0.00 ms max", vm.DiagTranslationLatency);
         Assert.Equal("0", vm.DiagStuckKeyReleases);
         Assert.Equal("0", vm.DiagPendingReconnects);
         Assert.Equal("0", vm.DiagTrackedPressedKeys);
@@ -68,6 +73,7 @@ public class MainViewModelTests
         Assert.Equal("0", vm.DiagMacroSteps);
         Assert.Equal("Raw Input diagnostics unavailable", vm.DiagRawInputSummary);
         Assert.Equal("—", vm.DiagRawInputEvents);
+        Assert.Equal("—", vm.DiagRawInputFiltering);
         Assert.Equal("Proxy available", vm.DiagMaskingAvailability);
         Assert.Equal(@"C:\fake\hidshim.exe", vm.DiagMaskingProxy);
         Assert.Equal("0", vm.DiagMaskingRuleCount);

@@ -17,7 +17,9 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Header: profile + layout selectors -->
+        <!-- Header: profile + controller layout selector.
+             The keyboard layout selector is intentionally hidden until matching full-size
+             and ISO models exist; the bundled 3D model is the compact board (no numpad). -->
         <Border Grid.Row="0"
                 Padding="16,12,16,12"
                 Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
@@ -27,7 +29,6 @@
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
@@ -40,18 +41,8 @@
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Vertical" Margin="16,0,0,0">
-                    <ui:TextBlock Appearance="Secondary" FontSize="12" Text="Keyboard Layout" />
-                    <ComboBox Grid.Column="1"
-                              ItemsSource="{Binding KeyboardLayouts}"
-                              DisplayMemberPath="DisplayName"
-                              SelectedItem="{Binding SelectedKeyboardLayout}"
-                              Width="190"
-                              Margin="0,4,0,0" />
-                </StackPanel>
-
-                <StackPanel Grid.Column="2" Orientation="Vertical" Margin="16,0,0,0">
                     <ui:TextBlock Appearance="Secondary" FontSize="12" Text="Controller Layout" />
-                    <ComboBox Grid.Column="2"
+                    <ComboBox Grid.Column="1"
                               ItemsSource="{Binding ControllerLayouts}"
                               DisplayMemberPath="DisplayName"
                               SelectedItem="{Binding SelectedControllerLayout}"
@@ -82,11 +73,15 @@
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
-                    <ui:TextBlock Grid.Row="0"
-                                  FontSize="16"
-                                  FontWeight="SemiBold"
-                                  Text="Keyboard"
-                                  Margin="0,0,0,12" />
+                    <StackPanel Grid.Row="0" Margin="0,0,0,12">
+                        <ui:TextBlock FontSize="16"
+                                      FontWeight="SemiBold"
+                                      Text="Keyboard (Compact model)" />
+                        <ui:TextBlock Margin="0,2,0,0"
+                                      Appearance="Secondary"
+                                      FontSize="12"
+                                      Text="The 3D model is the compact board and has no numpad. Keys not shown on the model can still be bound with Detect input." />
+                    </StackPanel>
 
                     <components:KeyboardVisualView Grid.Row="1" />
                 </Grid>
@@ -150,6 +145,11 @@
                                   Appearance="Secondary"
                                   FontSize="12"
                                   Text="{Binding MappingSummary}" />
+                    <ui:Button Content="Detect input"
+                               Command="{Binding DetectInputCommand}"
+                               Appearance="Secondary"
+                               Margin="0,0,8,0"
+                               ToolTip="Press any physical key or controller button to use it as the mapping source, including keys not shown on the compact 3D model." />
                     <ui:Button Content="Map K→G"
                                Command="{Binding StartKeyboardToGamepadCommand}"
                                Appearance="Secondary"
@@ -158,6 +158,16 @@
                                Command="{Binding StartGamepadToKeyboardCommand}"
                                Appearance="Secondary"
                                Margin="0,0,8,0" />
+                    <StackPanel Orientation="Vertical" Margin="0,0,10,0" VerticalAlignment="Center">
+                        <ui:TextBlock Appearance="Secondary" FontSize="11" Text="Stick target axis" />
+                        <ComboBox Width="84"
+                                  Margin="0,2,0,0"
+                                  SelectedIndex="{Binding SelectedStickAxisIndex, Mode=TwoWay}"
+                                  ToolTip="Choose whether clicking a controller stick targets its X or Y axis.">
+                            <ComboBoxItem Content="X axis" />
+                            <ComboBoxItem Content="Y axis" />
+                        </ComboBox>
+                    </StackPanel>
                     <ui:Button Content="Clear mapping"
                                Command="{Binding ClearSelectedMappingCommand}"
                                Appearance="Secondary"

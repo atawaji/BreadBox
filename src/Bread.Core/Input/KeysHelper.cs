@@ -71,6 +71,7 @@ public static class KeysHelper
                 InputKey.LeftControl => InputKey.RightControl,
                 InputKey.LeftAlt => InputKey.RightAlt,
                 InputKey.Menu => InputKey.Menu,
+                InputKey.LeftBackslashPipe => InputKey.Oem102,
                 (InputKey)120 => InputKey.Oem13,
                 InputKey.E => InputKey.Oem2,
                 InputKey.I => InputKey.Oem3,

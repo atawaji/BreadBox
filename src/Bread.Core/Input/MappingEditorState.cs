@@ -106,38 +106,39 @@ public sealed class MappingEditorState
             return MappingValidationResult.Invalid("Not in target selection mode or no source selected.");
         }
 
-        // Check for duplicate source
+        // Replacing an existing mapping for this source keeps its id and priority.
         var existing = _profile.FindBySource(_pendingSource.Value);
-        if (existing is not null && existing.SourceInputId.Equals(_pendingSource.Value))
-        {
-            // Replace existing mapping
-            var newMapping = new InputMapping(
-                existing.MappingId,
-                _pendingSource.Value,
-                targetAction,
-                _pendingDirection,
-                enabled: true);
-            _profile.AddOrUpdate(newMapping);
-            _editingMapping = newMapping;
-        }
-        else
-        {
-            var newMapping = new InputMapping(
-                Guid.NewGuid().ToString("N"),
-                _pendingSource.Value,
-                targetAction,
-                _pendingDirection,
-                enabled: true);
-            _profile.AddOrUpdate(newMapping);
-            _editingMapping = newMapping;
-        }
+        var previousEditing = _editingMapping;
+        var mappingId = existing?.MappingId ?? Guid.NewGuid().ToString("N");
+        var newMapping = new InputMapping(
+            mappingId,
+            _pendingSource.Value,
+            targetAction,
+            _pendingDirection,
+            enabled: true,
+            priority: existing?.Priority ?? 0);
+
+        _profile.AddOrUpdate(newMapping);
 
         var validationErrors = _profile.Validate();
         if (validationErrors.Count > 0)
         {
+            // Roll back the tentative mapping so an invalid target never stays persisted or
+            // highlighted in the profile while the user retries target selection.
+            if (existing is not null)
+            {
+                _profile.AddOrUpdate(existing);
+            }
+            else
+            {
+                _profile.Remove(mappingId);
+            }
+
+            _editingMapping = previousEditing;
             return MappingValidationResult.Invalid(string.Join("; ", validationErrors));
         }
 
+        _editingMapping = newMapping;
         Mode = MappingEditorMode.Idle;
         _pendingSource = null;
         _pendingTarget = null;
@@ -159,10 +160,22 @@ public sealed class MappingEditorState
             return MappingValidationResult.Invalid("Not in detect mode.");
         }
 
+        // Detect mode has no pre-selected direction; derive it from the detected target
+        // type so a controller-to-keyboard detection is not validated as keyboard-to-gamepad.
+        _pendingDirection = targetAction.Type == TargetActionType.KeyboardKey
+            ? MappingDirection.GamepadToKeyboard
+            : MappingDirection.KeyboardToGamepad;
+
         var result = SelectSource(detectedInputId);
         if (!result.IsValid) return result;
 
-        return SelectTarget(detectedInputId, targetAction);
+        var completed = SelectTarget(detectedInputId, targetAction);
+        if (completed.IsValid)
+        {
+            _detectTargetControlId = null;
+        }
+
+        return completed;
     }
 
     /// <summary>Cancels the current operation and returns to idle.</summary>

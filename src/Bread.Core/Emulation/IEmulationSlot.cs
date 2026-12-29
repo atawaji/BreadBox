@@ -18,6 +18,13 @@ public interface IEmulationSlot
 
     IVirtualGamepad Gamepad { get; }
 
+    /// <summary>
+    /// Gets the single authoritative owner of <see cref="Gamepad"/>. Preset translation,
+    /// visual mapping profiles and macros publish contributions through this service so no
+    /// subsystem writes to the virtual controller behind another's back.
+    /// </summary>
+    ControllerOutputService Output { get; }
+
     Keyboard Keyboard { get; set; }
 
     Mouse Mouse { get; set; }

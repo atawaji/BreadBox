@@ -1,6 +1,8 @@
 namespace Bread.Core.Input;
 
 using System.Diagnostics;
+using Bread.Core.Analog;
+using Bread.Core.Domain;
 
 /// <summary>
 /// The direction of a mapping.
@@ -49,8 +51,15 @@ public readonly record struct TargetAction
     /// </summary>
     public string? SemanticId { get; init; }
 
+    /// <summary>
+    /// For axis targets only: negates the produced axis value. Lets a keyboard key drive the
+    /// negative direction of a stick axis (for example S on Left Stick Y).
+    /// </summary>
+    public bool AxisInversion { get; init; }
+
     public override string ToString() =>
-        $"{Type}:{ControlId}" + (Label is { } l ? $" ({l})" : string.Empty);
+        $"{Type}:{ControlId}" + (Label is { } l ? $" ({l})" : string.Empty)
+        + (AxisInversion ? " [inverted]" : string.Empty);
 }
 
 /// <summary>
@@ -63,13 +72,15 @@ public sealed class InputMapping
         PhysicalInputId sourceInputId,
         TargetAction targetAction,
         MappingDirection direction,
-        bool enabled = true)
+        bool enabled = true,
+        int priority = 0)
     {
         MappingId = mappingId ?? throw new ArgumentNullException(nameof(mappingId));
         SourceInputId = sourceInputId;
         TargetAction = targetAction;
         Direction = direction;
         Enabled = enabled;
+        Priority = priority;
         CreatedAt = Stopwatch.GetTimestamp();
     }
 
@@ -83,10 +94,26 @@ public sealed class InputMapping
 
     public bool Enabled { get; set; }
 
+    /// <summary>
+    /// Conflict priority (0..100). When two enabled mappings in the same profile target
+    /// the same analogue control, the higher priority wins; ties fall back to the larger
+    /// absolute value and then deterministic mapping id ordering.
+    /// </summary>
+    public int Priority { get; set; }
+
     public long CreatedAt { get; }
 
+    private long _lastActivatedAt;
+
     /// <summary>Last time this mapping was activated by physical input.</summary>
-    public long LastActivatedAt { get; set; }
+    public long LastActivatedAt
+    {
+        get => Interlocked.Read(ref _lastActivatedAt);
+        set => Interlocked.Exchange(ref _lastActivatedAt, value);
+    }
+
+    /// <summary>Records an activation using the supplied monotonic timestamp.</summary>
+    public void MarkActivated(long timestamp) => Interlocked.Exchange(ref _lastActivatedAt, timestamp);
 
     public override string ToString() =>
         $"{SourceInputId} → {TargetAction} ({Direction})";
@@ -105,7 +132,7 @@ public sealed class MappingProfile
         string name,
         string keyboardLayoutId,
         string controllerVisualLayoutId,
-        int schemaVersion = 1,
+        int schemaVersion = 3,
         string? selectedPhysicalDeviceId = null)
     {
         ProfileId = profileId ?? throw new ArgumentNullException(nameof(profileId));
@@ -122,6 +149,104 @@ public sealed class MappingProfile
     public string ControllerVisualLayoutId { get; set; }
     public int SchemaVersion { get; set; }
     public string? SelectedPhysicalDeviceId { get; set; }
+
+    /// <summary>Software calibration and response configuration applied to the virtual controller.</summary>
+    public AnalogCalibrationProfile AnalogCalibration { get; set; } = new();
+
+    /// <summary>Source arbitration policy for the left and right analogue sticks.</summary>
+    public AnalogArbitrationProfile AnalogArbitration { get; set; } = new();
+
+    /// <summary>Default mouse-to-stick configuration for this mapping profile.</summary>
+    public MouseStickOptions MouseStick { get; set; } = new();
+
+    /// <summary>
+    /// Optional per-game mouse-to-stick overrides keyed by game profile name or process name.
+    /// </summary>
+    public Dictionary<string, MouseStickOptions> GameMouseStickProfiles { get; } =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Optional software calibrations keyed by output backend id (for example <c>hidmaestro</c>
+    /// or <c>xinput</c>). The generic calibration remains the fallback.
+    /// </summary>
+    public Dictionary<string, AnalogCalibrationProfile> BackendAnalogCalibrations { get; } =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Resolves the software calibration to use for the given output backend.</summary>
+    public AnalogCalibrationProfile GetAnalogCalibration(string? backendId)
+    {
+        if (string.IsNullOrWhiteSpace(backendId))
+        {
+            return AnalogCalibration;
+        }
+
+        lock (_profileSync)
+        {
+            return BackendAnalogCalibrations.TryGetValue(backendId.Trim(), out var calibration)
+                ? calibration
+                : AnalogCalibration;
+        }
+    }
+
+    public void SetBackendCalibration(string backendId, AnalogCalibrationProfile calibration)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(backendId);
+        ArgumentNullException.ThrowIfNull(calibration);
+        lock (_profileSync)
+        {
+            BackendAnalogCalibrations[backendId.Trim()] = calibration;
+        }
+    }
+
+    /// <summary>Removes a per-backend calibration override so the default calibration applies again.</summary>
+    public bool RemoveBackendCalibration(string backendId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(backendId);
+        lock (_profileSync)
+        {
+            return BackendAnalogCalibrations.Remove(backendId.Trim());
+        }
+    }
+
+    public void SetGameMouseStick(string gameKey, MouseStickOptions options)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(gameKey);
+        ArgumentNullException.ThrowIfNull(options);
+        lock (_profileSync)
+        {
+            GameMouseStickProfiles[gameKey.Trim()] = options;
+        }
+    }
+
+    /// <summary>Removes a per-game mouse-to-stick override so the profile default applies again.</summary>
+    public bool RemoveGameMouseStick(string gameKey)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(gameKey);
+        lock (_profileSync)
+        {
+            return GameMouseStickProfiles.Remove(gameKey.Trim());
+        }
+    }
+
+    /// <summary>
+    /// Resolves the mouse-to-stick options for a game profile/process name, falling back to
+    /// the profile default.
+    /// </summary>
+    public MouseStickOptions ResolveMouseStick(string? gameKey)
+    {
+        if (!string.IsNullOrWhiteSpace(gameKey))
+        {
+            lock (_profileSync)
+            {
+                if (GameMouseStickProfiles.TryGetValue(gameKey.Trim(), out var options))
+                {
+                    return options;
+                }
+            }
+        }
+
+        return MouseStick;
+    }
 
     public IReadOnlyList<InputMapping> Mappings
     {
@@ -167,10 +292,33 @@ public sealed class MappingProfile
         }
     }
 
-    /// <summary>Validates all mappings and returns any errors.</summary>
+    /// <summary>
+    /// Validates the profile metadata and all mappings, returning actionable errors.
+    /// An empty list means the profile can be saved and activated safely.
+    /// </summary>
     public IReadOnlyList<string> Validate()
     {
         var errors = new List<string>();
+        if (string.IsNullOrWhiteSpace(ProfileId))
+        {
+            errors.Add("Profile id must not be empty.");
+        }
+
+        if (string.IsNullOrWhiteSpace(Name))
+        {
+            errors.Add("Profile name must not be empty.");
+        }
+
+        if (string.IsNullOrWhiteSpace(KeyboardLayoutId))
+        {
+            errors.Add("Profile keyboard layout id must not be empty.");
+        }
+
+        if (string.IsNullOrWhiteSpace(ControllerVisualLayoutId))
+        {
+            errors.Add("Profile controller layout id must not be empty.");
+        }
+
         IReadOnlyList<InputMapping> snapshot;
         lock (_profileSync)
         {
@@ -178,6 +326,87 @@ public sealed class MappingProfile
         }
 
         // Check for duplicate source assignments (same physical input mapped twice)
+        this.CheckDuplicateSources(snapshot, errors);
+
+        foreach (var mapping in snapshot)
+        {
+            this.ValidateMapping(mapping, errors);
+        }
+
+        if (AnalogCalibration is null)
+        {
+            errors.Add("Analog calibration configuration is missing.");
+        }
+        else
+        {
+            errors.AddRange(AnalogCalibration.Validate());
+        }
+
+        if (AnalogArbitration is null)
+        {
+            errors.Add("Analog source arbitration configuration is missing.");
+        }
+        else
+        {
+            errors.AddRange(AnalogArbitration.Validate());
+        }
+
+        if (MouseStick is null)
+        {
+            errors.Add("Mouse-to-stick configuration is missing.");
+        }
+        else
+        {
+            errors.AddRange(MouseStick.Validate("Mouse-to-stick"));
+        }
+
+        Dictionary<string, MouseStickOptions> gameProfiles;
+        Dictionary<string, AnalogCalibrationProfile> backendCalibrations;
+        lock (_profileSync)
+        {
+            gameProfiles = new Dictionary<string, MouseStickOptions>(GameMouseStickProfiles, StringComparer.OrdinalIgnoreCase);
+            backendCalibrations = new Dictionary<string, AnalogCalibrationProfile>(BackendAnalogCalibrations, StringComparer.OrdinalIgnoreCase);
+        }
+
+        foreach (var pair in gameProfiles)
+        {
+            if (string.IsNullOrWhiteSpace(pair.Key))
+            {
+                errors.Add("A per-game mouse-to-stick profile has an empty game key.");
+                continue;
+            }
+
+            if (pair.Value is null)
+            {
+                errors.Add($"Per-game mouse-to-stick profile '{pair.Key}' is missing its configuration.");
+                continue;
+            }
+
+            errors.AddRange(pair.Value.Validate($"Mouse-to-stick '{pair.Key}'"));
+        }
+
+        foreach (var pair in backendCalibrations)
+        {
+            if (string.IsNullOrWhiteSpace(pair.Key))
+            {
+                errors.Add("A backend analogue calibration has an empty backend id.");
+                continue;
+            }
+
+            if (pair.Value is null)
+            {
+                errors.Add($"Backend analogue calibration '{pair.Key}' is missing its configuration.");
+                continue;
+            }
+
+            errors.AddRange(pair.Value.Validate().Select(error => $"Backend calibration '{pair.Key}': {error}"));
+        }
+
+        return errors;
+    }
+
+    private void CheckDuplicateSources(IReadOnlyList<InputMapping> snapshot, List<string> errors)
+    {
         var duplicateSources = snapshot
             .GroupBy(m => m.SourceInputId)
             .Where(g => g.Count() > 1)
@@ -185,19 +414,112 @@ public sealed class MappingProfile
 
         foreach (var group in duplicateSources)
         {
-            errors.Add($"Duplicate source assignment: {group.Key} mapped {group.Count()} times.");
+            var ids = string.Join(", ", group.Select(m => $"'{m.MappingId}'"));
+            errors.Add(
+                $"Duplicate source assignment: {group.Key} is mapped by {group.Count()} mappings ({ids}). " +
+                "Keep one mapping per physical input.");
         }
+    }
 
-        // Check for mappings referencing unknown layout controls
-        foreach (var mapping in snapshot)
+    private void ValidateMapping(InputMapping mapping, List<string> errors)
+    {
+        var id = string.IsNullOrWhiteSpace(mapping.MappingId) ? "<unnamed>" : mapping.MappingId;
+
+        if (string.IsNullOrWhiteSpace(mapping.MappingId))
         {
-            if (mapping.TargetAction.ControlId == 0 && mapping.TargetAction.Type != TargetActionType.KeyboardKey)
-            {
-                errors.Add($"Mapping {mapping.MappingId} has an invalid target control ID.");
-            }
+            errors.Add("A mapping has an empty mapping id.");
         }
 
-        return errors;
+        if (string.IsNullOrWhiteSpace(mapping.SourceInputId.DeviceId))
+        {
+            errors.Add($"Mapping '{id}' has an empty source device id.");
+        }
+
+        if (!Enum.IsDefined(mapping.Direction))
+        {
+            errors.Add($"Mapping '{id}' has an unknown direction '{mapping.Direction}'.");
+        }
+
+        if (mapping.Priority is < 0 or > 100)
+        {
+            errors.Add($"Mapping '{id}' has priority {mapping.Priority}; expected a value between 0 and 100.");
+        }
+
+        var action = mapping.TargetAction;
+        if (!Enum.IsDefined(action.Type))
+        {
+            errors.Add($"Mapping '{id}' has an unknown target action type '{action.Type}'.");
+            return;
+        }
+
+        if (mapping.Direction == MappingDirection.GamepadToKeyboard)
+        {
+            if (action.Type != TargetActionType.KeyboardKey)
+            {
+                errors.Add(
+                    $"Mapping '{id}' maps a controller input to keyboard output, so its target must be KeyboardKey " +
+                    $"but was {action.Type}.");
+                return;
+            }
+
+            if (action.ControlId is 0 or > ushort.MaxValue)
+            {
+                errors.Add(
+                    $"Mapping '{id}' has invalid keyboard target control id {action.ControlId}; " +
+                    "expected an InputKey value between 1 and 65535.");
+            }
+            else if (!Enum.IsDefined(typeof(InputKey), (ushort)action.ControlId))
+            {
+                errors.Add($"Mapping '{id}' targets unknown keyboard key {(InputKey)(ushort)action.ControlId}.");
+            }
+
+            return;
+        }
+
+        if (mapping.Direction != MappingDirection.KeyboardToGamepad)
+        {
+            return;
+        }
+
+        if (action.Type == TargetActionType.KeyboardKey)
+        {
+            errors.Add(
+                $"Mapping '{id}' maps keyboard input to the controller, so its target cannot be KeyboardKey.");
+            return;
+        }
+
+        if (action.ControlId == 0)
+        {
+            errors.Add($"Mapping '{id}' has an invalid target control id 0.");
+            return;
+        }
+
+        if (MappingTargetSemantics.TryResolve(action, out var target))
+        {
+            var expectedType = MappingTargetSemantics.ToActionType(target.Kind);
+            if (action.Type != expectedType)
+            {
+                errors.Add(
+                    $"Mapping '{id}' targets {MappingTargetSemantics.ResolveSemanticId(action)} which is a " +
+                    $"{expectedType}, but the target type is {action.Type}.");
+            }
+
+            return;
+        }
+
+        var semantic = MappingTargetSemantics.ResolveSemanticId(action);
+        if (!string.IsNullOrWhiteSpace(semantic))
+        {
+            errors.Add(
+                $"Mapping '{id}' targets unknown controller control '{semantic}'. " +
+                $"Supported semantic ids: {string.Join(", ", MappingTargetSemantics.GetSemanticIds(ResolvedTargetKind.Button).Concat(MappingTargetSemantics.GetSemanticIds(ResolvedTargetKind.Trigger)).Concat(MappingTargetSemantics.GetSemanticIds(ResolvedTargetKind.Dpad)).Concat(MappingTargetSemantics.GetSemanticIds(ResolvedTargetKind.Axis)))}.");
+        }
+        else
+        {
+            errors.Add(
+                $"Mapping '{id}' has no resolvable controller target; set a known semantic id " +
+                $"(for example Pad.FaceSouth) or a recognized display label.");
+        }
     }
 
     public void Clear()

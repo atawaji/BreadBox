@@ -29,7 +29,7 @@ public sealed class RawInputMonitor : IInputMonitor
     private readonly object _sync = new();
     private readonly Dictionary<string, RawInputDeviceInfo> _devicesByPath = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<IntPtr, RawInputDeviceInfo> _devicesByHandle = new();
-    private readonly Dictionary<string, Dictionary<InputKey, bool>> _keyStates = new(StringComparer.Ordinal);
+    private readonly RawInputStateTracker _stateTracker = new();
     private readonly Dictionary<(string Device, InputKey Key), CancellationTokenSource> _releaseTimers = new();
     private readonly Dictionary<(string Device, InputKey Key), int> _virtualKeys = new();
     private readonly ManualResetEventSlim _ready = new(false);
@@ -48,10 +48,14 @@ public sealed class RawInputMonitor : IInputMonitor
     private uint _nextKeyboardId = 1;
     private uint _nextMouseId = 11;
     private int _mouseMoveDeadZone = 1;
+    private int _generation;
     private long _inputPackets;
     private long _keyboardEvents;
     private long _mouseEvents;
+    private long _mouseMovementSamples;
     private long _deviceChangeEvents;
+    private long _duplicateEventsFiltered;
+    private long _malformedPackets;
 
     public RawInputMonitor(ILogger<RawInputMonitor>? logger = null)
     {
@@ -61,6 +65,8 @@ public sealed class RawInputMonitor : IInputMonitor
     public event EventHandler<InputEventArgs>? InputActivity;
 
     public event EventHandler<InputDeviceChangedEventArgs>? InputDeviceChanged;
+
+    public event EventHandler<MouseMovementEventArgs>? MouseMovement;
 
     public IReadOnlyList<Keyboard> Keyboards
     {
@@ -111,6 +117,8 @@ public sealed class RawInputMonitor : IInputMonitor
 
     public long MouseEventsProcessed => Interlocked.Read(ref _mouseEvents);
 
+    public long MouseMovementSamples => Interlocked.Read(ref _mouseMovementSamples);
+
     public long DeviceChangeEvents => Interlocked.Read(ref _deviceChangeEvents);
 
     /// <summary>
@@ -129,7 +137,10 @@ public sealed class RawInputMonitor : IInputMonitor
                     InputPackets: Interlocked.Read(ref _inputPackets),
                     KeyboardEvents: Interlocked.Read(ref _keyboardEvents),
                     MouseEvents: Interlocked.Read(ref _mouseEvents),
-                    DeviceChangeEvents: Interlocked.Read(ref _deviceChangeEvents));
+                    DeviceChangeEvents: Interlocked.Read(ref _deviceChangeEvents),
+                    DuplicateEventsFiltered: Interlocked.Read(ref _duplicateEventsFiltered),
+                    MalformedPackets: Interlocked.Read(ref _malformedPackets),
+                    MouseMovementSamples: Interlocked.Read(ref _mouseMovementSamples));
             }
         }
     }
@@ -147,10 +158,12 @@ public sealed class RawInputMonitor : IInputMonitor
 
             _startException = null;
             _ready.Reset();
+            _generation++;
             _devicesByPath.Clear();
             _devicesByHandle.Clear();
-            _keyStates.Clear();
+            _stateTracker.Clear();
             _virtualKeys.Clear();
+            _releaseTimers.Clear();
             _nextKeyboardId = 1;
             _nextMouseId = 11;
             _isRunning = true;
@@ -190,6 +203,7 @@ public sealed class RawInputMonitor : IInputMonitor
             }
 
             _isRunning = false;
+            _generation++;
             hwnd = _hwnd;
             thread = _thread;
             _thread = null;
@@ -212,9 +226,15 @@ public sealed class RawInputMonitor : IInputMonitor
 
         lock (_sync)
         {
+            foreach (var device in _devicesByPath.Values)
+            {
+                device.IsAttached = false;
+                device.Handle = IntPtr.Zero;
+            }
+
             _devicesByPath.Clear();
             _devicesByHandle.Clear();
-            _keyStates.Clear();
+            _stateTracker.Clear();
             _virtualKeys.Clear();
             _hwnd = IntPtr.Zero;
         }
@@ -226,9 +246,7 @@ public sealed class RawInputMonitor : IInputMonitor
 
         lock (_sync)
         {
-            return _keyStates.TryGetValue(device.StrongName, out var states)
-                && states.TryGetValue(key, out var isDown)
-                && isDown;
+            return _stateTracker.IsDown(device.StrongName, key);
         }
     }
 
@@ -438,37 +456,68 @@ public sealed class RawInputMonitor : IInputMonitor
         var headerSize = (uint)Marshal.SizeOf<NativeMethods.RawInputHeader>();
         var size = 0u;
         _ = NativeMethods.GetRawInputData(rawInputHandle, NativeMethods.RidInput, IntPtr.Zero, ref size, headerSize);
-        if (size == 0 || size > MaxRawPacketSize)
+        if (size == 0)
         {
+            return;
+        }
+
+        if (size > MaxRawPacketSize)
+        {
+            Interlocked.Increment(ref _malformedPackets);
+            _logger?.LogDebug("Ignoring oversized raw input packet ({Size} bytes)", size);
             return;
         }
 
         EnsureRawInputBuffer((int)size);
         var copied = NativeMethods.GetRawInputData(rawInputHandle, NativeMethods.RidInput, _rawInputBuffer, ref size, headerSize);
-        if (copied == uint.MaxValue || copied == 0)
+        if (copied == uint.MaxValue)
+        {
+            Interlocked.Increment(ref _malformedPackets);
+            return;
+        }
+
+        ProcessRawInputBuffer(_rawInputBuffer, copied);
+    }
+
+    /// <summary>
+    /// Validates and dispatches one complete native raw-input packet. Kept internal so
+    /// packet-size and malformed-payload handling can be tested without native capture.
+    /// </summary>
+    internal void ProcessRawInputBuffer(IntPtr buffer, uint size)
+    {
+        var headerSize = (uint)Marshal.SizeOf<NativeMethods.RawInputHeader>();
+        if (buffer == IntPtr.Zero || size == 0)
         {
             return;
         }
 
-        var header = Marshal.PtrToStructure<NativeMethods.RawInputHeader>(_rawInputBuffer);
+        if (size > MaxRawPacketSize || size < headerSize)
+        {
+            Interlocked.Increment(ref _malformedPackets);
+            return;
+        }
+
+        var header = Marshal.PtrToStructure<NativeMethods.RawInputHeader>(buffer);
         if (header.Type == NativeMethods.RimTypeKeyboard)
         {
-            if (copied < headerSize + (uint)Marshal.SizeOf<NativeMethods.RawKeyboard>())
+            if (size < headerSize + (uint)Marshal.SizeOf<NativeMethods.RawKeyboard>())
             {
+                Interlocked.Increment(ref _malformedPackets);
                 return;
             }
 
-            var keyboard = Marshal.PtrToStructure<NativeMethods.RawKeyboard>(IntPtr.Add(_rawInputBuffer, (int)headerSize));
+            var keyboard = Marshal.PtrToStructure<NativeMethods.RawKeyboard>(IntPtr.Add(buffer, (int)headerSize));
             ProcessKeyboard(header.Device, keyboard);
         }
         else if (header.Type == NativeMethods.RimTypeMouse)
         {
-            if (copied < headerSize + (uint)Marshal.SizeOf<NativeMethods.RawMouse>())
+            if (size < headerSize + (uint)Marshal.SizeOf<NativeMethods.RawMouse>())
             {
+                Interlocked.Increment(ref _malformedPackets);
                 return;
             }
 
-            var mouse = Marshal.PtrToStructure<NativeMethods.RawMouse>(IntPtr.Add(_rawInputBuffer, (int)headerSize));
+            var mouse = Marshal.PtrToStructure<NativeMethods.RawMouse>(IntPtr.Add(buffer, (int)headerSize));
             ProcessMouse(header.Device, mouse);
         }
     }
@@ -519,6 +568,7 @@ public sealed class RawInputMonitor : IInputMonitor
             return;
         }
 
+        var delta = RawInputParser.ParseMouseDelta(mouse.Flags, mouse.LastX, mouse.LastY);
         var events = RawInputParser.ParseMouse(
             mouse.Flags,
             mouse.ButtonFlags,
@@ -526,37 +576,44 @@ public sealed class RawInputMonitor : IInputMonitor
             mouse.LastX,
             mouse.LastY,
             _mouseMoveDeadZone);
-        if (events.Count == 0)
-        {
-            return;
-        }
 
-        // Track the physical Win32 button state before raising events so diagnostics and
-        // the stuck-key watchdog can query it during the synchronous handler.
-        lock (_sync)
+        if (events.Count > 0)
         {
-            foreach (var keyEvent in events)
+            // Track the physical Win32 button state before raising events so diagnostics and
+            // the stuck-key watchdog can query it during the synchronous handler.
+            lock (_sync)
             {
-                var vk = GetMouseVirtualKey(keyEvent.Key);
-                if (vk == 0)
+                foreach (var keyEvent in events)
                 {
-                    continue;
-                }
+                    var vk = GetMouseVirtualKey(keyEvent.Key);
+                    if (vk == 0)
+                    {
+                        continue;
+                    }
 
-                var id = (device.StrongName, keyEvent.Key);
-                if (keyEvent.IsDown)
-                {
-                    _virtualKeys[id] = vk;
-                }
-                else
-                {
-                    _virtualKeys.Remove(id);
+                    var id = (device.StrongName, keyEvent.Key);
+                    if (keyEvent.IsDown)
+                    {
+                        _virtualKeys[id] = vk;
+                    }
+                    else
+                    {
+                        _virtualKeys.Remove(id);
+                    }
                 }
             }
+
+            Interlocked.Add(ref _mouseEvents, events.Count);
+            ProcessKeyInfos(device, events);
         }
 
-        Interlocked.Add(ref _mouseEvents, events.Count);
-        ProcessKeyInfos(device, events);
+        if (delta is { } relative)
+        {
+            Interlocked.Increment(ref _mouseMovementSamples);
+            MouseMovement?.Invoke(
+                this,
+                new MouseMovementEventArgs(device.InputDevice, relative.DeltaX, relative.DeltaY, relative.Timestamp));
+        }
     }
 
     private static int ResolveVirtualKey(ushort makeCode, ushort flags, ushort virtualKey)
@@ -632,8 +689,8 @@ public sealed class RawInputMonitor : IInputMonitor
             return null;
         }
 
-        var device = AddOrAttach(handle, path, isKeyboard, out var isNew);
-        if (isNew)
+        var device = AddOrAttach(handle, path, isKeyboard, out _, out var stateChanged);
+        if (stateChanged)
         {
             RaiseInputDeviceChanged(device.InputDevice, isRemoved: false);
         }
@@ -659,8 +716,11 @@ public sealed class RawInputMonitor : IInputMonitor
                 return;
             }
 
-            var device = AddOrAttach(lParam, path, type == NativeMethods.RimTypeKeyboard, out _);
-            RaiseInputDeviceChanged(device.InputDevice, isRemoved: false);
+            var device = AddOrAttach(lParam, path, type == NativeMethods.RimTypeKeyboard, out _, out var stateChanged);
+            if (stateChanged)
+            {
+                RaiseInputDeviceChanged(device.InputDevice, isRemoved: false);
+            }
         }
         else if ((int)wParam == NativeMethods.GidcRemoval)
         {
@@ -668,7 +728,7 @@ public sealed class RawInputMonitor : IInputMonitor
         }
     }
 
-    private void RemoveDevice(IntPtr handle)
+    internal void RemoveDevice(IntPtr handle)
     {
         RawInputDeviceInfo? removed = null;
         lock (_sync)
@@ -684,7 +744,7 @@ public sealed class RawInputMonitor : IInputMonitor
             }
 
             info.IsAttached = false;
-            _keyStates.Remove(info.StrongName);
+            _stateTracker.RemoveDevice(info.StrongName);
             CancelReleaseTimersForDeviceLocked(info.StrongName);
             foreach (var key in _virtualKeys.Keys.Where(k => k.Device == info.StrongName).ToList())
             {
@@ -700,13 +760,19 @@ public sealed class RawInputMonitor : IInputMonitor
         }
     }
 
-    private RawInputDeviceInfo AddOrAttach(IntPtr handle, string path, bool isKeyboard, out bool isNew)
+    internal RawInputDeviceInfo AddOrAttach(
+        IntPtr handle,
+        string path,
+        bool isKeyboard,
+        out bool isNew,
+        out bool stateChanged)
     {
         RawInputDeviceInfo device;
         lock (_sync)
         {
             if (_devicesByPath.TryGetValue(path, out var existing))
             {
+                stateChanged = !existing.IsAttached || existing.Handle != handle;
                 if (existing.Handle != IntPtr.Zero && existing.Handle != handle)
                 {
                     _devicesByHandle.Remove(existing.Handle);
@@ -729,6 +795,7 @@ public sealed class RawInputMonitor : IInputMonitor
                 _devicesByPath[path] = device;
                 _devicesByHandle[handle] = device;
                 isNew = true;
+                stateChanged = true;
             }
         }
 
@@ -766,8 +833,8 @@ public sealed class RawInputMonitor : IInputMonitor
                 continue;
             }
 
-            var device = AddOrAttach(item.Device, path, item.Type == NativeMethods.RimTypeKeyboard, out var isNew);
-            if (isNew)
+            var device = AddOrAttach(item.Device, path, item.Type == NativeMethods.RimTypeKeyboard, out _, out var stateChanged);
+            if (stateChanged)
             {
                 added.Add(device);
             }
@@ -830,21 +897,29 @@ public sealed class RawInputMonitor : IInputMonitor
 
     private void ProcessKeyInfos(RawInputDeviceInfo device, IReadOnlyList<RawInputKeyEvent> keyInfos)
     {
+        List<RawInputKeyEvent>? accepted = null;
         lock (_sync)
         {
-            if (!_keyStates.TryGetValue(device.StrongName, out var states))
-            {
-                states = new Dictionary<InputKey, bool>();
-                _keyStates[device.StrongName] = states;
-            }
-
             foreach (var keyInfo in keyInfos)
             {
-                states[keyInfo.Key] = keyInfo.IsDown;
+                if (_stateTracker.TryAccept(device.StrongName, keyInfo))
+                {
+                    accepted ??= new List<RawInputKeyEvent>(keyInfos.Count);
+                    accepted.Add(keyInfo);
+                }
+                else
+                {
+                    Interlocked.Increment(ref _duplicateEventsFiltered);
+                }
             }
         }
 
-        foreach (var keyInfo in keyInfos)
+        if (accepted is null)
+        {
+            return;
+        }
+
+        foreach (var keyInfo in accepted)
         {
             RaiseInputActivity(device, keyInfo.Key, keyInfo.IsDown, keyInfo.Timestamp);
             if (keyInfo.IsDown && keyInfo.AutoRelease)
@@ -884,12 +959,15 @@ public sealed class RawInputMonitor : IInputMonitor
     {
         var timerKey = (device.StrongName, key);
         var cts = new CancellationTokenSource();
+        int generation;
 
         lock (_sync)
         {
+            generation = _generation;
             if (_releaseTimers.TryGetValue(timerKey, out var previous))
             {
                 previous.Cancel();
+                previous.Dispose();
             }
 
             _releaseTimers[timerKey] = cts;
@@ -911,20 +989,25 @@ public sealed class RawInputMonitor : IInputMonitor
                 return;
             }
 
-            bool wasDown;
+            bool wasDown = false;
             lock (_sync)
             {
-                if (!device.IsAttached
-                    || !_keyStates.TryGetValue(device.StrongName, out var states)
-                    || !states.TryGetValue(key, out wasDown)
-                    || !wasDown)
+                if (_releaseTimers.TryGetValue(timerKey, out var current) && ReferenceEquals(current, cts))
                 {
-                    wasDown = false;
+                    _releaseTimers.Remove(timerKey);
                 }
-                else
+
+                if (generation != _generation || !device.IsAttached || !_stateTracker.IsDown(device.StrongName, key))
                 {
-                    states[key] = false;
+                    return;
                 }
+
+                // Auto-release is deliberately forwarded without duplicate filtering; drive
+                // the tracker's state directly so the next real press is seen as a transition.
+                _stateTracker.TryAccept(
+                    device.StrongName,
+                    new RawInputKeyEvent(key, IsDown: false, AutoRelease: false, Timestamp: Stopwatch.GetTimestamp()));
+                wasDown = true;
             }
 
             if (wasDown)
@@ -941,6 +1024,7 @@ public sealed class RawInputMonitor : IInputMonitor
             foreach (var timer in _releaseTimers.Values)
             {
                 timer.Cancel();
+                timer.Dispose();
             }
 
             _releaseTimers.Clear();
@@ -952,8 +1036,10 @@ public sealed class RawInputMonitor : IInputMonitor
         var keys = _releaseTimers.Keys.Where(k => k.Device == strongName).ToList();
         foreach (var key in keys)
         {
-            _releaseTimers[key].Cancel();
+            var timer = _releaseTimers[key];
             _releaseTimers.Remove(key);
+            timer.Cancel();
+            timer.Dispose();
         }
     }
 

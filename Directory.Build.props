@@ -7,8 +7,9 @@
     <WarningLevel>4</WarningLevel>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);1591</NoWarn>
-    <Product>Bread - Virtual controllers for Windows 11</Product>
+    <Version>2.0.0-pre</Version>
+    <Product>Bread - Virtual controllers for Windows 11 (pre-release)</Product>
     <Company>Bread</Company>
-    <Description>Bread - Virtual controllers for Windows 11</Description>
+    <Description>Bread - Virtual controllers for Windows 11 (pre-release)</Description>
   </PropertyGroup>
 </Project>

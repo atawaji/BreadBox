@@ -2,6 +2,8 @@ namespace Bread.Application;
 
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.Diagnostics;
+using Bread.Core.Analog;
 using Bread.Core.Common;
 using Bread.Core.Domain;
 using Bread.Core.Emulation;
@@ -37,6 +39,7 @@ public sealed class BreadHost : ObservableObject, IDisposable
     private readonly IKeyboardOutput? _keyboardOutput;
     private readonly MappingProfileStore _mappingProfileStore;
     private readonly MappingExecutor _mappingExecutor;
+    private readonly AnalogControlRuntime _analogRuntime;
     private readonly List<MappingProfile> _mappingProfiles;
     private readonly object _sync = new();
     private readonly object _mappingSync = new();
@@ -46,9 +49,11 @@ public sealed class BreadHost : ObservableObject, IDisposable
     private GameProfile? _activeGameProfile;
     private Preset? _activeProfilePreset;
     private ITimer? _profileTimer;
+    private ITimer? _analogTimer;
     private string? _lastPresetError;
     private string? _lastProfileError;
     private bool _disposed;
+    private long _lastAnalogTimestamp;
 
     public BreadHost(
         BreadHostOptions options,
@@ -137,6 +142,9 @@ public sealed class BreadHost : ObservableObject, IDisposable
 
         ActiveMappingProfile = activeMapping;
         _mappingExecutor = new MappingExecutor(ActiveMappingProfile);
+        _analogRuntime = new AnalogControlRuntime(
+            ActiveMappingProfile,
+            backendId: _xinputBus is HidMaestroBus ? "hidmaestro" : null);
 
         _inputManager = new InputManager(monitor, loggerFactory?.CreateLogger<InputManager>());
         InputManager = _inputManager;
@@ -158,6 +166,7 @@ public sealed class BreadHost : ObservableObject, IDisposable
         _inputManager.PropertyChanged += OnInputManagerPropertyChanged;
         _inputManager.EmergencyStop += OnEmergencyStop;
         _inputManager.InputActivity += OnInputActivity;
+        _monitor.MouseMovement += OnMouseMovement;
         InputStateStore.StateChanged += OnInputStateChanged;
         if (_gamepadSource is not null)
         {
@@ -241,6 +250,13 @@ public sealed class BreadHost : ObservableObject, IDisposable
 
     /// <summary>Gets the runtime executor that applies the active mapping profile.</summary>
     public MappingExecutor MappingExecutor => _mappingExecutor;
+
+    /// <summary>
+    /// Gets the single analogue pipeline for the mapped controller slot. It arbitrates
+    /// keyboard, mouse and scripted sources, applies software calibration and publishes
+    /// calibrated stick axes as one controller-output contributor.
+    /// </summary>
+    public AnalogControlRuntime AnalogRuntime => _analogRuntime;
 
     public IEmulationManager EmulationManager { get; }
 
@@ -738,6 +754,11 @@ public sealed class BreadHost : ObservableObject, IDisposable
             ApplyPresetsLocked();
         }
 
+        lock (_mappingSync)
+        {
+            _analogRuntime.SetGameKey(profile?.Name);
+        }
+
         OnPropertyChanged(nameof(ActiveGameProfile));
         OnPropertyChanged(nameof(LastProfileError));
         OnPropertyChanged(nameof(LastError));
@@ -798,15 +819,15 @@ public sealed class BreadHost : ObservableObject, IDisposable
     {
         ThrowIfDisposed();
         var slot = GetTestableSlot(slotNumber);
-        HidMaestroOutputTester.ApplyPattern(slot.Gamepad, pattern);
+        slot.Output.ApplyOutputTestPattern(pattern);
     }
 
-    /// <summary>Releases every button, trigger, stick and D-pad direction on the slot's gamepad.</summary>
+    /// <summary>Releases every button, trigger, stick and D-pad direction produced by the output test.</summary>
     public void ResetOutputTest(uint slotNumber)
     {
         ThrowIfDisposed();
         var slot = GetTestableSlot(slotNumber);
-        HidMaestroOutputTester.Reset(slot.Gamepad);
+        slot.Output.ResetOutputTest();
     }
 
     /// <summary>Captures a diagnostics snapshot for a diagnostics view.</summary>
@@ -839,10 +860,12 @@ public sealed class BreadHost : ObservableObject, IDisposable
 
         _disposed = true;
         DisposeProfileTimer();
+        DisposeAnalogTimer();
 
         _inputManager.PropertyChanged -= OnInputManagerPropertyChanged;
         _inputManager.EmergencyStop -= OnEmergencyStop;
         _inputManager.InputActivity -= OnInputActivity;
+        _monitor.MouseMovement -= OnMouseMovement;
         InputStateStore.StateChanged -= OnInputStateChanged;
         if (_gamepadSource is not null)
         {
@@ -876,7 +899,17 @@ public sealed class BreadHost : ObservableObject, IDisposable
         {
             lock (_mappingSync)
             {
-                _mappingExecutor.Reset(keyboardOutput: _keyboardOutput);
+                var slot = EmulationManager.Slots.FirstOrDefault();
+                if (slot is not null)
+                {
+                    _mappingExecutor.Reset(slot.Output, _keyboardOutput);
+                }
+                else
+                {
+                    _mappingExecutor.Reset(keyboardOutput: _keyboardOutput);
+                }
+
+                ResetAnalogLocked(slot);
             }
         }
         catch (Exception exception)
@@ -1127,14 +1160,26 @@ public sealed class BreadHost : ObservableObject, IDisposable
             // Apply mappings once immediately so inputs already held at start-up take effect
             // without waiting for the next physical input change.
             ApplyMappings(InputStateStore.CreateSnapshot());
+            EnsureAnalogTimer();
         }
         else
         {
+            DisposeAnalogTimer();
             try
             {
                 lock (_mappingSync)
                 {
-                    _mappingExecutor.Reset(keyboardOutput: _keyboardOutput);
+                    var slot = EmulationManager.Slots.FirstOrDefault();
+                    if (slot is not null)
+                    {
+                        _mappingExecutor.Reset(slot.Output, _keyboardOutput);
+                    }
+                    else
+                    {
+                        _mappingExecutor.Reset(keyboardOutput: _keyboardOutput);
+                    }
+
+                    ResetAnalogLocked(slot);
                 }
             }
             catch (Exception exception)
@@ -1160,6 +1205,59 @@ public sealed class BreadHost : ObservableObject, IDisposable
             (int)e.Key,
             semanticId: $"Key.{e.Key}");
         InputStateStore.UpdateKeyboard(physicalId, e.IsDown);
+    }
+
+    private void OnMouseMovement(object? sender, MouseMovementEventArgs e)
+    {
+        if (_disposed || !EmulationManager.IsEmulationStarted)
+        {
+            return;
+        }
+
+        try
+        {
+            lock (_mappingSync)
+            {
+                var slot = EmulationManager.Slots.FirstOrDefault();
+                if (slot is null)
+                {
+                    return;
+                }
+
+                if (slot.Mouse.DeviceID != 0 && !slot.Mouse.Match(e.InputDevice))
+                {
+                    return;
+                }
+
+                var eventTimestamp = e.TimestampTicks > 0
+                    ? e.TimestampTicks
+                    : _timeProvider.GetTimestamp();
+                var timestamp = Math.Max(eventTimestamp, _lastAnalogTimestamp);
+                _analogRuntime.ProcessMouseMovement(e.DeltaX, e.DeltaY, timestamp);
+                PublishAnalogLocked(slot, timestamp);
+            }
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogDebug(exception, "Processing mouse movement for analogue stick mapping failed");
+        }
+    }
+
+    private void PublishAnalogLocked(IEmulationSlot slot, long timestamp)
+    {
+        var frame = _analogRuntime.Update(timestamp);
+        _analogRuntime.Publish(slot.Output, frame);
+        _lastAnalogTimestamp = timestamp;
+    }
+
+    private void ResetAnalogLocked(IEmulationSlot? slot)
+    {
+        _analogRuntime.Reset();
+        _lastAnalogTimestamp = 0;
+        if (slot is not null)
+        {
+            _analogRuntime.Publish(slot.Output, _analogRuntime.LastFrame);
+        }
     }
 
     private void OnGamepadSnapshot(object? sender, GamepadInputSnapshotEventArgs e)
@@ -1195,8 +1293,22 @@ public sealed class BreadHost : ObservableObject, IDisposable
         {
             lock (_mappingSync)
             {
-                var gamepad = EmulationManager.Slots.FirstOrDefault()?.Gamepad;
-                _mappingExecutor.Apply(snapshot, gamepad, _keyboardOutput);
+                var slot = EmulationManager.Slots.FirstOrDefault();
+                if (slot is null)
+                {
+                    return;
+                }
+
+                var timestamp = Math.Max(
+                    snapshot.TimestampTicks > 0 ? snapshot.TimestampTicks : Stopwatch.GetTimestamp(),
+                    _lastAnalogTimestamp);
+                _mappingExecutor.Apply(
+                    snapshot,
+                    slot.Output,
+                    _keyboardOutput,
+                    _analogRuntime,
+                    (right, rawValue) => _analogRuntime.CalibrateTrigger(right, rawValue));
+                PublishAnalogLocked(slot, timestamp);
             }
         }
         catch (Exception exception)
@@ -1235,6 +1347,67 @@ public sealed class BreadHost : ObservableObject, IDisposable
     }
 
     private void OnMaskingRulesChanged(object? sender, EventArgs e) => RaiseStateChanged();
+
+    /// <summary>
+    /// Starts the host-owned analogue update loop while emulation runs. The engine and runtime
+    /// never create their own timers; this 8 ms tick advances center decay and scripted motion
+    /// and publishes calibrated frames through the slot output service.
+    /// </summary>
+    private void EnsureAnalogTimer()
+    {
+        lock (_mappingSync)
+        {
+            _analogTimer ??= _timeProvider.CreateTimer(
+                _ => TickAnalog(),
+                state: null,
+                dueTime: TimeSpan.FromMilliseconds(8),
+                period: TimeSpan.FromMilliseconds(8));
+        }
+    }
+
+    private void DisposeAnalogTimer()
+    {
+        ITimer? timer;
+        lock (_mappingSync)
+        {
+            timer = _analogTimer;
+            _analogTimer = null;
+        }
+
+        timer?.Dispose();
+    }
+
+    private void TickAnalog()
+    {
+        if (_disposed || !EmulationManager.IsEmulationStarted)
+        {
+            return;
+        }
+
+        try
+        {
+            lock (_mappingSync)
+            {
+                if (_disposed || !EmulationManager.IsEmulationStarted)
+                {
+                    return;
+                }
+
+                var slot = EmulationManager.Slots.FirstOrDefault();
+                if (slot is null)
+                {
+                    return;
+                }
+
+                var timestamp = Math.Max(_timeProvider.GetTimestamp(), _lastAnalogTimestamp);
+                PublishAnalogLocked(slot, timestamp);
+            }
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogDebug(exception, "Advancing the analogue runtime failed");
+        }
+    }
 
     private void EnsureProfileTimer()
     {

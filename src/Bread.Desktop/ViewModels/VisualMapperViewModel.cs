@@ -7,6 +7,13 @@ using Bread.Core.Domain;
 using Bread.Core.Input;
 using Bread.Desktop.Commands;
 
+/// <summary>Which stick axis a mapper click targets when a stick control is selected.</summary>
+public enum StickAxisTarget
+{
+    X,
+    Y,
+}
+
 /// <summary>
 /// View model for the visual keyboard/mapper workspace.
 /// Drives the real 3D keyboard and controller models side by side, exposes per-key and
@@ -33,6 +40,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
     private string _statusMessage = "Ready.";
     private bool _isDetecting;
     private string _detectPrompt = "Select a control to begin mapping.";
+    private StickAxisTarget _selectedStickAxis = StickAxisTarget.X;
 
     public VisualMapperViewModel(
         BreadHost host,
@@ -175,11 +183,39 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
 
             if (_selectedControl is not null)
             {
-                return $"Controller control: {_selectedControl.Label}";
+                return _selectedControl.Definition.ControlType == ControllerControlType.Stick
+                    ? $"Controller control: {_selectedControl.Label} ({GetSelectedAxisLabel(_selectedControl.Definition)})"
+                    : $"Controller control: {_selectedControl.Label}";
             }
 
-            return "Nothing selected — click a key or controller control to inspect it.";
+            return "Nothing selected - click a key or controller control to inspect it.";
         }
+    }
+
+    /// <summary>
+    /// Chooses which axis of a stick control a keyboard-to-gamepad mapping targets.
+    /// Applies to subsequent stick target selections; existing mappings are not rewritten.
+    /// </summary>
+    public StickAxisTarget SelectedStickAxis
+    {
+        get => _selectedStickAxis;
+        set
+        {
+            if (SetProperty(ref _selectedStickAxis, value))
+            {
+                OnPropertyChanged(nameof(SelectedStickAxisIndex));
+                OnPropertyChanged(nameof(SelectionSummary));
+                UpdateMappingHighlights();
+                StatusMessage = $"Stick target axis: {(value == StickAxisTarget.Y ? "Y" : "X")}";
+            }
+        }
+    }
+
+    /// <summary>Two-way index adapter for the mapper axis selector (0 = X, 1 = Y).</summary>
+    public int SelectedStickAxisIndex
+    {
+        get => _selectedStickAxis == StickAxisTarget.Y ? 1 : 0;
+        set => SelectedStickAxis = value == 1 ? StickAxisTarget.Y : StickAxisTarget.X;
     }
 
     // Editor state
@@ -353,15 +389,26 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
 
             SelectedKey = null;
             SelectedControl = controlState;
+            var isStick = controlState.Definition.ControlType == ControllerControlType.Stick;
+            var axisControl = ResolveSelectedAxis(controlState.Definition);
+            var targetControlId = isStick && axisControl is not null
+                ? ComputeControlCode(axisControl.ControlId)
+                : ComputeControlCode(controlId);
+            var targetLabel = isStick && axisControl is not null
+                ? axisControl.DisplayLabel
+                : controlState.Label;
+            var targetSemanticId = isStick && axisControl is not null
+                ? axisControl.SemanticId
+                : controlState.SemanticId;
             var targetPhysicalId = controlState.Definition.ToButtonInputId(
                 "controller",
-                unchecked((int)ComputeControlCode(controlId)));
+                unchecked((int)targetControlId));
             var targetAction = new TargetAction(
                 GetTargetActionType(controlState.Definition),
-                ComputeControlCode(controlId),
-                controlState.Label)
+                targetControlId,
+                targetLabel)
             {
-                SemanticId = controlState.SemanticId,
+                SemanticId = targetSemanticId,
             };
             var result = _editor.SelectTarget(targetPhysicalId, targetAction);
             if (result.IsValid)
@@ -426,6 +473,20 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
             _ => TargetActionType.VirtualGamepadButton,
         };
 
+    private ControllerControl? ResolveSelectedAxis(ControllerVisualControlDefinition definition) =>
+        definition.GetAxisControl(_selectedStickAxis == StickAxisTarget.Y);
+
+    private string GetSelectedAxisLabel(ControllerVisualControlDefinition definition)
+    {
+        var axis = ResolveSelectedAxis(definition);
+        return axis?.SemanticId switch
+        {
+            "Pad.LeftStickX" or "Pad.RightStickX" => "X axis",
+            "Pad.LeftStickY" or "Pad.RightStickY" => "Y axis",
+            _ => "X axis",
+        };
+    }
+
     private void FinishMapping(string message)
     {
         _editor.Cancel();
@@ -486,11 +547,25 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         else if (_selectedControl is { } controlState)
         {
             label = controlState.Label;
-            var controlCode = ComputeControlCode(controlState.ControlId);
+            var selectedAxis = ResolveSelectedAxis(controlState.Definition);
+            var targetCode = selectedAxis is not null
+                ? ComputeControlCode(selectedAxis.ControlId)
+                : ComputeControlCode(controlState.ControlId);
+            var targetSemantic = selectedAxis?.SemanticId ?? controlState.SemanticId;
+            var sourceSemantics = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                controlState.SemanticId,
+            };
+            foreach (var axisSemantic in controlState.Definition.GetOwnedTargetSemanticIds())
+            {
+                sourceSemantics.Add(axisSemantic);
+            }
+
             toRemove = _profile.Mappings.FirstOrDefault(mapping =>
-                string.Equals(mapping.SourceInputId.SemanticId, controlState.SemanticId, StringComparison.OrdinalIgnoreCase)
-                || mapping.TargetAction.ControlId == controlCode
-                || string.Equals(mapping.TargetAction.SemanticId, controlState.SemanticId, StringComparison.OrdinalIgnoreCase));
+                (!string.IsNullOrEmpty(mapping.SourceInputId.SemanticId)
+                    && sourceSemantics.Contains(mapping.SourceInputId.SemanticId))
+                || mapping.TargetAction.ControlId == targetCode
+                || string.Equals(mapping.TargetAction.SemanticId, targetSemantic, StringComparison.OrdinalIgnoreCase));
         }
 
         if (toRemove is null)
@@ -762,7 +837,9 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         if (!string.IsNullOrEmpty(source.SemanticId))
         {
             var bySemantic = _controlStates.FirstOrDefault(state =>
-                string.Equals(state.SemanticId, source.SemanticId, StringComparison.OrdinalIgnoreCase));
+                string.Equals(state.SemanticId, source.SemanticId, StringComparison.OrdinalIgnoreCase)
+                || state.Definition.GetOwnedTargetSemanticIds()
+                    .Any(id => string.Equals(id, source.SemanticId, StringComparison.OrdinalIgnoreCase)));
             if (bySemantic is not null)
             {
                 return bySemantic;
@@ -770,39 +847,79 @@ public sealed class VisualMapperViewModel : ObservableObject, IDisposable
         }
 
         var code = unchecked((uint)source.NativeCode);
-        return _controlStates.FirstOrDefault(state => ComputeControlCode(state.ControlId) == code);
+        return _controlStates.FirstOrDefault(state =>
+            ComputeControlCode(state.ControlId) == code
+            || state.Definition.GetOwnedAxisControlIds()
+                .Any(id => ComputeControlCode(id) == code));
     }
 
     private VisualControlState? FindControlForTarget(TargetAction targetAction)
     {
-        var byCode = _controlStates.FirstOrDefault(state =>
-            ComputeControlCode(state.ControlId) == targetAction.ControlId);
-        if (byCode is not null)
+        foreach (var state in _controlStates)
         {
-            return byCode;
+            if (ComputeControlCode(state.ControlId) == targetAction.ControlId
+                || state.Definition.GetOwnedAxisControlIds()
+                    .Any(id => ComputeControlCode(id) == targetAction.ControlId))
+            {
+                return state;
+            }
+
+            if (!string.IsNullOrEmpty(targetAction.SemanticId)
+                && (string.Equals(state.SemanticId, targetAction.SemanticId, StringComparison.OrdinalIgnoreCase)
+                    || state.Definition.GetOwnedTargetSemanticIds()
+                        .Any(id => string.Equals(id, targetAction.SemanticId, StringComparison.OrdinalIgnoreCase))))
+            {
+                return state;
+            }
         }
 
         // The stored target code belongs to the controller layout that was active when the
         // mapping was created. Resolve its semantic id across every registered layout so the
         // highlight follows the same physical control on a different visual layout.
-        var semanticId = _layoutRegistry.ControllerLayouts
-            .SelectMany(layout => layout.Controls)
-            .FirstOrDefault(control => ComputeControlCode(control.ControlId) == targetAction.ControlId)
-            ?.SemanticId;
+        var semanticId = ResolveSemanticFromRegisteredLayouts(targetAction);
         if (!string.IsNullOrEmpty(semanticId))
         {
             var bySemantic = _controlStates.FirstOrDefault(state =>
-                string.Equals(state.SemanticId, semanticId, StringComparison.OrdinalIgnoreCase));
+                string.Equals(state.SemanticId, semanticId, StringComparison.OrdinalIgnoreCase)
+                || state.Definition.GetOwnedTargetSemanticIds()
+                    .Any(id => string.Equals(id, semanticId, StringComparison.OrdinalIgnoreCase)));
             if (bySemantic is not null)
             {
                 return bySemantic;
             }
         }
 
-        return targetAction.Label is { Length: > 0 } label
-            ? _controlStates.FirstOrDefault(state =>
-                string.Equals(state.Label, label, StringComparison.OrdinalIgnoreCase))
-            : null;
+        if (targetAction.Label is { Length: > 0 } label)
+        {
+            return _controlStates.FirstOrDefault(state =>
+                string.Equals(state.Label, label, StringComparison.OrdinalIgnoreCase)
+                || state.Definition.GetAxisControl(false)?.DisplayLabel.Equals(label, StringComparison.OrdinalIgnoreCase) == true
+                || state.Definition.GetAxisControl(true)?.DisplayLabel.Equals(label, StringComparison.OrdinalIgnoreCase) == true);
+        }
+
+        return null;
+    }
+
+    private string? ResolveSemanticFromRegisteredLayouts(TargetAction targetAction)
+    {
+        foreach (var control in _layoutRegistry.ControllerLayouts.SelectMany(layout => layout.Controls))
+        {
+            if (ComputeControlCode(control.ControlId) == targetAction.ControlId
+                || control.GetOwnedAxisControlIds()
+                    .Any(id => ComputeControlCode(id) == targetAction.ControlId))
+            {
+                return control.SemanticId;
+            }
+
+            if (!string.IsNullOrEmpty(targetAction.SemanticId)
+                && control.GetOwnedTargetSemanticIds()
+                    .Any(id => string.Equals(id, targetAction.SemanticId, StringComparison.OrdinalIgnoreCase)))
+            {
+                return control.SemanticId;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>

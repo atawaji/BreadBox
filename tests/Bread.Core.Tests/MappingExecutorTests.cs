@@ -228,4 +228,163 @@ public class MappingExecutorTests
         Assert.Equal(444u, replaced.TargetAction.ControlId);
         Assert.Equal("Pad.FaceEast", replaced.TargetAction.SemanticId);
     }
+
+    [Fact]
+    public void Apply_AnalogSourceToStickAxis_ResolvesByPriorityThenMagnitudeThenMappingId()
+    {
+        const uint AxisX = (uint)XboxAxis.X;
+        var profile = new MappingProfile("axes", "Axes", AnsiKeyboardLayout.LayoutId, XboxControllerLayout.LayoutId);
+        profile.AddOrUpdate(new InputMapping(
+            "left-to-x",
+            ControllerSource("Pad.LeftStickX", InputKind.Axis),
+            new TargetAction(TargetActionType.VirtualGamepadAxis, AxisX, "Left Stick X")
+            {
+                SemanticId = "Pad.LeftStickX",
+            },
+            MappingDirection.KeyboardToGamepad,
+            priority: 10));
+        profile.AddOrUpdate(new InputMapping(
+            "right-to-x",
+            ControllerSource("Pad.RightStickX", InputKind.Axis),
+            new TargetAction(TargetActionType.VirtualGamepadAxis, AxisX, "Left Stick X")
+            {
+                SemanticId = "Pad.LeftStickX",
+            },
+            MappingDirection.KeyboardToGamepad,
+            priority: 10));
+
+        var executor = new MappingExecutor(profile);
+        var gamepad = new FakeVirtualGamepad(0);
+        var left = GamepadValue("Pad.LeftStickX", pressed: true, analog: 0.5, kind: InputKind.Axis);
+        var right = GamepadValue("Pad.RightStickX", pressed: true, analog: 0.25, kind: InputKind.Axis);
+
+        // Equal priority: the larger absolute value wins.
+        var result = executor.Apply(Snapshot(left, right), gamepad);
+        Assert.Equal((short)16384, result.Axes[AxisX]);
+        Assert.Equal((short)16384, gamepad.GetAxisState(AxisX));
+        Assert.Contains("left-to-x", result.ActivatedMappingIds);
+        Assert.Contains("right-to-x", result.ActivatedMappingIds);
+
+        // Higher priority wins even with a smaller value.
+        profile.Find("right-to-x")!.Priority = 20;
+        gamepad = new FakeVirtualGamepad(0);
+        result = executor.Apply(Snapshot(left, right), gamepad);
+        Assert.Equal((short)8192, result.Axes[AxisX]);
+        Assert.Equal((short)8192, gamepad.GetAxisState(AxisX));
+
+        // Equal priority and magnitude: ordinal mapping id breaks the tie.
+        profile.Find("left-to-x")!.Priority = 20;
+        var opposite = GamepadValue("Pad.RightStickX", pressed: true, analog: -0.5, kind: InputKind.Axis);
+        gamepad = new FakeVirtualGamepad(0);
+        result = executor.Apply(Snapshot(left, opposite), gamepad);
+        Assert.Equal((short)16384, result.Axes[AxisX]);
+        Assert.Equal((short)16384, gamepad.GetAxisState(AxisX));
+
+        // Releasing both analog sources recentres the axis.
+        result = executor.Apply(
+            Snapshot(
+                GamepadValue("Pad.LeftStickX", pressed: false, analog: 0, kind: InputKind.Axis),
+                GamepadValue("Pad.RightStickX", pressed: false, analog: 0, kind: InputKind.Axis)),
+            gamepad);
+        Assert.DoesNotContain(AxisX, result.Axes.Keys);
+        Assert.Equal((short)XboxAxisPosition.Center, gamepad.GetAxisState(AxisX));
+    }
+
+    [Fact]
+    public void Apply_TriggerConflictsUsePriorityBeforeMagnitude()
+    {
+        const uint TriggerLeft = (uint)XboxTrigger.Left;
+        var profile = new MappingProfile("triggers", "Triggers", AnsiKeyboardLayout.LayoutId, XboxControllerLayout.LayoutId);
+        profile.AddOrUpdate(new InputMapping(
+            "key-trigger",
+            new PhysicalInputId("keyboard", InputKind.Key, (int)InputKey.E, "Key.E"),
+            new TargetAction(TargetActionType.VirtualGamepadTrigger, TriggerLeft, "LT")
+            {
+                SemanticId = "Pad.LeftTrigger",
+            },
+            MappingDirection.KeyboardToGamepad,
+            priority: 10));
+        profile.AddOrUpdate(new InputMapping(
+            "analog-trigger",
+            ControllerSource("Pad.LeftTrigger", InputKind.Trigger),
+            new TargetAction(TargetActionType.VirtualGamepadTrigger, TriggerLeft, "LT")
+            {
+                SemanticId = "Pad.LeftTrigger",
+            },
+            MappingDirection.KeyboardToGamepad,
+            priority: 20));
+
+        var executor = new MappingExecutor(profile);
+        var gamepad = new FakeVirtualGamepad(0);
+
+        var result = executor.Apply(
+            Snapshot(
+                KeyboardValue(InputKey.E),
+                GamepadValue("Pad.LeftTrigger", pressed: true, analog: 0.2, kind: InputKind.Trigger)),
+            gamepad);
+        Assert.Equal((byte)51, result.Triggers[TriggerLeft]);
+        Assert.Equal((byte)51, gamepad.GetTriggerState(TriggerLeft));
+
+        profile.Find("analog-trigger")!.Priority = 5;
+        gamepad = new FakeVirtualGamepad(0);
+        result = executor.Apply(
+            Snapshot(
+                KeyboardValue(InputKey.E),
+                GamepadValue("Pad.LeftTrigger", pressed: true, analog: 0.2, kind: InputKind.Trigger)),
+            gamepad);
+        Assert.Equal(byte.MaxValue, result.Triggers[TriggerLeft]);
+        Assert.Equal(byte.MaxValue, gamepad.GetTriggerState(TriggerLeft));
+    }
+
+    [Fact]
+    public void Apply_RecordsMonotonicActivationTimestampAndResetClearsAxes()
+    {
+        const uint AxisX = (uint)XboxAxis.X;
+        var profile = new MappingProfile("timestamps", "Timestamps", AnsiKeyboardLayout.LayoutId, XboxControllerLayout.LayoutId);
+        profile.AddOrUpdate(new InputMapping(
+            "stick",
+            ControllerSource("Pad.LeftStickX", InputKind.Axis),
+            new TargetAction(TargetActionType.VirtualGamepadAxis, AxisX, "Left Stick X")
+            {
+                SemanticId = "Pad.LeftStickX",
+            },
+            MappingDirection.KeyboardToGamepad));
+        profile.AddOrUpdate(NewMapping(
+            "idle",
+            31,
+            new TargetAction(TargetActionType.VirtualGamepadButton, 4096u, "A") { SemanticId = "Pad.FaceSouth" }));
+
+        var snapshot = new InputSnapshot(
+            new Dictionary<PhysicalInputId, InputValue>(),
+            new Dictionary<PhysicalInputId, InputValue>
+            {
+                [ControllerSource("Pad.LeftStickX", InputKind.Axis)] =
+                    GamepadValue("Pad.LeftStickX", pressed: true, analog: 0.5, kind: InputKind.Axis),
+            },
+            timestampTicks: 4242);
+        var executor = new MappingExecutor(profile);
+        var gamepad = new FakeVirtualGamepad(0);
+
+        executor.Apply(snapshot, gamepad);
+
+        Assert.Equal(4242, profile.Find("stick")!.LastActivatedAt);
+        Assert.Equal(0, profile.Find("idle")!.LastActivatedAt);
+        Assert.Equal((short)16384, gamepad.GetAxisState(AxisX));
+
+        executor.Reset(gamepad);
+        Assert.Equal((short)XboxAxisPosition.Center, gamepad.GetAxisState(AxisX));
+    }
+
+    private static InputMapping NewMapping(
+        string id,
+        int sourceCode,
+        TargetAction target,
+        MappingDirection direction = MappingDirection.KeyboardToGamepad,
+        int priority = 0)
+    {
+        PhysicalInputId source = direction == MappingDirection.KeyboardToGamepad
+            ? new PhysicalInputId("keyboard", InputKind.Key, sourceCode, $"Key.{(InputKey)sourceCode}")
+            : ControllerSource("Pad.FaceEast");
+        return new InputMapping(id, source, target, direction, enabled: true, priority: priority);
+    }
 }
