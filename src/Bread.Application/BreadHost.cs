@@ -57,6 +57,9 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
     private InputSnapshot? _lastMappingSnapshot;
     private int _lastAppliedMacroOverlayVersion;
     private readonly Dictionary<uint, string> _slotMappingProfiles = new();
+    private readonly Dictionary<(uint Slot, string DeviceKey), DeviceLayerExecutor> _deviceLayerExecutors = new();
+    private DeviceAssignmentSet _deviceAssignments = new();
+    private DeviceAssignmentSet _deviceRoutingSnapshot = new();
     private const double TimelineAnalogEpsilon = 0.002;
     private string _timelineLastActivatedSignature = string.Empty;
     private readonly HashSet<uint> _timelineLastControllerButtons = new();
@@ -187,6 +190,10 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         _mappingProfiles = mappingDocument.Profiles.ToList();
         _mappingGroups = mappingDocument.MappingGroups.ToList();
         _analogConfigs = mappingDocument.AnalogConfigs.ToList();
+        _deviceAssignments = new DeviceAssignmentSet(
+            mappingDocument.DeviceAssignments,
+            mappingDocument.DeviceGroups,
+            mappingDocument.DeviceAssignmentConfigurations);
         foreach (var pair in mappingDocument.SlotProfiles)
         {
             if (_mappingProfiles.Any(profile =>
@@ -246,7 +253,12 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             EmulationManager,
             loggerFactory?.CreateLogger<Splitter>(),
             options.SplitterOptions,
-            _timeProvider);
+            _timeProvider)
+        {
+            SlotDeviceMatcher = IsDeviceRoutedToSlot,
+            SlotDeviceKeyResolver = ResolveAssignmentKey,
+            AssignedDeviceProvider = GetRoutedAssignedDevices,
+        };
 
         _inputManager.PropertyChanged += OnInputManagerPropertyChanged;
         _inputManager.EmergencyStop += OnEmergencyStop;
@@ -294,6 +306,10 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             _selectedSlot = firstSlot.SlotNumber;
         }
 
+        _deviceAssignments.PruneSlots(EmulationManager.Slots.Select(slot => slot.SlotNumber));
+        _deviceRoutingSnapshot = _deviceAssignments.Clone();
+        Splitter.RefreshAssignedDevices();
+
         RefreshActiveRuntimeProfileLocked(_mappingExecutor.Profile, slot: null, forceCompositionRefresh: true);
 
         ReloadProfilesCore();
@@ -311,6 +327,9 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
 
     /// <summary>Raised when the persisted presets file could not be parsed.</summary>
     public event EventHandler<PresetLoadFailedEventArgs>? PresetLoadFailed;
+
+    /// <summary>Raised after persisted multi-device assignments, groups or configurations change.</summary>
+    public event EventHandler? DeviceAssignmentsChanged;
 
     /// <summary>Raised after the persisted trajectory library was saved or changed.</summary>
     public event EventHandler? TrajectoriesChanged;
@@ -802,6 +821,506 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         return true;
     }
 
+    /// <summary>Gets clones of the per-slot physical device assignments.</summary>
+    public IReadOnlyList<SlotDeviceAssignment> DeviceAssignments
+    {
+        get
+        {
+            lock (_mappingSync)
+            {
+                return _deviceAssignments.Slots.Select(slot => slot.Clone()).ToList();
+            }
+        }
+    }
+
+    /// <summary>Gets clones of the saved reusable device groups.</summary>
+    public IReadOnlyList<DeviceGroup> DeviceGroups
+    {
+        get
+        {
+            lock (_mappingSync)
+            {
+                return _deviceAssignments.Groups.Select(group => group.Clone()).ToList();
+            }
+        }
+    }
+
+    /// <summary>Gets clones of the saved reusable assignment configurations.</summary>
+    public IReadOnlyList<DeviceAssignmentConfiguration> DeviceAssignmentConfigurations
+    {
+        get
+        {
+            lock (_mappingSync)
+            {
+                return _deviceAssignments.Configurations.Select(configuration => configuration.Clone()).ToList();
+            }
+        }
+    }
+
+    /// <summary>Gets clones of the device bindings directly assigned to one slot.</summary>
+    public IReadOnlyList<DeviceAssignment> GetDeviceAssignmentsForSlot(uint slotNumber)
+    {
+        lock (_mappingSync)
+        {
+            return _deviceAssignments.GetSlotDevices(slotNumber).Select(device => device.Clone()).ToList();
+        }
+    }
+
+    /// <summary>Gets a detached copy of the complete multi-device assignment model.</summary>
+    public DeviceAssignmentSet CloneDeviceAssignments()
+    {
+        lock (_mappingSync)
+        {
+            return _deviceAssignments.Clone();
+        }
+    }
+
+    /// <summary>Assigns a connected physical device to a slot using the explicit sharing rules.</summary>
+    public DeviceAssignmentResult AssignDeviceToSlot(
+        uint slotNumber,
+        InputDevice device,
+        bool shared = false,
+        string? layerProfileId = null)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(device);
+        var name = string.IsNullOrWhiteSpace(device.FriendlyName) ? device.StrongName : device.FriendlyName;
+        return AssignDeviceToSlot(
+            slotNumber,
+            DeviceAssignmentIdentity.GetKind(device),
+            DeviceAssignmentIdentity.GetDeviceKey(device),
+            name,
+            shared,
+            layerProfileId);
+    }
+
+    /// <summary>Assigns a device by stable key to a slot using the explicit sharing rules.</summary>
+    public DeviceAssignmentResult AssignDeviceToSlot(
+        uint slotNumber,
+        InputDeviceKind kind,
+        string deviceKey,
+        string deviceName,
+        bool shared = false,
+        string? layerProfileId = null)
+    {
+        ThrowIfDisposed();
+        return MutateDeviceAssignments(candidate =>
+        {
+            var result = candidate.Assign(slotNumber, kind, deviceKey, deviceName, shared, null);
+            if (!result.Success)
+            {
+                return result;
+            }
+
+            if (!string.IsNullOrWhiteSpace(layerProfileId))
+            {
+                return candidate.SetLayer(slotNumber, deviceKey.Trim(), layerProfileId);
+            }
+
+            return DeviceAssignmentResult.Ok;
+        });
+    }
+
+    /// <summary>Removes one device binding from a slot.</summary>
+    public DeviceAssignmentResult RemoveDeviceFromSlot(uint slotNumber, string deviceKey)
+    {
+        ThrowIfDisposed();
+        return MutateDeviceAssignments(candidate => candidate.Remove(slotNumber, deviceKey));
+    }
+
+    /// <summary>Enables or disables one device binding without changing slot presets.</summary>
+    public DeviceAssignmentResult SetDeviceAssignmentEnabled(uint slotNumber, string deviceKey, bool enabled)
+    {
+        ThrowIfDisposed();
+        return MutateDeviceAssignments(candidate => candidate.SetEnabled(slotNumber, deviceKey, enabled));
+    }
+
+    /// <summary>Marks a binding shareable, or refuses while another slot still uses it.</summary>
+    public DeviceAssignmentResult SetDeviceAssignmentShared(uint slotNumber, string deviceKey, bool shared)
+    {
+        ThrowIfDisposed();
+        return MutateDeviceAssignments(candidate => candidate.SetShared(slotNumber, deviceKey, shared));
+    }
+
+    /// <summary>Sets or clears the device-specific mapping layer for a binding.</summary>
+    public DeviceAssignmentResult SetDeviceAssignmentLayer(uint slotNumber, string deviceKey, string? mappingProfileId)
+    {
+        ThrowIfDisposed();
+        return MutateDeviceAssignments(candidate => candidate.SetLayer(slotNumber, deviceKey, mappingProfileId));
+    }
+
+    /// <summary>Adds or replaces a reusable device group.</summary>
+    public DeviceAssignmentResult AddOrUpdateDeviceGroup(
+        string id,
+        string name,
+        IEnumerable<DeviceAssignment> devices)
+    {
+        ThrowIfDisposed();
+        return MutateDeviceAssignments(candidate => candidate.AddOrUpdateGroup(id, name, devices));
+    }
+
+    /// <summary>Removes a reusable device group by id.</summary>
+    public DeviceAssignmentResult RemoveDeviceGroup(string groupId)
+    {
+        ThrowIfDisposed();
+        return MutateDeviceAssignments(candidate => candidate.RemoveGroup(groupId));
+    }
+
+    /// <summary>Assigns every device in a saved group to a slot atomically.</summary>
+    public DeviceAssignmentResult AssignDeviceGroup(string groupId, uint slotNumber)
+    {
+        ThrowIfDisposed();
+        return MutateDeviceAssignments(candidate => candidate.AssignGroup(groupId, slotNumber));
+    }
+
+    /// <summary>Captures the current bindings of the given slots as a reusable configuration.</summary>
+    public DeviceAssignmentResult SaveDeviceAssignmentConfiguration(
+        string id,
+        string name,
+        IEnumerable<uint> slots)
+    {
+        ThrowIfDisposed();
+        return MutateDeviceAssignments(candidate => candidate.SaveConfiguration(id, name, slots));
+    }
+
+    /// <summary>Removes a reusable assignment configuration by id.</summary>
+    public DeviceAssignmentResult RemoveDeviceAssignmentConfiguration(string configurationId)
+    {
+        ThrowIfDisposed();
+        return MutateDeviceAssignments(candidate => candidate.RemoveConfiguration(configurationId));
+    }
+
+    /// <summary>Atomically applies a saved assignment configuration after validating sharing.</summary>
+    public DeviceAssignmentResult ApplyDeviceAssignmentConfiguration(string configurationId)
+    {
+        ThrowIfDisposed();
+        return MutateDeviceAssignments(candidate => candidate.ApplyConfiguration(configurationId));
+    }
+
+    private DeviceAssignmentResult MutateDeviceAssignments(Func<DeviceAssignmentSet, DeviceAssignmentResult> mutation)
+    {
+        DeviceAssignmentResult result;
+        lock (_mappingSync)
+        {
+            var candidate = _deviceAssignments.Clone();
+            result = mutation(candidate);
+            if (!result.Success)
+            {
+                return result;
+            }
+
+            var layerError = ValidateAssignmentLayersLocked(candidate);
+            if (layerError is not null)
+            {
+                return DeviceAssignmentResult.Fail(layerError);
+            }
+
+            if (ValidateSharingCandidate(candidate) is { } sharingError)
+            {
+                return DeviceAssignmentResult.Fail(sharingError);
+            }
+
+            _deviceAssignments.Replace(candidate);
+            _deviceRoutingSnapshot = candidate.Clone();
+            ResetAllDeviceLayerExecutorsLocked();
+            try
+            {
+                _mappingProfileStore.SaveDocument(CreateMappingDocumentLocked());
+            }
+            catch (Exception exception)
+            {
+                _logger?.LogWarning(exception, "Persisting device assignments failed");
+                return DeviceAssignmentResult.Fail($"Device assignments could not be saved: {exception.Message}");
+            }
+
+            Splitter.RefreshAssignedDevices();
+        }
+
+        if (EmulationManager.IsEmulationStarted)
+        {
+            ApplyMappings(InputStateStore.CreateSnapshot());
+        }
+
+        DeviceAssignmentsChanged?.Invoke(this, EventArgs.Empty);
+        OnPropertyChanged(nameof(DeviceAssignments));
+        OnPropertyChanged(nameof(DeviceGroups));
+        OnPropertyChanged(nameof(DeviceAssignmentConfigurations));
+        RaiseStateChanged();
+        return result;
+    }
+
+    private string? ValidateAssignmentLayersLocked(DeviceAssignmentSet set)
+    {
+        foreach (var binding in set.Slots.SelectMany(slot => slot.Devices))
+        {
+            if (ValidateLayerProfileLocked(binding) is { } error)
+            {
+                return error;
+            }
+        }
+
+        foreach (var group in set.Groups)
+        {
+            foreach (var binding in group.Devices)
+            {
+                if (ValidateLayerProfileLocked(binding) is { } error)
+                {
+                    return $"Device group '{group.Name}': {error}";
+                }
+            }
+        }
+
+        foreach (var configuration in set.Configurations)
+        {
+            foreach (var binding in configuration.Slots.SelectMany(slot => slot.Devices))
+            {
+                if (ValidateLayerProfileLocked(binding) is { } error)
+                {
+                    return $"Assignment configuration '{configuration.Name}': {error}";
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private string? ValidateLayerProfileLocked(DeviceAssignment binding)
+    {
+        if (string.IsNullOrWhiteSpace(binding.MappingProfileId))
+        {
+            return null;
+        }
+
+        return _mappingProfiles.Any(profile =>
+            string.Equals(profile.ProfileId, binding.MappingProfileId, StringComparison.OrdinalIgnoreCase))
+            ? null
+            : $"Device layer mapping profile '{binding.MappingProfileId}' was not found.";
+    }
+
+    private static string? ValidateSharingCandidate(DeviceAssignmentSet candidate)
+    {
+        foreach (var group in candidate.Slots.SelectMany(slot => slot.Devices)
+                     .GroupBy(device => device.DeviceKey, StringComparer.OrdinalIgnoreCase))
+        {
+            if (group.Count() > 1 && group.Any(device => !device.Shared))
+            {
+                return $"Device '{group.First().DeviceName}' is assigned to multiple slots but is not marked shared.";
+            }
+        }
+
+        return null;
+    }
+
+    private void ResetDeviceLayerExecutorsForSlotLocked(uint slotNumber)
+    {
+        foreach (var pair in _deviceLayerExecutors.Where(pair => pair.Key.Slot == slotNumber).ToList())
+        {
+            var slot = FindSlot(slotNumber);
+            if (slot is not null)
+            {
+                pair.Value.Executor.Reset(slot.Output, _keyboardOutput, DeviceLayerContributor(pair.Key.DeviceKey));
+            }
+
+            _deviceLayerExecutors.Remove(pair.Key);
+        }
+    }
+
+    private void ResetAllDeviceLayerExecutorsLocked()
+    {
+        foreach (var pair in _deviceLayerExecutors.ToList())
+        {
+            var slot = FindSlot(pair.Key.Slot);
+            if (slot is not null)
+            {
+                pair.Value.Executor.Reset(
+                    slot.Output,
+                    _keyboardOutput,
+                    $"{ControllerOutputService.VisualProfileContributor}:{pair.Key.DeviceKey}");
+                slot.Output.ReleaseContributors(
+                    $"{ControllerOutputService.VisualProfileContributor}:{pair.Key.DeviceKey}");
+            }
+        }
+
+        _deviceLayerExecutors.Clear();
+    }
+
+    private bool IsDeviceRoutedToSlot(IEmulationSlot slot, InputDevice device)
+    {
+        var snapshot = Volatile.Read(ref _deviceRoutingSnapshot);
+        var key = DeviceAssignmentIdentity.GetDeviceKey(device);
+        var binding = snapshot.Find(slot.SlotNumber, key);
+        if (binding is not null)
+        {
+            return binding.Enabled;
+        }
+
+        return (slot.Keyboard is not null && slot.Keyboard.DeviceID != 0 && slot.Keyboard.Match(device))
+            || (slot.Mouse is not null && slot.Mouse.DeviceID != 0 && slot.Mouse.Match(device));
+    }
+
+    private string? ResolveAssignmentKey(IEmulationSlot slot, InputDevice device)
+    {
+        var snapshot = Volatile.Read(ref _deviceRoutingSnapshot);
+        var binding = snapshot.Find(slot.SlotNumber, DeviceAssignmentIdentity.GetDeviceKey(device));
+        return binding is { Enabled: true } ? binding.DeviceKey : null;
+    }
+
+    private IEnumerable<InputDevice> GetRoutedAssignedDevices()
+    {
+        var snapshot = Volatile.Read(ref _deviceRoutingSnapshot);
+        if (snapshot.Slots.Count == 0)
+        {
+            yield break;
+        }
+
+        var enabledKeys = snapshot.Slots
+            .SelectMany(slot => slot.Devices)
+            .Where(device => device.Enabled)
+            .Select(device => device.DeviceKey)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var keyboard in InputManager.Keyboards)
+        {
+            if (enabledKeys.Contains(DeviceAssignmentIdentity.GetDeviceKey(keyboard)))
+            {
+                yield return keyboard;
+            }
+        }
+
+        foreach (var mouse in InputManager.Mice)
+        {
+            if (enabledKeys.Contains(DeviceAssignmentIdentity.GetDeviceKey(mouse)))
+            {
+                yield return mouse;
+            }
+        }
+    }
+
+    private sealed class DeviceLayerExecutor
+    {
+        public DeviceLayerExecutor(MappingProfile profile)
+        {
+            Executor = new MappingExecutor(profile);
+            ProfileId = profile.ProfileId;
+        }
+
+        public MappingExecutor Executor { get; }
+        public string ProfileId { get; set; }
+    }
+
+    private static readonly string DeviceLayerContributorPrefix =
+        ControllerOutputService.VisualProfileContributor + ":";
+
+    private static string DeviceLayerContributor(string deviceKey) =>
+        DeviceLayerContributorPrefix + deviceKey;
+
+    private void ApplyDeviceLayersLocked(InputSnapshot snapshot, long timestamp)
+    {
+        var routing = Volatile.Read(ref _deviceRoutingSnapshot);
+        var seen = new HashSet<(uint Slot, string DeviceKey)>();
+        foreach (var slotDevice in routing.Slots)
+        {
+            var slot = FindSlot(slotDevice.SlotNumber);
+            if (slot is null)
+            {
+                continue;
+            }
+
+            foreach (var binding in slotDevice.Devices)
+            {
+                if (!binding.Enabled || string.IsNullOrWhiteSpace(binding.MappingProfileId))
+                {
+                    continue;
+                }
+
+                var profile = _mappingProfiles.FirstOrDefault(candidate =>
+                    string.Equals(candidate.ProfileId, binding.MappingProfileId, StringComparison.OrdinalIgnoreCase));
+                if (profile is null)
+                {
+                    continue;
+                }
+
+                var key = (slot.SlotNumber, binding.DeviceKey);
+                seen.Add(key);
+                if (!_deviceLayerExecutors.TryGetValue(key, out var layer))
+                {
+                    layer = new DeviceLayerExecutor(profile);
+                    _deviceLayerExecutors[key] = layer;
+                }
+                else if (!string.Equals(layer.ProfileId, profile.ProfileId, StringComparison.OrdinalIgnoreCase))
+                {
+                    layer.Executor.Reset(slot.Output, _keyboardOutput, DeviceLayerContributor(binding.DeviceKey));
+                    layer.Executor.SetProfile(profile);
+                    layer.ProfileId = profile.ProfileId;
+                }
+
+                var deviceSnapshot = FilterSnapshotForDevice(snapshot, binding);
+                layer.Executor.Apply(
+                    deviceSnapshot,
+                    slot.Output,
+                    _keyboardOutput,
+                    analogSink: null,
+                    triggerCalibration: null,
+                    fullRotationSink: null,
+                    timestampTicks: timestamp,
+                    contributor: DeviceLayerContributor(binding.DeviceKey));
+            }
+        }
+
+        foreach (var pair in _deviceLayerExecutors.ToList())
+        {
+            if (seen.Contains(pair.Key))
+            {
+                continue;
+            }
+
+            var slot = FindSlot(pair.Key.Slot);
+            if (slot is not null)
+            {
+                pair.Value.Executor.Reset(slot.Output, _keyboardOutput, DeviceLayerContributor(pair.Key.DeviceKey));
+            }
+
+            _deviceLayerExecutors.Remove(pair.Key);
+        }
+    }
+
+    private static InputSnapshot FilterSnapshotForDevice(InputSnapshot snapshot, DeviceAssignment binding)
+    {
+        var keyboard = new Dictionary<PhysicalInputId, InputValue>();
+        if (binding.Kind == InputDeviceKind.Keyboard)
+        {
+            foreach (var pair in snapshot.KeyboardState)
+            {
+                if (DeviceAssignmentIdentity.MatchesStateDeviceId(binding.Kind, binding.DeviceKey, pair.Key.DeviceId))
+                {
+                    keyboard[pair.Key] = pair.Value;
+                }
+            }
+        }
+        else
+        {
+            foreach (var pair in snapshot.KeyboardState)
+            {
+                // Keyboard entries stay visible to a mouse layer only through their semantic
+                // match; the executor filters non-matching native codes itself.
+                keyboard[pair.Key] = pair.Value;
+            }
+        }
+
+        var mouse = new Dictionary<PhysicalInputId, InputValue>();
+        if (binding.Kind == InputDeviceKind.Mouse)
+        {
+            foreach (var pair in snapshot.MouseState)
+            {
+                if (string.Equals(pair.Key.DeviceId, binding.DeviceKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    mouse[pair.Key] = pair.Value;
+                }
+            }
+        }
+
+        return new InputSnapshot(keyboard, snapshot.GamepadState, snapshot.TimestampTicks, mouse);
+    }
+
     /// <summary>Gets the runtime executor that applies the active mapping profile.</summary>
     public MappingExecutor MappingExecutor => _mappingExecutor;
 
@@ -1138,6 +1657,10 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         lock (_mappingSync)
         {
             _slotMappingProfiles.Remove(removedNumber);
+            _deviceAssignments.PruneSlots(EmulationManager.Slots.Select(slot => slot.SlotNumber));
+            _deviceRoutingSnapshot = _deviceAssignments.Clone();
+            ResetAllDeviceLayerExecutorsLocked();
+            Splitter.RefreshAssignedDevices();
             if (FindSlot(_selectedSlot) is null && EmulationManager.Slots.FirstOrDefault() is { } fallback)
             {
                 var previousProfile = _mappingExecutor.Profile;
@@ -2958,7 +3481,11 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                     selectedChanged = true;
                 }
 
-                if (removedAssignments.Count > 0 || selectedChanged)
+                _deviceAssignments.PruneSlots(existing);
+                _deviceRoutingSnapshot = _deviceAssignments.Clone();
+                ResetAllDeviceLayerExecutorsLocked();
+                Splitter.RefreshAssignedDevices();
+                if (removedAssignments.Count > 0 || selectedChanged || _deviceAssignments.Slots.Count > 0)
                 {
                     PersistMappingDocument();
                 }
@@ -3004,6 +3531,42 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                     }
                 }
             }
+        }
+
+        var slotsChanged = false;
+        lock (_mappingSync)
+        {
+            var existing = EmulationManager.Slots.Select(slot => slot.SlotNumber).ToHashSet();
+            var assignmentsBefore = _deviceAssignments.Slots.Count;
+            _deviceAssignments.PruneSlots(existing);
+            if (e.Action == NotifyCollectionChangedAction.Replace && e.NewItems is not null)
+            {
+                foreach (IEmulationSlot slot in e.NewItems)
+                {
+                    _deviceAssignments.ClearSlot(slot.SlotNumber);
+                    ResetDeviceLayerExecutorsForSlotLocked(slot.SlotNumber);
+                }
+            }
+
+            if (_deviceAssignments.Slots.Count != assignmentsBefore
+                || e.Action is NotifyCollectionChangedAction.Replace or NotifyCollectionChangedAction.Remove)
+            {
+                _deviceRoutingSnapshot = _deviceAssignments.Clone();
+                ResetAllDeviceLayerExecutorsLocked();
+                Splitter.RefreshAssignedDevices();
+                slotsChanged = true;
+            }
+
+            if (slotsChanged)
+            {
+                PersistMappingDocument();
+            }
+        }
+
+        if (slotsChanged)
+        {
+            DeviceAssignmentsChanged?.Invoke(this, EventArgs.Empty);
+            OnPropertyChanged(nameof(DeviceAssignments));
         }
 
         RaiseStateChanged();
@@ -3092,6 +3655,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                         _mappingExecutor.Reset(keyboardOutput: _keyboardOutput);
                     }
 
+                    ResetAllDeviceLayerExecutorsLocked();
                     ResetAnalogLocked(slot, MacroStopReason.EmulationStopped);
                     _lastMappingSnapshot = null;
                     _contextResolution = _contextController.Cancel();
@@ -3245,8 +3809,12 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             return;
         }
 
-        var matches = (slot.Keyboard is not null && slot.Keyboard.Match(e.ChangedDevice))
-            || (slot.Mouse is not null && slot.Mouse.Match(e.ChangedDevice));
+        var matches = EmulationManager.Slots.Any(candidate =>
+            (candidate.Keyboard is not null && candidate.Keyboard.Match(e.ChangedDevice))
+            || (candidate.Mouse is not null && candidate.Mouse.Match(e.ChangedDevice))
+            || Volatile.Read(ref _deviceRoutingSnapshot).Find(
+                candidate.SlotNumber,
+                DeviceAssignmentIdentity.GetDeviceKey(e.ChangedDevice)) is not null);
         if (matches)
         {
             CancelAnalogAndCenter(MacroStopReason.DeviceRemoved);
@@ -3369,7 +3937,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         }
 
         var physicalId = new PhysicalInputId(
-            "keyboard",
+            DeviceAssignmentIdentity.GetStateDeviceId(e.InputDevice),
             InputKind.Key,
             (int)e.Key,
             semanticId: $"Key.{e.Key}");
@@ -3424,7 +3992,20 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             return;
         }
 
-        if (slot.Mouse.DeviceID != 0 && !slot.Mouse.Match(e.InputDevice))
+        var mouseBindings = Volatile.Read(ref _deviceRoutingSnapshot).GetSlotDevices(slot.SlotNumber)
+            .Where(device => device.Kind == InputDeviceKind.Mouse)
+            .ToList();
+        if (mouseBindings.Count > 0)
+        {
+            var key = DeviceAssignmentIdentity.GetDeviceKey(e.InputDevice);
+            var binding = mouseBindings.FirstOrDefault(device =>
+                string.Equals(device.DeviceKey, key, StringComparison.OrdinalIgnoreCase));
+            if (binding is null || !binding.Enabled)
+            {
+                return;
+            }
+        }
+        else if (slot.Mouse.DeviceID != 0 && !slot.Mouse.Match(e.InputDevice))
         {
             return;
         }
@@ -3556,28 +4137,78 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
 
     private InputSnapshot FilterSnapshotForSlot(IEmulationSlot slot, InputSnapshot snapshot)
     {
-        if (snapshot.MouseState.Count == 0)
-        {
-            return snapshot;
-        }
+        var routing = Volatile.Read(ref _deviceRoutingSnapshot);
+        var keyboardBindings = routing.Slots
+            .Where(entry => entry.SlotNumber == slot.SlotNumber)
+            .SelectMany(entry => entry.Devices)
+            .Where(device => device.Kind == InputDeviceKind.Keyboard)
+            .ToList();
+        var mouseBindings = routing.Slots
+            .Where(entry => entry.SlotNumber == slot.SlotNumber)
+            .SelectMany(entry => entry.Devices)
+            .Where(device => device.Kind == InputDeviceKind.Mouse)
+            .ToList();
 
+        var filterKeyboard = keyboardBindings.Count > 0;
         var slotMouse = slot.Mouse;
-        if (slotMouse is null || slotMouse.DeviceID == 0)
+        var filterMouseByLegacy = mouseBindings.Count == 0 && slotMouse is not null && slotMouse.DeviceID != 0;
+        if (!filterKeyboard && !filterMouseByLegacy && mouseBindings.Count == 0)
         {
             return snapshot;
         }
 
-        var allowed = MouseControls.GetStateDeviceId(slotMouse);
-        var filtered = new Dictionary<PhysicalInputId, InputValue>();
-        foreach (var pair in snapshot.MouseState)
+        var keyboard = snapshot.KeyboardState;
+        if (filterKeyboard)
         {
-            if (string.Equals(pair.Key.DeviceId, allowed, StringComparison.OrdinalIgnoreCase))
+            var enabledKeyboard = keyboardBindings.Where(device => device.Enabled).ToList();
+            var filteredKeyboard = new Dictionary<PhysicalInputId, InputValue>();
+            foreach (var pair in snapshot.KeyboardState)
             {
-                filtered[pair.Key] = pair.Value;
+                if (enabledKeyboard.Any(binding =>
+                        DeviceAssignmentIdentity.MatchesStateDeviceId(
+                            InputDeviceKind.Keyboard,
+                            binding.DeviceKey,
+                            pair.Key.DeviceId)))
+                {
+                    filteredKeyboard[pair.Key] = pair.Value;
+                }
             }
+
+            keyboard = filteredKeyboard;
         }
 
-        return new InputSnapshot(snapshot.KeyboardState, snapshot.GamepadState, snapshot.TimestampTicks, filtered);
+        IReadOnlyDictionary<PhysicalInputId, InputValue> mouse = snapshot.MouseState;
+        if (mouseBindings.Count > 0)
+        {
+            var enabledMouse = mouseBindings.Where(device => device.Enabled).ToList();
+            var filteredMouse = new Dictionary<PhysicalInputId, InputValue>();
+            foreach (var pair in snapshot.MouseState)
+            {
+                if (enabledMouse.Any(binding =>
+                        string.Equals(binding.DeviceKey, pair.Key.DeviceId, StringComparison.OrdinalIgnoreCase)))
+                {
+                    filteredMouse[pair.Key] = pair.Value;
+                }
+            }
+
+            mouse = filteredMouse;
+        }
+        else if (filterMouseByLegacy)
+        {
+            var allowed = MouseControls.GetStateDeviceId(slotMouse!);
+            var filteredMouse = new Dictionary<PhysicalInputId, InputValue>();
+            foreach (var pair in snapshot.MouseState)
+            {
+                if (string.Equals(pair.Key.DeviceId, allowed, StringComparison.OrdinalIgnoreCase))
+                {
+                    filteredMouse[pair.Key] = pair.Value;
+                }
+            }
+
+            mouse = filteredMouse;
+        }
+
+        return new InputSnapshot(keyboard, snapshot.GamepadState, snapshot.TimestampTicks, mouse);
     }
 
     private void OnGamepadSnapshot(object? sender, GamepadInputSnapshotEventArgs e)
@@ -3658,6 +4289,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                     (right, rawValue) => _analogRuntime.CalibrateTrigger(right, rawValue),
                     fullRotationSink: _analogRuntime,
                     timestampTicks: timestamp);
+                ApplyDeviceLayersLocked(merged, timestamp);
                 ApplyMacroMouseDeltaLocked(slot, timestamp);
                 RecordTimelineMappingAndOutputLocked(mappingResult, timestamp);
                 PublishAnalogLocked(slot, timestamp);
@@ -3998,20 +4630,34 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         _analogRuntime.ProcessMouseMovement(mouseKey, deltaX, deltaY, timestamp);
     }
 
-    private bool IsKeyboardInRecordingScope(InputDevice device)
-    {
-        var slot = GetSelectedSlot();
-        return slot?.Keyboard is not { } keyboard
-            || keyboard.DeviceID == 0
-            || keyboard.Match(device);
-    }
+    private bool IsKeyboardInRecordingScope(InputDevice device) =>
+        IsDeviceInRecordingScope(device, InputDeviceKind.Keyboard);
 
-    private bool IsMouseInRecordingScope(InputDevice device)
+    private bool IsMouseInRecordingScope(InputDevice device) =>
+        IsDeviceInRecordingScope(device, InputDeviceKind.Mouse);
+
+    private bool IsDeviceInRecordingScope(InputDevice device, InputDeviceKind kind)
     {
         var slot = GetSelectedSlot();
-        return slot?.Mouse is not { } mouse
-            || mouse.DeviceID == 0
-            || mouse.Match(device);
+        if (slot is null)
+        {
+            return true;
+        }
+
+        var bindings = Volatile.Read(ref _deviceRoutingSnapshot).GetSlotDevices(slot.SlotNumber)
+            .Where(binding => binding.Kind == kind)
+            .ToList();
+        if (bindings.Count > 0)
+        {
+            var key = DeviceAssignmentIdentity.GetDeviceKey(device);
+            return bindings.Any(binding =>
+                binding.Enabled
+                && string.Equals(binding.DeviceKey, key, StringComparison.OrdinalIgnoreCase));
+        }
+
+        return kind == InputDeviceKind.Keyboard
+            ? slot.Keyboard is not { } keyboard || keyboard.DeviceID == 0 || keyboard.Match(device)
+            : slot.Mouse is not { } mouse || mouse.DeviceID == 0 || mouse.Match(device);
     }
 
     private MappingProfileStoreDocument LoadMappingProfilesDocumentCore()
@@ -4158,6 +4804,9 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         MappingGroups = _mappingGroups.Select(MappingCompositionResolver.CloneGroup).ToList(),
         AnalogConfigs = _analogConfigs.Select(MappingCompositionResolver.CloneAnalogConfig).ToList(),
         Profiles = _mappingProfiles.ToList(),
+        DeviceAssignments = _deviceAssignments.Slots.Select(slot => slot.Clone()).ToList(),
+        DeviceGroups = _deviceAssignments.Groups.Select(group => group.Clone()).ToList(),
+        DeviceAssignmentConfigurations = _deviceAssignments.Configurations.Select(configuration => configuration.Clone()).ToList(),
     };
 
     private void PersistMappingDocument()

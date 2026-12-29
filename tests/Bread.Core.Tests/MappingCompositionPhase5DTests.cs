@@ -470,11 +470,11 @@ public class MappingCompositionPhase5DTests
 
         var json = MappingCompositionExchange.ExportDocument(document);
         Assert.Contains("\"format\": \"bread-mapping-composition\"", json);
-        Assert.Contains("\"schemaVersion\": 1", json);
+        Assert.Contains($"\"schemaVersion\": {MappingCompositionExchange.CurrentSchemaVersion}", json);
 
         var imported = MappingCompositionExchange.Import(json);
         Assert.Equal(MappingCompositionExchange.FormatName, imported.Format);
-        Assert.Equal(1, imported.SchemaVersion);
+        Assert.Equal(MappingCompositionExchange.CurrentSchemaVersion, imported.SchemaVersion);
         Assert.Equal(4u, imported.SelectedSlot);
         Assert.Equal("child", imported.SlotProfiles[4]);
         Assert.Equal(2, imported.Profiles.Count);
@@ -557,7 +557,7 @@ public class MappingCompositionPhase5DTests
         Assert.Throws<InvalidDataException>(() => MappingCompositionExchange.Import(
             """{ "format": "something-else", "schemaVersion": 1, "profiles": [] }"""));
         Assert.Throws<InvalidDataException>(() => MappingCompositionExchange.Import(
-            """{ "format": "bread-mapping-composition", "schemaVersion": 2, "profiles": [] }"""));
+            $$"""{ "format": "bread-mapping-composition", "schemaVersion": {{MappingCompositionExchange.CurrentSchemaVersion + 1}}, "profiles": [] }"""));
         Assert.Throws<InvalidDataException>(() => MappingCompositionExchange.Import(
             """{ "format": "bread-mapping-composition", "schemaVersion": "one", "profiles": [] }"""));
         Assert.Throws<InvalidDataException>(() => MappingCompositionExchange.Import(

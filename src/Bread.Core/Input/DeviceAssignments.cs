@@ -565,6 +565,9 @@ public sealed class DeviceAssignmentSet
         return null;
     }
 
+    /// <summary>Drops every device binding for one slot (used when a slot is reset).</summary>
+    public void ClearSlot(uint slotNumber) => _slots.RemoveAll(slot => slot.SlotNumber == slotNumber);
+
     /// <summary>Drops bindings for slots that no longer exist (slot removed from the host).</summary>
     public void PruneSlots(IEnumerable<uint> existingSlotNumbers)
     {

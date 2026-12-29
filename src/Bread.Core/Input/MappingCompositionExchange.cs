@@ -14,7 +14,10 @@ public sealed class MappingCompositionExchangeResult
         string format,
         int schemaVersion,
         uint? selectedSlot = null,
-        IReadOnlyDictionary<uint, string>? slotProfiles = null)
+        IReadOnlyDictionary<uint, string>? slotProfiles = null,
+        IReadOnlyList<SlotDeviceAssignment>? deviceAssignments = null,
+        IReadOnlyList<DeviceGroup>? deviceGroups = null,
+        IReadOnlyList<DeviceAssignmentConfiguration>? deviceAssignmentConfigurations = null)
     {
         Profiles = profiles;
         MappingGroups = mappingGroups;
@@ -23,6 +26,9 @@ public sealed class MappingCompositionExchangeResult
         SchemaVersion = schemaVersion;
         SelectedSlot = selectedSlot;
         SlotProfiles = slotProfiles ?? new Dictionary<uint, string>();
+        DeviceAssignments = deviceAssignments ?? Array.Empty<SlotDeviceAssignment>();
+        DeviceGroups = deviceGroups ?? Array.Empty<DeviceGroup>();
+        DeviceAssignmentConfigurations = deviceAssignmentConfigurations ?? Array.Empty<DeviceAssignmentConfiguration>();
     }
 
     public IReadOnlyList<MappingProfile> Profiles { get; }
@@ -41,6 +47,12 @@ public sealed class MappingCompositionExchangeResult
 
     public IReadOnlyDictionary<uint, string> SlotProfiles { get; }
 
+    public IReadOnlyList<SlotDeviceAssignment> DeviceAssignments { get; }
+
+    public IReadOnlyList<DeviceGroup> DeviceGroups { get; }
+
+    public IReadOnlyList<DeviceAssignmentConfiguration> DeviceAssignmentConfigurations { get; }
+
     public MappingProfileStoreDocument ToDocument() => new()
     {
         SchemaVersion = MappingProfileStore.CurrentSchemaVersion,
@@ -49,6 +61,9 @@ public sealed class MappingCompositionExchangeResult
         MappingGroups = MappingGroups.ToList(),
         AnalogConfigs = AnalogConfigs.ToList(),
         Profiles = Profiles.ToList(),
+        DeviceAssignments = DeviceAssignments.Select(slot => slot.Clone()).ToList(),
+        DeviceGroups = DeviceGroups.Select(group => group.Clone()).ToList(),
+        DeviceAssignmentConfigurations = DeviceAssignmentConfigurations.Select(configuration => configuration.Clone()).ToList(),
     };
 }
 
@@ -65,7 +80,7 @@ public static class MappingCompositionExchange
 {
     public const string FormatName = "bread-mapping-composition";
 
-    public const int CurrentSchemaVersion = 1;
+    public const int CurrentSchemaVersion = 2;
 
     /// <summary>Format label reported when a legacy/current mapping profiles document was imported.</summary>
     public const string LegacyMappingFormatName = "mapping-profiles-json";
@@ -112,6 +127,24 @@ public static class MappingCompositionExchange
                 ? document.AnalogConfigs
                     .Where(config => config is not null)
                     .Select(MappingProfileStore.AnalogConfigDto.FromModel)
+                    .ToList()
+                : null,
+            DeviceAssignments = document.DeviceAssignments is { Count: > 0 }
+                ? document.DeviceAssignments
+                    .Where(slot => slot is not null)
+                    .Select(MappingProfileStore.SlotDeviceAssignmentDto.FromModel)
+                    .ToList()
+                : null,
+            DeviceGroups = document.DeviceGroups is { Count: > 0 }
+                ? document.DeviceGroups
+                    .Where(group => group is not null)
+                    .Select(MappingProfileStore.DeviceGroupDto.FromModel)
+                    .ToList()
+                : null,
+            DeviceAssignmentConfigurations = document.DeviceAssignmentConfigurations is { Count: > 0 }
+                ? document.DeviceAssignmentConfigurations
+                    .Where(configuration => configuration is not null)
+                    .Select(MappingProfileStore.DeviceAssignmentConfigurationDto.FromModel)
                     .ToList()
                 : null,
         };
@@ -213,6 +246,7 @@ public static class MappingCompositionExchange
 
         CompareGroups(differences, left, right, leftLabel, rightLabel);
         CompareAnalogConfigs(differences, left, right, leftLabel, rightLabel);
+        CompareDeviceData(differences, left, right, leftLabel, rightLabel);
         CompareProfiles(differences, left, right, leftLabel, rightLabel);
         return new MappingComparisonResult(differences);
     }
@@ -280,6 +314,25 @@ public static class MappingCompositionExchange
             }
         }
 
+        var deviceAssignments = (wrapper.DeviceAssignments ?? new List<MappingProfileStore.SlotDeviceAssignmentDto>())
+            .Where(slot => slot is not null)
+            .Select(slot => slot.ToModel())
+            .Where(slot => slot is not null)
+            .Select(slot => slot!)
+            .ToList();
+        var deviceGroups = (wrapper.DeviceGroups ?? new List<MappingProfileStore.DeviceGroupDto>())
+            .Where(group => group is not null)
+            .Select(group => group.ToModel())
+            .Where(group => group is not null)
+            .Select(group => group!)
+            .ToList();
+        var deviceConfigurations = (wrapper.DeviceAssignmentConfigurations ?? new List<MappingProfileStore.DeviceAssignmentConfigurationDto>())
+            .Where(configuration => configuration is not null)
+            .Select(configuration => configuration.ToModel())
+            .Where(configuration => configuration is not null)
+            .Select(configuration => configuration!)
+            .ToList();
+
         var selectedSlot = wrapper.SelectedSlot is >= 1 and <= 4 ? wrapper.SelectedSlot : null;
         return new MappingCompositionExchangeResult(
             profiles,
@@ -288,7 +341,10 @@ public static class MappingCompositionExchange
             FormatName,
             schemaVersion,
             selectedSlot,
-            slotProfiles);
+            slotProfiles,
+            deviceAssignments,
+            deviceGroups,
+            deviceConfigurations);
     }
 
     private static MappingCompositionExchangeResult ImportLegacyDocument(string trimmed, JsonElement root)
@@ -319,7 +375,10 @@ public static class MappingCompositionExchange
             LegacyMappingFormatName,
             declaredSchema,
             document.SelectedSlot,
-            document.SlotProfiles);
+            document.SlotProfiles,
+            document.DeviceAssignments,
+            document.DeviceGroups,
+            document.DeviceAssignmentConfigurations);
     }
 
     private static void CompareGroups(
@@ -403,6 +462,44 @@ public static class MappingCompositionExchange
                 differences.Add($"analogue configuration '{pair.Value.Id}' is only in {rightLabel}");
             }
         }
+    }
+
+    private static void CompareDeviceData(
+        List<string> differences,
+        MappingProfileStoreDocument left,
+        MappingProfileStoreDocument right,
+        string leftLabel,
+        string rightLabel)
+    {
+        var leftJson = SerializeDeviceData(left);
+        var rightJson = SerializeDeviceData(right);
+        if (!string.Equals(leftJson, rightJson, StringComparison.Ordinal))
+        {
+            differences.Add($"multi-device assignments, groups or configurations differ between {leftLabel} and {rightLabel}");
+        }
+    }
+
+    private static string SerializeDeviceData(MappingProfileStoreDocument document)
+    {
+        var payload = new CompositionDocument
+        {
+            DeviceAssignments = (document.DeviceAssignments ?? new List<SlotDeviceAssignment>())
+                .Where(slot => slot is not null)
+                .OrderBy(slot => slot.SlotNumber)
+                .Select(MappingProfileStore.SlotDeviceAssignmentDto.FromModel)
+                .ToList(),
+            DeviceGroups = (document.DeviceGroups ?? new List<DeviceGroup>())
+                .Where(group => group is not null)
+                .OrderBy(group => group.Id, StringComparer.OrdinalIgnoreCase)
+                .Select(MappingProfileStore.DeviceGroupDto.FromModel)
+                .ToList(),
+            DeviceAssignmentConfigurations = (document.DeviceAssignmentConfigurations ?? new List<DeviceAssignmentConfiguration>())
+                .Where(configuration => configuration is not null)
+                .OrderBy(configuration => configuration.Id, StringComparer.OrdinalIgnoreCase)
+                .Select(MappingProfileStore.DeviceAssignmentConfigurationDto.FromModel)
+                .ToList(),
+        };
+        return JsonSerializer.Serialize(payload, DocumentOptions);
     }
 
     private static void CompareProfiles(
@@ -557,5 +654,11 @@ public static class MappingCompositionExchange
         public List<MappingProfileStore.MappingGroupDto>? MappingGroups { get; set; }
 
         public List<MappingProfileStore.AnalogConfigDto>? AnalogConfigs { get; set; }
+
+        public List<MappingProfileStore.SlotDeviceAssignmentDto>? DeviceAssignments { get; set; }
+
+        public List<MappingProfileStore.DeviceGroupDto>? DeviceGroups { get; set; }
+
+        public List<MappingProfileStore.DeviceAssignmentConfigurationDto>? DeviceAssignmentConfigurations { get; set; }
     }
 }

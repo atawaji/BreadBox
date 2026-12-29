@@ -200,16 +200,18 @@ public sealed class MappingExecutor
         IAnalogOutputSink? analogSink = null,
         Func<bool, byte, byte>? triggerCalibration = null,
         IFullRotationSink? fullRotationSink = null,
-        long timestampTicks = 0)
+        long timestampTicks = 0,
+        string contributor = ControllerOutputService.VisualProfileContributor)
     {
         ArgumentNullException.ThrowIfNull(output);
+        ArgumentException.ThrowIfNullOrWhiteSpace(contributor);
         lock (_sync)
         {
             var timestamp = ResolveTimestamp(snapshot, timestampTicks);
             var evaluation = Evaluate(snapshot, timestamp);
             ApplyTriggerCalibration(evaluation, triggerCalibration);
             var result = evaluation.ToResult();
-            ApplyServiceDiff(output, evaluation, skipAxes: analogSink is not null);
+            ApplyServiceDiff(output, evaluation, skipAxes: analogSink is not null, contributor: contributor);
             if (keyboardOutput is not null)
             {
                 ApplyKeyboardDiff(keyboardOutput, evaluation.Keys);
@@ -265,12 +267,16 @@ public sealed class MappingExecutor
     /// Releases the visual-profile contribution previously published to
     /// <paramref name="output"/>.
     /// </summary>
-    public void Reset(ControllerOutputService output, IKeyboardOutput? keyboardOutput = null)
+    public void Reset(
+        ControllerOutputService output,
+        IKeyboardOutput? keyboardOutput = null,
+        string contributor = ControllerOutputService.VisualProfileContributor)
     {
         ArgumentNullException.ThrowIfNull(output);
+        ArgumentException.ThrowIfNullOrWhiteSpace(contributor);
         lock (_sync)
         {
-            ApplyServiceDiff(output, Evaluation.Empty);
+            ApplyServiceDiff(output, Evaluation.Empty, contributor: contributor);
             if (keyboardOutput is not null)
             {
                 ApplyKeyboardDiff(keyboardOutput, new HashSet<InputKey>());
@@ -423,13 +429,13 @@ public sealed class MappingExecutor
         return raw > 0 ? raw / (double)short.MaxValue : raw / (double)-short.MinValue;
     }
 
-    private void ApplyServiceDiff(ControllerOutputService output, Evaluation evaluation, bool skipAxes = false)
+    private void ApplyServiceDiff(ControllerOutputService output, Evaluation evaluation, bool skipAxes = false, string contributor = ControllerOutputService.VisualProfileContributor)
     {
         foreach (var oldButton in _activeButtons)
         {
             if (!evaluation.Buttons.Contains(oldButton))
             {
-                output.SetButton(ControllerOutputService.VisualProfileContributor, oldButton, false);
+                output.SetButton(contributor, oldButton, false);
             }
         }
 
@@ -437,7 +443,7 @@ public sealed class MappingExecutor
         {
             if (!_activeButtons.Contains(button))
             {
-                output.SetButton(ControllerOutputService.VisualProfileContributor, button, true);
+                output.SetButton(contributor, button, true);
             }
         }
 
@@ -445,11 +451,11 @@ public sealed class MappingExecutor
         {
             if (!evaluation.Triggers.TryGetValue(oldTrigger.Key, out var value))
             {
-                output.SetTrigger(ControllerOutputService.VisualProfileContributor, oldTrigger.Key, 0);
+                output.SetTrigger(contributor, oldTrigger.Key, 0);
             }
             else if (oldTrigger.Value != value)
             {
-                output.SetTrigger(ControllerOutputService.VisualProfileContributor, oldTrigger.Key, value);
+                output.SetTrigger(contributor, oldTrigger.Key, value);
             }
         }
 
@@ -457,11 +463,11 @@ public sealed class MappingExecutor
         {
             if (!_activeTriggers.TryGetValue(trigger.Key, out var oldValue))
             {
-                output.SetTrigger(ControllerOutputService.VisualProfileContributor, trigger.Key, trigger.Value);
+                output.SetTrigger(contributor, trigger.Key, trigger.Value);
             }
             else if (oldValue != trigger.Value)
             {
-                output.SetTrigger(ControllerOutputService.VisualProfileContributor, trigger.Key, trigger.Value);
+                output.SetTrigger(contributor, trigger.Key, trigger.Value);
             }
         }
 
@@ -471,11 +477,11 @@ public sealed class MappingExecutor
             {
                 if (!evaluation.Axes.TryGetValue(oldAxis.Key, out var value))
                 {
-                    output.SetAxis(ControllerOutputService.VisualProfileContributor, oldAxis.Key, 0);
+                    output.SetAxis(contributor, oldAxis.Key, 0);
                 }
                 else if (oldAxis.Value != value)
                 {
-                    output.SetAxis(ControllerOutputService.VisualProfileContributor, oldAxis.Key, value);
+                    output.SetAxis(contributor, oldAxis.Key, value);
                 }
             }
 
@@ -483,18 +489,18 @@ public sealed class MappingExecutor
             {
                 if (!_activeAxes.TryGetValue(axis.Key, out var oldValue))
                 {
-                    output.SetAxis(ControllerOutputService.VisualProfileContributor, axis.Key, axis.Value);
+                    output.SetAxis(contributor, axis.Key, axis.Value);
                 }
                 else if (oldValue != axis.Value)
                 {
-                    output.SetAxis(ControllerOutputService.VisualProfileContributor, axis.Key, axis.Value);
+                    output.SetAxis(contributor, axis.Key, axis.Value);
                 }
             }
         }
 
         if (_activeDpad != evaluation.Dpad)
         {
-            output.SetDpadMask(ControllerOutputService.VisualProfileContributor, evaluation.Dpad);
+            output.SetDpadMask(contributor, evaluation.Dpad);
         }
     }
 

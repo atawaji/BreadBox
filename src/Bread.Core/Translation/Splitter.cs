@@ -146,6 +146,49 @@ public sealed class Splitter : ObservableObject, IDisposable
     public IPresetAxisSink? PresetAxisSink { get; set; }
 
     /// <summary>
+    /// Optional host-supplied multi-device matcher. When set it decides whether a physical
+    /// device is actively routed to a slot (legacy slot devices plus enabled assignment
+    /// bindings). Returns null to fall back to the legacy slot keyboard/mouse match.
+    /// </summary>
+    public Func<IEmulationSlot, InputDevice, bool>? SlotDeviceMatcher { get; set; }
+
+    /// <summary>
+    /// Optional host-supplied device-key resolver. Returns the stable assignment key when the
+    /// device is bound through a multi-device assignment so translation can use a distinct
+    /// per-device contributor; returns null for legacy slot devices.
+    /// </summary>
+    public Func<IEmulationSlot, InputDevice, string?>? SlotDeviceKeyResolver { get; set; }
+
+    /// <summary>
+    /// Optional host-supplied provider returning every physical device currently routed to
+    /// any slot. Used to refresh the block-on-assigned set without the splitter owning the
+    /// host's assignment model.
+    /// </summary>
+    public Func<IEnumerable<InputDevice>>? AssignedDeviceProvider { get; set; }
+
+    /// <summary>Rebuilds the set of assigned physical devices after host assignment changes.</summary>
+    public void RefreshAssignedDevices()
+    {
+        lock (_processLock)
+        {
+            _assignedInputDevices.Clear();
+            foreach (var slot in _emulationManager.Slots)
+            {
+                AddAssignedDevice(slot.Keyboard);
+                AddAssignedDevice(slot.Mouse);
+            }
+
+            if (AssignedDeviceProvider is { } provider)
+            {
+                foreach (var device in provider())
+                {
+                    AddAssignedDevice(device);
+                }
+            }
+        }
+    }
+
+    /// <summary>
     /// Gets a snapshot of pipeline diagnostics.
     /// </summary>
     public SplitterDiagnostics Diagnostics
@@ -636,16 +679,21 @@ public sealed class Splitter : ObservableObject, IDisposable
                         continue;
                     }
 
-                    if (ProcessSpecialInput(e, slot))
+                    var assignmentKey = SlotDeviceKeyResolver?.Invoke(slot, e.InputDevice);
+                    var contributor = assignmentKey is null
+                        ? ControllerOutputService.PresetContributor
+                        : $"{ControllerOutputService.PresetContributor}:{assignmentKey}";
+
+                    if (ProcessSpecialInput(e, slot, assignmentKey))
                     {
                         continue;
                     }
 
                     ProcessFullRotations(e, slot);
-                    TranslateInput(e, slot, FunctionType.Button);
-                    TranslateInput(e, slot, FunctionType.Trigger);
-                    TranslateInput(e, slot, FunctionType.Axis);
-                    TranslateInput(e, slot, FunctionType.Dpad);
+                    TranslateInput(e, slot, FunctionType.Button, contributor);
+                    TranslateInput(e, slot, FunctionType.Trigger, contributor);
+                    TranslateInput(e, slot, FunctionType.Axis, contributor);
+                    TranslateInput(e, slot, FunctionType.Dpad, contributor);
                 }
             }
 
@@ -751,7 +799,7 @@ public sealed class Splitter : ObservableObject, IDisposable
     /// macros and chords. Returns <see langword="true"/> when the key is reserved by one
     /// of them, in which case regular mappings must not run.
     /// </summary>
-    private bool ProcessSpecialInput(InputEventArgs e, IEmulationSlot slot)
+    private bool ProcessSpecialInput(InputEventArgs e, IEmulationSlot slot, string? assignmentKey = null)
     {
         if (ProcessToggleInput(e, slot))
         {
@@ -763,7 +811,7 @@ public sealed class Splitter : ObservableObject, IDisposable
             return true;
         }
 
-        return ProcessChordInput(e, slot);
+        return ProcessChordInput(e, slot, assignmentKey);
     }
 
     private bool ProcessToggleInput(InputEventArgs e, IEmulationSlot slot)
@@ -790,7 +838,7 @@ public sealed class Splitter : ObservableObject, IDisposable
         return matched;
     }
 
-    private bool ProcessChordInput(InputEventArgs e, IEmulationSlot slot)
+    private bool ProcessChordInput(InputEventArgs e, IEmulationSlot slot, string? assignmentKey = null)
     {
         var matched = false;
         foreach (var chord in slot.Preset.Chords.ToArray())
@@ -808,7 +856,9 @@ public sealed class Splitter : ObservableObject, IDisposable
             }
 
             var allDown = keys.All(key => IsKeyDownLocal(e.InputDevice, key));
-            var contributor = $"preset.chord:{chord.Button}:{string.Join('+', keys)}";
+            var contributor = assignmentKey is null
+                ? $"preset.chord:{chord.Button}:{string.Join('+', keys)}"
+                : $"preset.chord:{assignmentKey}:{chord.Button}:{string.Join('+', keys)}";
             var current = slot.Output.GetButtonState(contributor, chord.Button);
             if (current == allDown)
             {
@@ -1014,7 +1064,7 @@ public sealed class Splitter : ObservableObject, IDisposable
         }
     }
 
-    private void TranslateInput(InputEventArgs e, IEmulationSlot slot, FunctionType functionType)
+    private void TranslateInput(InputEventArgs e, IEmulationSlot slot, FunctionType functionType, string contributor)
     {
         if (!slot.Gamepad.IsOwned)
         {
@@ -1024,7 +1074,7 @@ public sealed class Splitter : ObservableObject, IDisposable
         var socdMode = slot.Preset.SocdMode;
         if (socdMode != SocdMode.None && functionType is FunctionType.Axis or FunctionType.Dpad)
         {
-            TranslateSocdInput(e, slot, functionType, socdMode);
+            TranslateSocdInput(e, slot, functionType, socdMode, contributor);
             return;
         }
 
@@ -1042,16 +1092,16 @@ public sealed class Splitter : ObservableObject, IDisposable
             switch (functionType)
             {
                 case FunctionType.Button:
-                    functionName = SetButton(slot.Output, mapping, e.IsDown);
+                    functionName = SetButton(slot.Output, mapping, e.IsDown, contributor);
                     break;
                 case FunctionType.Axis:
-                    functionName = SetAxis(slot, mapping, e.IsDown, HasOppositeAxisKeysDown(slot, mapping, e.InputDevice), e.Timestamp);
+                    functionName = SetAxis(slot, mapping, e.IsDown, HasOppositeAxisKeysDown(slot, mapping, e.InputDevice), e.Timestamp, contributor);
                     break;
                 case FunctionType.Dpad:
-                    functionName = SetDpad(slot.Output, mapping, e.IsDown);
+                    functionName = SetDpad(slot.Output, mapping, e.IsDown, contributor);
                     break;
                 case FunctionType.Trigger:
-                    functionName = SetTrigger(slot.Output, mapping, e.IsDown);
+                    functionName = SetTrigger(slot.Output, mapping, e.IsDown, contributor);
                     break;
                 default:
                     throw new NotImplementedException("Not implemented function type: " + functionType);
@@ -1064,7 +1114,7 @@ public sealed class Splitter : ObservableObject, IDisposable
         }
     }
 
-    private void TranslateSocdInput(InputEventArgs e, IEmulationSlot slot, FunctionType functionType, SocdMode mode)
+    private void TranslateSocdInput(InputEventArgs e, IEmulationSlot slot, FunctionType functionType, SocdMode mode, string contributor)
     {
         var filtered = slot.Preset.FilterByKey(e.Key);
         if (functionType == FunctionType.Axis)
@@ -1077,7 +1127,7 @@ public sealed class Splitter : ObservableObject, IDisposable
 
             foreach (var axis in axes)
             {
-                ApplyAxisSocd(e, slot, axis, mode);
+                ApplyAxisSocd(e, slot, axis, mode, contributor);
             }
 
             return;
@@ -1088,11 +1138,11 @@ public sealed class Splitter : ObservableObject, IDisposable
                 CustomFunctionHelper.GetFunctionType((XboxCustomFunction)c.Function) == FunctionType.Dpad);
         if (hasDpadBindings)
         {
-            ApplyDpadSocd(e, slot, mode);
+            ApplyDpadSocd(e, slot, mode, contributor);
         }
     }
 
-    private void ApplyAxisSocd(InputEventArgs e, IEmulationSlot slot, uint axis, SocdMode mode)
+    private void ApplyAxisSocd(InputEventArgs e, IEmulationSlot slot, uint axis, SocdMode mode, string contributor)
     {
         var minKeys = slot.Preset.GetKeys(new PresetAxis(axis, (short)XboxAxisPosition.Min, InputKey.None));
         var maxKeys = slot.Preset.GetKeys(new PresetAxis(axis, (short)XboxAxisPosition.Max, InputKey.None));
@@ -1105,7 +1155,7 @@ public sealed class Splitter : ObservableObject, IDisposable
             key => GetPressOrder(e.InputDevice, key));
 
         var current = slot.Output.GetAxisState(axis);
-        ApplyAxisWrite(slot, axis, desired, e.Timestamp);
+        ApplyAxisWrite(slot, axis, desired, e.Timestamp, contributor);
         if (slot.Output.GetAxisState(axis) == current)
         {
             return;
@@ -1114,7 +1164,7 @@ public sealed class Splitter : ObservableObject, IDisposable
         LogTranslation(e, slot, $"{(XboxAxis)axis} Axis {(XboxAxisPosition)desired}");
     }
 
-    private void ApplyDpadSocd(InputEventArgs e, IEmulationSlot slot, SocdMode mode)
+    private void ApplyDpadSocd(InputEventArgs e, IEmulationSlot slot, SocdMode mode, string contributor)
     {
         var downKeys = slot.Preset.GetKeys(new PresetDpad((int)XboxDpadDirection.Down, InputKey.None));
         var upKeys = slot.Preset.GetKeys(new PresetDpad((int)XboxDpadDirection.Up, InputKey.None));
@@ -1130,7 +1180,7 @@ public sealed class Splitter : ObservableObject, IDisposable
             key => GetPressOrder(e.InputDevice, key));
 
         var current = slot.Output.GetDpadState();
-        slot.Output.SetDpadMask(ControllerOutputService.PresetContributor, desired);
+        slot.Output.SetDpadMask(contributor, desired);
         if (slot.Output.GetDpadState() == current)
         {
             return;
@@ -1165,11 +1215,11 @@ public sealed class Splitter : ObservableObject, IDisposable
             slot.Preset.Name);
     }
 
-    private static string? SetButton(ControllerOutputService output, Mapping mapping, bool isKeyDown)
+    private static string? SetButton(ControllerOutputService output, Mapping mapping, bool isKeyDown, string contributor)
     {
         var button = mapping.Function;
         var before = output.GetButtonState(button);
-        output.SetButton(ControllerOutputService.PresetContributor, button, isKeyDown);
+        output.SetButton(contributor, button, isKeyDown);
         if (output.GetButtonState(button) == before)
         {
             return null;
@@ -1178,12 +1228,12 @@ public sealed class Splitter : ObservableObject, IDisposable
         return ((XboxButton)button).ToString();
     }
 
-    private static string? SetTrigger(ControllerOutputService output, Mapping mapping, bool isKeyDown)
+    private static string? SetTrigger(ControllerOutputService output, Mapping mapping, bool isKeyDown, string contributor)
     {
         var trigger = mapping.Function;
         var before = output.GetTriggerState(trigger);
         var newValue = isKeyDown ? byte.MaxValue : byte.MinValue;
-        output.SetTrigger(ControllerOutputService.PresetContributor, trigger, newValue);
+        output.SetTrigger(contributor, trigger, newValue);
         if (output.GetTriggerState(trigger) == before)
         {
             return null;
@@ -1197,7 +1247,8 @@ public sealed class Splitter : ObservableObject, IDisposable
         Mapping mapping,
         bool isKeyDown,
         bool hasOppositeDown,
-        long timestampTicks)
+        long timestampTicks,
+        string contributor)
     {
         var axis = mapping.Function;
         var axisValue = mapping.TargetValue ?? 0;
@@ -1211,7 +1262,7 @@ public sealed class Splitter : ObservableObject, IDisposable
                 : (short)XboxAxisPosition.Min;
         }
 
-        ApplyAxisWrite(slot, axis, newValue, timestampTicks);
+        ApplyAxisWrite(slot, axis, newValue, timestampTicks, contributor);
         if (slot.Output.GetAxisState(axis) == before)
         {
             return null;
@@ -1220,7 +1271,7 @@ public sealed class Splitter : ObservableObject, IDisposable
         return $"{(XboxAxis)axis} Axis {(XboxAxisPosition)newValue}";
     }
 
-    private void ApplyAxisWrite(IEmulationSlot slot, uint axis, short value, long timestampTicks)
+    private void ApplyAxisWrite(IEmulationSlot slot, uint axis, short value, long timestampTicks, string contributor)
     {
         if (PresetAxisSink is { } sink)
         {
@@ -1231,14 +1282,14 @@ public sealed class Splitter : ObservableObject, IDisposable
             }
         }
 
-        slot.Output.SetAxis(ControllerOutputService.PresetContributor, axis, value);
+        slot.Output.SetAxis(contributor, axis, value);
     }
 
-    private static string? SetDpad(ControllerOutputService output, Mapping mapping, bool isKeyDown)
+    private static string? SetDpad(ControllerOutputService output, Mapping mapping, bool isKeyDown, string contributor)
     {
         var direction = (int)mapping.Function;
         var oldValue = output.GetDpadState();
-        output.SetDpadDirection(ControllerOutputService.PresetContributor, direction, isKeyDown);
+        output.SetDpadDirection(contributor, direction, isKeyDown);
         var merged = output.GetDpadState();
         if (merged == oldValue)
         {
@@ -1287,7 +1338,10 @@ public sealed class Splitter : ObservableObject, IDisposable
         _logger?.LogInformation("Emergency activated: ShouldBlockMice = {Value}", ShouldBlockMice);
     }
 
-    private static bool MatchesSlot(IEmulationSlot slot, InputDevice device) =>
+    private bool MatchesSlot(IEmulationSlot slot, InputDevice device) =>
+        SlotDeviceMatcher?.Invoke(slot, device) ?? LegacyMatchesSlot(slot, device);
+
+    private static bool LegacyMatchesSlot(IEmulationSlot slot, InputDevice device) =>
         (slot.Keyboard is not null && slot.Keyboard.Match(device))
         || (slot.Mouse is not null && slot.Mouse.Match(device));
 
@@ -1332,10 +1386,28 @@ public sealed class Splitter : ObservableObject, IDisposable
             }
         }
 
+        if (SlotDeviceKeyResolver is not null)
+        {
+            foreach (var slot in _emulationManager.Slots)
+            {
+                var assignmentKey = SlotDeviceKeyResolver(slot, changedDevice);
+                if (assignmentKey is not null)
+                {
+                    ReleaseDevicePresetContributors(slot, assignmentKey);
+                }
+            }
+        }
+
         // Release every logical key the device was holding so a disconnect can never
         // leave a virtual button stuck down (spec 1.4: release controls immediately on
         // disconnection). Also drop the device from the physical/logical state models.
         ReleaseDeviceState(changedDevice);
+    }
+
+    private static void ReleaseDevicePresetContributors(IEmulationSlot slot, string deviceKey)
+    {
+        slot.Output.ReleaseContributors($"{ControllerOutputService.PresetContributor}:{deviceKey}");
+        slot.Output.ReleaseContributors($"preset.chord:{deviceKey}");
     }
 
     /// <summary>
@@ -1528,15 +1600,6 @@ public sealed class Splitter : ObservableObject, IDisposable
             && string.Equals(removed.HardwareID, attached.HardwareID, StringComparison.OrdinalIgnoreCase);
     }
 
-    private void RefreshAssignedDevices()
-    {
-        _assignedInputDevices.Clear();
-        foreach (var slot in _emulationManager.Slots)
-        {
-            AddAssignedDevice(slot.Keyboard);
-            AddAssignedDevice(slot.Mouse);
-        }
-    }
 
     private void OnEmulationStarted(object? sender, EventArgs e)
     {

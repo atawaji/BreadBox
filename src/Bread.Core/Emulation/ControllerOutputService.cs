@@ -603,6 +603,8 @@ public sealed class ControllerOutputService
         PresetToggleContributor => 3,
         PresetMacroContributor => 4,
         _ when contributor.StartsWith("preset.chord:", StringComparison.Ordinal) => 5,
+        _ when contributor.StartsWith(VisualProfileContributor + ":", StringComparison.Ordinal) => 1,
+        _ when contributor.StartsWith(PresetContributor + ":", StringComparison.Ordinal) => 2,
         _ => 100,
     };
 
