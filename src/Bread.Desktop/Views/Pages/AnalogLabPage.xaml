@@ -20,58 +20,50 @@
         </Style>
     </UserControl.Resources>
 
-    <Grid Margin="24,16,24,16">
+    <Grid Margin="{StaticResource PageContentPadding}"
+          MaxWidth="{StaticResource PageContentMaxWidth}"
+          HorizontalAlignment="Stretch">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
         <!-- Header -->
-        <Grid Margin="0,0,0,12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <StackPanel>
-                <ui:TextBlock FontTypography="Title" Text="Analog Lab" />
-                <ui:TextBlock Margin="0,4,0,0"
-                              Appearance="Secondary"
-                              TextWrapping="Wrap"
-                              Text="Software calibration, response curves, source arbitration and mouse-to-stick tuning. Changes apply live and save into the active mapping profile." />
-                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                    <ui:TextBlock FontSize="12"
-                                  Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
-                                  Text="{Binding StatusMessage}" />
-                    <ui:TextBlock Margin="8,0,0,0"
-                                  FontSize="12"
-                                  FontWeight="SemiBold"
-                                  Foreground="{DynamicResource SystemFillColorCautionBrush}"
-                                  Text="Unsaved changes"
-                                  Visibility="{Binding HasUnsavedChanges, Converter={StaticResource BoolToVisibility}}" />
-                </StackPanel>
-            </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                <ui:TextBlock Margin="0,0,12,0"
-                              VerticalAlignment="Center"
-                              Appearance="Secondary"
+        <StackPanel Style="{StaticResource PageHeader}">
+            <ui:TextBlock Style="{StaticResource PageTitleText}" Text="Analog Lab" />
+            <ui:TextBlock Style="{StaticResource PageSubtitleText}"
+                          Text="Software calibration, response curves, source arbitration and mouse-to-stick tuning. Changes apply live and save into the active mapping profile." />
+            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                <ui:TextBlock FontSize="12"
+                              Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
+                              Text="{Binding StatusMessage}" />
+                <ui:TextBlock Margin="8,0,0,0"
                               FontSize="12"
+                              FontWeight="SemiBold"
+                              Foreground="{DynamicResource SystemFillColorCautionBrush}"
+                              Text="Unsaved changes"
+                              Visibility="{Binding HasUnsavedChanges, Converter={StaticResource BoolToVisibility}}" />
+            </StackPanel>
+            <StackPanel Style="{StaticResource ActionRow}">
+                <ui:TextBlock Style="{StaticResource CaptionText}"
+                              VerticalAlignment="Center"
                               Text="{Binding ProfileName, StringFormat=Profile: {0}}" />
                 <ui:Button Content="Save profile"
                            Command="{Binding SaveProfileCommand}"
                            Icon="{ui:SymbolIcon Save24}"
-                           Appearance="Primary"
-                           VerticalAlignment="Center"
+                           Style="{StaticResource PagePrimaryButton}"
+                           Margin="16,0,0,0"
                            ToolTip="Validate and persist the mapping profile, including all analog settings." />
             </StackPanel>
-        </Grid>
+        </StackPanel>
 
         <ScrollViewer Grid.Row="1"
                       HorizontalScrollBarVisibility="Disabled"
                       VerticalScrollBarVisibility="Auto">
-            <StackPanel Margin="0,0,8,24">
+            <StackPanel Margin="0,0,0,8">
 
                 <!-- Live output monitor -->
-                <ui:Card Padding="16" Margin="0,0,0,12">
+                <Border Style="{StaticResource SectionCard}">
                     <StackPanel>
                         <StackPanel Orientation="Horizontal">
                             <ui:SymbolIcon Symbol="Games24"
@@ -79,14 +71,13 @@
                                            Margin="0,0,8,0"
                                            VerticalAlignment="Center"
                                            Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
-                            <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Live stick output" />
+                            <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Live stick output" />
                             <Border Style="{StaticResource Badge}" Margin="10,0,0,0" VerticalAlignment="Center">
                                 <ui:TextBlock FontSize="11" Text="{Binding LiveAdsText}" />
                             </Border>
                         </StackPanel>
-                        <ui:TextBlock Margin="0,4,0,10"
-                                      Appearance="Secondary"
-                                      FontSize="12"
+                        <ui:TextBlock Style="{StaticResource CaptionText}"
+                                      Margin="0,8,0,0"
                                       Text="{Binding LiveStatusText}" />
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -178,40 +169,31 @@
                             </StackPanel>
                         </Grid>
                     </StackPanel>
-                </ui:Card>
+                </Border>
 
                 <!-- Calibration laboratory -->
-                <ui:Card Padding="16" Margin="0,0,0,12">
+                <Border Style="{StaticResource SectionCard}">
                     <StackPanel>
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Orientation="Horizontal">
-                                <ui:SymbolIcon Symbol="Options24"
-                                               FontSize="18"
-                                               Margin="0,0,8,0"
-                                               VerticalAlignment="Center"
-                                               Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
-                                <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Software calibration" />
-                            </StackPanel>
-                            <ui:Button Grid.Column="1"
-                                       Content="Reset target"
-                                       Command="{Binding ResetCalibrationCommand}"
-                                       Appearance="Secondary"
-                                       Margin="0,0,8,0" />
-                            <ui:Button Grid.Column="2"
-                                       Content="Remove backend override"
-                                       Command="{Binding ClearBackendOverrideCommand}"
-                                       Appearance="Secondary" />
-                        </Grid>
-                        <ui:TextBlock Margin="0,4,0,10"
-                                      Appearance="Secondary"
-                                      FontSize="12"
-                                      TextWrapping="Wrap"
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="Options24"
+                                           FontSize="18"
+                                           Margin="0,0,8,0"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                            <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Software calibration" />
+                        </StackPanel>
+                        <ui:TextBlock Style="{StaticResource CaptionText}"
+                                      Margin="0,8,0,0"
                                       Text="{Binding CalibrationScopeNote}" />
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,12">
+                            <ui:Button Content="Reset target"
+                                       Command="{Binding ResetCalibrationCommand}"
+                                       Style="{StaticResource PageActionButton}"
+                                       Margin="0,0,12,0" />
+                            <ui:Button Content="Remove backend override"
+                                       Command="{Binding ClearBackendOverrideCommand}"
+                                       Style="{StaticResource PageActionButton}" />
+                        </StackPanel>
 
                         <StackPanel Orientation="Horizontal">
                             <StackPanel Style="{StaticResource LabField}">
@@ -325,58 +307,54 @@
                                       TextWrapping="Wrap"
                                       Text="{Binding CurvePreviewText}" />
 
-                        <Border Margin="0,12,0,0"
-                                Padding="12"
-                                CornerRadius="6"
-                                Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}">
-                            <StackPanel>
-                                <ui:TextBlock FontWeight="SemiBold" Text="Calibration laboratory (sample input)" />
-                                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                                    <StackPanel Style="{StaticResource LabField}">
-                                        <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Raw X" />
-                                        <TextBox Style="{StaticResource LabNumberBox}"
-                                                 Text="{Binding LabRawX, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
-                                    </StackPanel>
-                                    <StackPanel Style="{StaticResource LabField}">
-                                        <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Raw Y (stick targets)" />
-                                        <TextBox Style="{StaticResource LabNumberBox}"
-                                                 IsEnabled="{Binding IsStickTarget}"
-                                                 Text="{Binding LabRawY, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
-                                    </StackPanel>
-                                    <StackPanel Style="{StaticResource LabField}" VerticalAlignment="Center">
-                                        <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Normalized input" />
-                                        <ui:TextBlock FontFamily="{StaticResource MonoFontFamily}" FontSize="12">
-                                            <Run Text="X " /><Run Text="{Binding LabNormalizedX, StringFormat=0.000, Mode=OneWay}" />
-                                            <Run Text="   Y " /><Run Text="{Binding LabNormalizedY, StringFormat=0.000, Mode=OneWay}" />
-                                        </ui:TextBlock>
-                                    </StackPanel>
+                        <Border Style="{StaticResource SectionDivider}" />
+                        <StackPanel Margin="0,16,0,0">
+                            <ui:TextBlock FontSize="14" FontWeight="SemiBold" Text="Calibration laboratory (sample input)" />
+                            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                <StackPanel Style="{StaticResource LabField}">
+                                    <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Raw X" />
+                                    <TextBox Style="{StaticResource LabNumberBox}"
+                                             Text="{Binding LabRawX, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
                                 </StackPanel>
-                                <ui:TextBlock FontFamily="{StaticResource MonoFontFamily}"
-                                              FontSize="11.5"
-                                              TextWrapping="Wrap"
-                                              Text="{Binding LabCircularOutput, StringFormat=Circular boundary: {0}}" />
-                                <ui:TextBlock Margin="0,2,0,0"
-                                              FontFamily="{StaticResource MonoFontFamily}"
-                                              FontSize="11.5"
-                                              TextWrapping="Wrap"
-                                              Text="{Binding LabSquareOutput, StringFormat=Square boundary:   {0}}" />
-                                <ui:TextBlock Margin="0,4,0,0"
-                                              FontFamily="{StaticResource MonoFontFamily}"
-                                              FontSize="11.5"
-                                              TextWrapping="Wrap"
-                                              Text="{Binding LabSelectedOutput, StringFormat=Selected boundary: {0}}" />
-                                <ui:TextBlock Margin="0,4,0,0"
-                                              FontFamily="{StaticResource MonoFontFamily}"
-                                              FontSize="11.5"
-                                              TextWrapping="Wrap"
-                                              Text="{Binding LabTriggerOutput}" />
+                                <StackPanel Style="{StaticResource LabField}">
+                                    <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Raw Y (stick targets)" />
+                                    <TextBox Style="{StaticResource LabNumberBox}"
+                                             IsEnabled="{Binding IsStickTarget}"
+                                             Text="{Binding LabRawY, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                </StackPanel>
+                                <StackPanel Style="{StaticResource LabField}" VerticalAlignment="Center">
+                                    <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Normalized input" />
+                                    <ui:TextBlock FontFamily="{StaticResource MonoFontFamily}" FontSize="12">
+                                        <Run Text="X " /><Run Text="{Binding LabNormalizedX, StringFormat=0.000, Mode=OneWay}" />
+                                        <Run Text="   Y " /><Run Text="{Binding LabNormalizedY, StringFormat=0.000, Mode=OneWay}" />
+                                    </ui:TextBlock>
+                                </StackPanel>
                             </StackPanel>
-                        </Border>
+                            <ui:TextBlock FontFamily="{StaticResource MonoFontFamily}"
+                                          FontSize="11.5"
+                                          TextWrapping="Wrap"
+                                          Text="{Binding LabCircularOutput, StringFormat=Circular boundary: {0}}" />
+                            <ui:TextBlock Margin="0,2,0,0"
+                                          FontFamily="{StaticResource MonoFontFamily}"
+                                          FontSize="11.5"
+                                          TextWrapping="Wrap"
+                                          Text="{Binding LabSquareOutput, StringFormat=Square boundary:   {0}}" />
+                            <ui:TextBlock Margin="0,4,0,0"
+                                          FontFamily="{StaticResource MonoFontFamily}"
+                                          FontSize="11.5"
+                                          TextWrapping="Wrap"
+                                          Text="{Binding LabSelectedOutput, StringFormat=Selected boundary: {0}}" />
+                            <ui:TextBlock Margin="0,4,0,0"
+                                          FontFamily="{StaticResource MonoFontFamily}"
+                                          FontSize="11.5"
+                                          TextWrapping="Wrap"
+                                          Text="{Binding LabTriggerOutput}" />
+                        </StackPanel>
                     </StackPanel>
-                </ui:Card>
+                </Border>
 
                 <!-- Mouse to stick -->
-                <ui:Card Padding="16" Margin="0,0,0,12">
+                <Border Style="{StaticResource SectionCard}">
                     <StackPanel>
                         <StackPanel Orientation="Horizontal">
                             <ui:SymbolIcon Symbol="Cursor24"
@@ -384,12 +362,10 @@
                                            Margin="0,0,8,0"
                                            VerticalAlignment="Center"
                                            Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
-                            <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Mouse to stick" />
+                            <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Mouse to stick" />
                         </StackPanel>
-                        <ui:TextBlock Margin="0,4,0,10"
-                                      Appearance="Secondary"
-                                      FontSize="12"
-                                      TextWrapping="Wrap"
+                        <ui:TextBlock Style="{StaticResource CaptionText}"
+                                      Margin="0,8,0,0"
                                       Text="{Binding MouseProfileDescription}" />
 
                         <StackPanel Orientation="Horizontal">
@@ -402,13 +378,11 @@
                             </StackPanel>
                             <ui:Button Content="Remove game override"
                                        Command="{Binding ClearMouseOverrideCommand}"
-                                       Appearance="Secondary"
-                                       VerticalAlignment="Center"
-                                       Margin="0,4,10,0" />
+                                       Style="{StaticResource PageActionButton}"
+                                       Margin="0,4,12,0" />
                             <ui:Button Content="Reset mouse settings"
                                        Command="{Binding ResetMouseProfileCommand}"
-                                       Appearance="Secondary"
-                                       VerticalAlignment="Center"
+                                       Style="{StaticResource PageActionButton}"
                                        Margin="0,4,0,0" />
                         </StackPanel>
 
@@ -573,65 +547,54 @@
                             </StackPanel>
                         </WrapPanel>
 
-                        <Border Margin="0,8,0,0"
-                                Padding="12"
-                                CornerRadius="6"
-                                Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}">
-                            <StackPanel>
-                                <ui:TextBlock FontWeight="SemiBold" Text="Live ADS / temporary sensitivity" />
-                                <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                                    <CheckBox Content="Simulate ADS (aim down sights)"
-                                              IsChecked="{Binding AdsSimulationActive, Mode=TwoWay}"
-                                              VerticalAlignment="Center"
-                                              Margin="0,0,18,0" />
-                                    <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Multiplier" VerticalAlignment="Center" Margin="0,0,6,0" />
-                                    <TextBox Width="72"
-                                             Margin="0,0,10,0"
-                                             Text="{Binding TemporarySensitivity, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
-                                    <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Seconds (0 = until cleared)" VerticalAlignment="Center" Margin="0,0,6,0" />
-                                    <TextBox Width="72"
-                                             Margin="0,0,10,0"
-                                             Text="{Binding TemporarySensitivitySeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
-                                    <ui:Button Content="Apply"
-                                               Command="{Binding ApplyTemporarySensitivityCommand}"
-                                               Appearance="Secondary"
-                                               Margin="0,0,8,0" />
-                                    <ui:Button Content="Clear"
-                                               Command="{Binding ClearTemporarySensitivityCommand}"
-                                               Appearance="Secondary" />
-                                </StackPanel>
+                        <Border Style="{StaticResource SectionDivider}" />
+                        <StackPanel Margin="0,16,0,0">
+                            <ui:TextBlock FontSize="14" FontWeight="SemiBold" Text="Live ADS / temporary sensitivity" />
+                            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                <CheckBox Content="Simulate ADS (aim down sights)"
+                                          IsChecked="{Binding AdsSimulationActive, Mode=TwoWay}"
+                                          VerticalAlignment="Center"
+                                          Margin="0,0,16,0" />
+                                <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Multiplier" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <TextBox Width="72"
+                                         Margin="0,0,12,0"
+                                         Text="{Binding TemporarySensitivity, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Seconds (0 = until cleared)" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <TextBox Width="72"
+                                         Margin="0,0,12,0"
+                                         Text="{Binding TemporarySensitivitySeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                <ui:Button Content="Apply"
+                                           Command="{Binding ApplyTemporarySensitivityCommand}"
+                                           Style="{StaticResource PageActionButton}"
+                                           Margin="0,0,12,0" />
+                                <ui:Button Content="Clear"
+                                           Command="{Binding ClearTemporarySensitivityCommand}"
+                                           Style="{StaticResource PageActionButton}" />
                             </StackPanel>
-                        </Border>
+                        </StackPanel>
                     </StackPanel>
-                </ui:Card>
+                </Border>
 
                 <!-- Source arbitration -->
-                <ui:Card Padding="16">
+                <Border Style="{StaticResource SectionCard}">
                     <StackPanel>
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Orientation="Horizontal">
-                                <ui:SymbolIcon Symbol="ArrowSwap24"
-                                               FontSize="18"
-                                               Margin="0,0,8,0"
-                                               VerticalAlignment="Center"
-                                               Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
-                                <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Analog source arbitration" />
-                            </StackPanel>
-                            <ui:Button Grid.Column="1"
-                                       Content="Reset arbitration"
-                                       Command="{Binding ResetArbitrationCommand}"
-                                       Appearance="Secondary" />
-                        </Grid>
-                        <ui:TextBlock Margin="0,4,0,10"
-                                      Appearance="Secondary"
-                                      FontSize="12"
-                                      TextWrapping="Wrap"
-                                      Text="Priority mode lets the highest-priority active source own the stick; Blend mode mixes active sources by weight; Exclusive holds the current owner until it releases." />
                         <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="ArrowSwap24"
+                                           FontSize="18"
+                                           Margin="0,0,8,0"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                            <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Analog source arbitration" />
+                        </StackPanel>
+                        <ui:TextBlock Style="{StaticResource CaptionText}"
+                                      Margin="0,8,0,0"
+                                      Text="Priority mode lets the highest-priority active source own the stick; Blend mode mixes active sources by weight; Exclusive holds the current owner until it releases." />
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                            <ui:Button Content="Reset arbitration"
+                                       Command="{Binding ResetArbitrationCommand}"
+                                       Style="{StaticResource PageActionButton}" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
                             <StackPanel Style="{StaticResource LabField}">
                                 <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Stick" />
                                 <ComboBox Width="120"
@@ -649,7 +612,7 @@
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="220" />
+                                <ColumnDefinition Width="224" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <Grid.RowDefinitions>
@@ -680,10 +643,8 @@
                             </StackPanel>
                         </Grid>
                     </StackPanel>
-                </ui:Card>
+                </Border>
             </StackPanel>
         </ScrollViewer>
-
-
     </Grid>
 </UserControl>

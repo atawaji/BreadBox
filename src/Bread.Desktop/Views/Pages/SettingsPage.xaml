@@ -18,38 +18,37 @@
     </UserControl.Resources>
 
     <ScrollViewer VerticalScrollBarVisibility="Auto"
-                  HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="24,16,24,24">
-            <StackPanel Margin="0,0,0,12">
-                <ui:TextBlock FontTypography="Title" Text="Settings" />
-                <ui:TextBlock Margin="0,4,0,0"
-                              Appearance="Secondary"
-                              Text="Persisted preferences with explicit runtime effects. Changes are validated before anything is saved."
-                              TextWrapping="Wrap" />
-                <ui:TextBlock Margin="0,3,0,0"
-                              Appearance="Secondary"
-                              FontSize="11.5"
+                  HorizontalScrollBarVisibility="Disabled"
+                  Padding="{StaticResource PageContentPadding}">
+        <StackPanel MaxWidth="{StaticResource PageContentMaxWidth}"
+                    HorizontalAlignment="Stretch">
+            <StackPanel Style="{StaticResource PageHeader}">
+                <ui:TextBlock Style="{StaticResource PageTitleText}" Text="Settings" />
+                <ui:TextBlock Style="{StaticResource PageSubtitleText}"
+                              Text="Persisted preferences with explicit runtime effects. Changes are validated before anything is saved." />
+                <ui:TextBlock Margin="0,8,0,0"
+                              Style="{StaticResource CaptionText}"
                               TextTrimming="CharacterEllipsis">
                     <Run Text="Settings file: " /><Run Text="{Binding Settings.SettingsFilePath, Mode=OneWay}" />
                 </ui:TextBlock>
             </StackPanel>
 
             <!-- Save / revert / status -->
-            <ui:Card Padding="16,14" VerticalAlignment="Stretch">
+            <Border Style="{StaticResource SectionCard}">
                 <StackPanel>
-                    <StackPanel Orientation="Horizontal">
+                    <StackPanel Style="{StaticResource ActionRow}" Margin="0">
                         <ui:Button Content="Save settings"
                                    Command="{Binding Settings.SaveCommand}"
                                    Icon="{ui:SymbolIcon Save24}"
-                                   Appearance="Primary" />
+                                   Style="{StaticResource PagePrimaryButton}" />
                         <ui:Button Content="Revert edits"
                                    Command="{Binding Settings.RevertCommand}"
                                    Icon="{ui:SymbolIcon ArrowUndo24}"
-                                   Appearance="Secondary"
-                                   Margin="8,0,0,0"
+                                   Style="{StaticResource PageActionButton}"
+                                   Margin="12,0,0,0"
                                    ToolTip="Discard unsaved form edits and reload the persisted settings." />
                     </StackPanel>
-                    <ui:TextBlock Margin="0,10,0,0"
+                    <ui:TextBlock Margin="0,16,0,0"
                                   FontSize="12.5"
                                   Text="{Binding Settings.StatusMessage, Mode=OneWay}"
                                   TextWrapping="Wrap">
@@ -65,25 +64,25 @@
                             </Style>
                         </ui:TextBlock.Style>
                     </ui:TextBlock>
-                    <ui:TextBlock Margin="0,6,0,0"
+                    <ui:TextBlock Margin="0,8,0,0"
                                   FontSize="12.5"
                                   Foreground="{DynamicResource SystemFillColorCriticalBrush}"
                                   Text="{Binding Settings.ValidationErrors, Mode=OneWay}"
                                   TextWrapping="Wrap" />
                 </StackPanel>
-            </ui:Card>
+            </Border>
 
             <!-- General -->
-            <ui:Card Margin="0,12,0,0" Padding="16,14" VerticalAlignment="Stretch">
+            <Border Style="{StaticResource SectionCard}">
                 <StackPanel>
                     <StackPanel Orientation="Horizontal">
                         <ui:SymbolIcon Symbol="Settings24"
                                        FontSize="18"
                                        Margin="0,0,8,0"
                                        VerticalAlignment="Center" />
-                        <ui:TextBlock FontSize="15" FontWeight="SemiBold" Text="General" />
+                        <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="General" />
                     </StackPanel>
-                    <ui:TextBlock Margin="0,3,0,10"
+                    <ui:TextBlock Margin="0,8,0,16"
                                   Style="{StaticResource CaptionText}"
                                   Text="Window and tray behavior applies immediately. Theme applies when saved. Start minimized applies at the next launch." />
                     <CheckBox Content="Start with Windows (current user)"
@@ -91,49 +90,49 @@
                               ToolTip="Adds or removes Bread in the current user's Run registry key when settings are saved." />
                     <CheckBox Content="Start minimized (next launch)"
                               IsChecked="{Binding Settings.StartMinimized, Mode=TwoWay}"
-                              Margin="0,6,0,0" />
+                              Margin="0,8,0,0" />
                     <CheckBox Content="Minimize to system tray instead of the taskbar"
                               IsChecked="{Binding Settings.MinimizeToTray, Mode=TwoWay}"
-                              Margin="0,6,0,0" />
+                              Margin="0,8,0,0" />
                     <CheckBox Content="Close to system tray (capture and hotkeys keep running)"
                               IsChecked="{Binding Settings.CloseToTray, Mode=TwoWay}"
-                              Margin="0,6,0,0" />
-                    <Grid Margin="0,12,0,0">
+                              Margin="0,8,0,0" />
+                    <Grid Margin="0,16,0,0">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="200" />
+                            <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <StackPanel Margin="0,0,14,8" VerticalAlignment="Center">
+                        <StackPanel Margin="0,0,0,8" VerticalAlignment="Center">
                             <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Theme" />
                             <ComboBox AutomationProperties.Name="Theme"
                                       ItemsSource="{Binding Settings.ThemeOptions}"
                                       SelectedItem="{Binding Settings.Theme, Mode=TwoWay}" />
                         </StackPanel>
-                        <StackPanel Grid.Column="1" Margin="0,0,0,8" VerticalAlignment="Center">
+                        <StackPanel Grid.Column="1" Margin="16,0,0,8" VerticalAlignment="Center">
                             <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Language" />
                             <ui:TextBlock VerticalAlignment="Center" Text="{Binding Settings.LanguageText, Mode=OneWay}" />
-                            <ui:TextBlock Appearance="Secondary"
-                                          FontSize="11.5"
+                            <ui:TextBlock Margin="0,4,0,0"
+                                          Style="{StaticResource CaptionText}"
                                           Text="Only en-US ships in this build." />
                         </StackPanel>
                     </Grid>
                 </StackPanel>
-            </ui:Card>
+            </Border>
 
             <!-- Performance -->
-            <ui:Card Margin="0,12,0,0" Padding="16,14" VerticalAlignment="Stretch">
+            <Border Style="{StaticResource SectionCard}">
                 <StackPanel>
                     <StackPanel Orientation="Horizontal">
                         <ui:SymbolIcon Symbol="TopSpeed24"
                                        FontSize="18"
                                        Margin="0,0,8,0"
                                        VerticalAlignment="Center" />
-                        <ui:TextBlock FontSize="15" FontWeight="SemiBold" Text="Performance" />
+                        <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Performance" />
                     </StackPanel>
-                    <ui:TextBlock Margin="0,3,0,10"
+                    <ui:TextBlock Margin="0,8,0,16"
                                   Style="{StaticResource CaptionText}"
                                   Text="Consumed when the host pipeline is composed. Saving any change here requires restarting Bread to take effect." />
-                    <StackPanel Margin="0,0,0,10" HorizontalAlignment="Left">
+                    <StackPanel Margin="0,0,0,16" HorizontalAlignment="Left">
                         <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Processing mode" />
                         <ComboBox Width="220"
                                   AutomationProperties.Name="Processing mode"
@@ -141,19 +140,19 @@
                                   SelectedItem="{Binding Settings.ProcessingMode, Mode=TwoWay}" />
                     </StackPanel>
                     <WrapPanel>
-                        <StackPanel Margin="0,0,18,10">
+                        <StackPanel Margin="0,0,16,8">
                             <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Input queue capacity (16-65536)" />
                             <TextBox Style="{StaticResource SettingsNumberBox}"
                                      AutomationProperties.Name="Input queue capacity"
                                      Text="{Binding Settings.InputQueueCapacity, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                         </StackPanel>
-                        <StackPanel Margin="0,0,18,10">
+                        <StackPanel Margin="0,0,16,8">
                             <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Movement queue capacity (4-4096)" />
                             <TextBox Style="{StaticResource SettingsNumberBox}"
                                      AutomationProperties.Name="Movement queue capacity"
                                      Text="{Binding Settings.MovementQueueCapacity, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                         </StackPanel>
-                        <StackPanel Margin="0,0,18,10">
+                        <StackPanel Margin="0,0,16,8">
                             <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Stuck-key timeout seconds (1-120)" />
                             <TextBox Style="{StaticResource SettingsNumberBox}"
                                      AutomationProperties.Name="Stuck-key timeout seconds"
@@ -161,23 +160,23 @@
                         </StackPanel>
                     </WrapPanel>
                 </StackPanel>
-            </ui:Card>
+            </Border>
 
             <!-- Input -->
-            <ui:Card Margin="0,12,0,0" Padding="16,14" VerticalAlignment="Stretch">
+            <Border Style="{StaticResource SectionCard}">
                 <StackPanel>
                     <StackPanel Orientation="Horizontal">
                         <ui:SymbolIcon Symbol="Keyboard24"
                                        FontSize="18"
                                        Margin="0,0,8,0"
                                        VerticalAlignment="Center" />
-                        <ui:TextBlock FontSize="15" FontWeight="SemiBold" Text="Input" />
+                        <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Input" />
                     </StackPanel>
-                    <ui:TextBlock Margin="0,3,0,10"
+                    <ui:TextBlock Margin="0,8,0,16"
                                   Style="{StaticResource CaptionText}"
                                   Text="The mouse movement dead zone is applied live when the composed Raw Input monitor supports it. Start capture on startup applies at the next launch." />
                     <WrapPanel>
-                        <StackPanel Margin="0,0,24,10">
+                        <StackPanel Margin="0,0,24,8">
                             <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Mouse movement dead zone (0-12)" />
                             <TextBox Style="{StaticResource SettingsNumberBox}"
                                      AutomationProperties.Name="Mouse movement dead zone"
@@ -186,30 +185,30 @@
                         <CheckBox Content="Start input capture on startup"
                                   IsChecked="{Binding Settings.StartCaptureOnStartup, Mode=TwoWay}"
                                   VerticalAlignment="Bottom"
-                                  Margin="0,0,0,10" />
+                                  Margin="0,0,0,8" />
                     </WrapPanel>
                 </StackPanel>
-            </ui:Card>
+            </Border>
 
             <!-- Profiles -->
-            <ui:Card Margin="0,12,0,0" Padding="16,14" VerticalAlignment="Stretch">
+            <Border Style="{StaticResource SectionCard}">
                 <StackPanel>
                     <StackPanel Orientation="Horizontal">
                         <ui:SymbolIcon Symbol="Apps24"
                                        FontSize="18"
                                        Margin="0,0,8,0"
                                        VerticalAlignment="Center" />
-                        <ui:TextBlock FontSize="15" FontWeight="SemiBold" Text="Game profiles" />
+                        <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Game profiles" />
                     </StackPanel>
-                    <ui:TextBlock Margin="0,3,0,10"
+                    <ui:TextBlock Margin="0,8,0,16"
                                   Style="{StaticResource CaptionText}"
                                   Text="Automatic switching and the poll interval are applied live. Disabling automatic switching clears the active game profile and stops polling." />
                     <WrapPanel>
                         <CheckBox Content="Automatic game-profile switching"
                                   IsChecked="{Binding Settings.AutomaticSwitchingEnabled, Mode=TwoWay}"
                                   VerticalAlignment="Center"
-                                  Margin="0,0,24,6" />
-                        <StackPanel Margin="0,0,0,6">
+                                  Margin="0,0,24,8" />
+                        <StackPanel Margin="0,0,0,8">
                             <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Poll interval seconds (1-60)" />
                             <TextBox Style="{StaticResource SettingsNumberBox}"
                                      AutomationProperties.Name="Profile poll interval seconds"
@@ -217,50 +216,70 @@
                         </StackPanel>
                     </WrapPanel>
                 </StackPanel>
-            </ui:Card>
+            </Border>
 
             <!-- Diagnostics -->
-            <ui:Card Margin="0,12,0,0" Padding="16,14" VerticalAlignment="Stretch">
+            <Border Style="{StaticResource SectionCard}">
                 <StackPanel>
                     <StackPanel Orientation="Horizontal">
                         <ui:SymbolIcon Symbol="Pulse24"
                                        FontSize="18"
                                        Margin="0,0,8,0"
                                        VerticalAlignment="Center" />
-                        <ui:TextBlock FontSize="15" FontWeight="SemiBold" Text="Diagnostics" />
+                        <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Diagnostics" />
                     </StackPanel>
-                    <ui:TextBlock Margin="0,3,0,10"
+                    <ui:TextBlock Margin="0,8,0,16"
                                   Style="{StaticResource CaptionText}"
                                   Text="Diagnostics snapshot refresh interval, applied live to the Desktop activity timer." />
-                    <StackPanel Margin="0,0,0,4">
+                    <StackPanel>
                         <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Refresh interval milliseconds (250-5000)" />
                         <TextBox Style="{StaticResource SettingsNumberBox}"
                                  AutomationProperties.Name="Diagnostics refresh interval milliseconds"
                                      Text="{Binding Settings.RefreshIntervalMs, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                     </StackPanel>
-                    <CheckBox Margin="0,10,0,0"
+                    <CheckBox Margin="0,16,0,0"
                               AutomationProperties.Name="Enable developer mode"
                               Content="Enable developer mode"
                               IsChecked="{Binding Settings.DeveloperMode, Mode=TwoWay}" />
-                    <ui:TextBlock Margin="0,4,0,0"
-                                  Appearance="Secondary"
-                                  FontSize="11.5"
-                                  TextWrapping="Wrap"
+                    <ui:TextBlock Margin="0,8,0,0"
+                                  Style="{StaticResource CaptionText}"
                                   Text="Reveals the Diagnostics Lab page (live input monitor, pipeline viewers, graphs, macro/profile history, health monitors, compatibility report and diagnostics bundle export) and extended environment readouts. Off by default so the normal UI stays uncluttered." />
+                </StackPanel>
+            </Border>
+
+            <!-- Setup wizard -->
+            <ui:Card Margin="0,12,0,0" Padding="16,14" VerticalAlignment="Stretch">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <ui:SymbolIcon Symbol="ArrowClockwise24"
+                                       FontSize="18"
+                                       Margin="0,0,8,0"
+                                       VerticalAlignment="Center" />
+                        <ui:TextBlock FontSize="15" FontWeight="SemiBold" Text="Setup wizard" />
+                    </StackPanel>
+                    <ui:TextBlock Margin="0,3,0,10"
+                                  Style="{StaticResource CaptionText}"
+                                  Text="Reopens the first-run setup wizard at the Welcome step: environment check, scenario, devices, preset and optional preferences. Saving this page keeps your setup completion state and answers intact; only finishing the wizard changes them." />
+                    <StackPanel Orientation="Horizontal">
+                        <ui:Button Content="Run setup again"
+                                   Command="{Binding Setup.OpenCommand}"
+                                   Icon="{ui:SymbolIcon ArrowClockwise24}"
+                                   Style="{StaticResource PageActionButton}" />
+                    </StackPanel>
                 </StackPanel>
             </ui:Card>
 
             <!-- Updates -->
-            <ui:Card Margin="0,12,0,0" Padding="16,14" VerticalAlignment="Stretch">
+            <Border Style="{StaticResource SectionCard}">
                 <StackPanel>
                     <StackPanel Orientation="Horizontal">
                         <ui:SymbolIcon Symbol="ArrowDownload24"
                                        FontSize="18"
                                        Margin="0,0,8,0"
                                        VerticalAlignment="Center" />
-                        <ui:TextBlock FontSize="15" FontWeight="SemiBold" Text="Updates" />
+                        <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Updates" />
                     </StackPanel>
-                    <ui:TextBlock Margin="0,3,0,10"
+                    <ui:TextBlock Margin="0,8,0,16"
                                   Style="{StaticResource CaptionText}"
                                   Text="Stable receives normal releases only; Preview also receives prereleases. The startup check only reads the release feed and notifies when a newer version exists — downloading and installing is always an explicit action on the Install &amp; Update page. Changes apply when saved." />
                     <StackPanel Margin="0,0,0,8" HorizontalAlignment="Left">
@@ -270,68 +289,55 @@
                                   ItemsSource="{Binding Settings.UpdateChannelOptions}"
                                   SelectedItem="{Binding Settings.UpdateChannel, Mode=TwoWay}" />
                     </StackPanel>
-                    <CheckBox Margin="0,2,0,0"
+                    <CheckBox
                               AutomationProperties.Name="Check for updates on startup"
                               Content="Check for updates on startup"
                               IsChecked="{Binding Settings.CheckForUpdatesOnStartup, Mode=TwoWay}" />
-                    <ui:TextBlock Margin="0,4,0,0"
-                                  Appearance="Secondary"
-                                  FontSize="11.5"
-                                  TextWrapping="Wrap"
+                    <ui:TextBlock Margin="0,8,0,0"
+                                  Style="{StaticResource CaptionText}"
                                   Text="Updates require an authenticode-signed Bread.exe, or an explicit unsigned override for locally built packages. Program files live under %LocalAppData%\Programs\Bread; uninstalling preserves your configuration and profiles in %LocalAppData%\Bread." />
                 </StackPanel>
-            </ui:Card>
+            </Border>
 
             <!-- Hotkeys -->
-            <ui:Card Margin="0,12,0,0" Padding="16,14" VerticalAlignment="Stretch">
+            <Border Style="{StaticResource SectionCard}">
                 <StackPanel>
                     <StackPanel Orientation="Horizontal">
                         <ui:SymbolIcon Symbol="Keyboard24"
                                        FontSize="18"
                                        Margin="0,0,8,0"
                                        VerticalAlignment="Center" />
-                        <ui:TextBlock FontSize="15" FontWeight="SemiBold" Text="Global hotkeys" />
+                        <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Global hotkeys" />
                     </StackPanel>
-                    <ui:TextBlock Margin="0,3,0,10"
+                    <ui:TextBlock Margin="0,8,0,16"
                                   Style="{StaticResource CaptionText}"
                                   Text="Global shortcuts register with Windows when settings are saved. Use chords such as Ctrl+Alt+F9, Win+Shift+S or F10; leave a field empty to unbind it. Duplicate chords are rejected before saving." />
                     <CheckBox Content="Enable global hotkeys"
                               IsChecked="{Binding Settings.HotkeysEnabled, Mode=TwoWay}"
-                              Margin="0,0,0,8" />
+                              Margin="0,0,0,16" />
                     <ItemsControl ItemsSource="{Binding Settings.Hotkeys}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Grid Margin="0,0,0,7">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="290" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <ui:TextBlock VerticalAlignment="Center"
-                                                  Text="{Binding DisplayName}"
-                                                  TextWrapping="Wrap" />
-                                    <TextBox Grid.Column="1"
-                                             AutomationProperties.Name="{Binding DisplayName}"
-                                             Margin="12,0,0,0"
+                                <StackPanel Margin="0,0,0,16">
+                                    <ui:TextBlock Style="{StaticResource FieldLabel}"
+                                                  Text="{Binding DisplayName}" />
+                                    <TextBox AutomationProperties.Name="{Binding DisplayName}"
+                                             Width="260"
                                              MaxWidth="260"
                                              HorizontalAlignment="Left"
                                              MinWidth="220"
                                              Text="{Binding Gesture, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                                </Grid>
+                                </StackPanel>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                    <ui:TextBlock Margin="0,6,0,0"
-                                  Appearance="Secondary"
-                                  FontSize="12"
-                                  Text="{Binding HotkeyStatusText, Mode=OneWay}"
-                                  TextWrapping="Wrap" />
-                    <ui:TextBlock Margin="0,3,0,0"
-                                  Appearance="Secondary"
-                                  FontSize="11.5"
-                                  Text="Emergency stop (Ctrl+Alt+Delete gesture) always stops emulation and releases every virtual control."
-                                  TextWrapping="Wrap" />
+                    <ui:TextBlock Margin="0,0,0,8"
+                                  Style="{StaticResource CaptionText}"
+                                  Text="{Binding HotkeyStatusText, Mode=OneWay}" />
+                    <ui:TextBlock Style="{StaticResource CaptionText}"
+                                  Text="Emergency stop (Ctrl+Alt+Delete gesture) always stops emulation and releases every virtual control." />
                 </StackPanel>
-            </ui:Card>
+            </Border>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

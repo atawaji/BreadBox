@@ -42,6 +42,16 @@ public sealed class ControllerOutputService
     /// <summary>Contributor identifier used by controller output tests.</summary>
     public const string OutputTestContributor = "output-test";
 
+    /// <summary>Contributor identifier used by physical gamepad passthrough.</summary>
+    public const string GamepadPassthroughContributor = "gamepad-passthrough";
+
+    /// <summary>
+    /// Prefix shared by every integration-owned contributor (for example
+    /// <c>integration:aim-assist</c>). Integrations have the lowest axis tie priority so a
+    /// local contributor with the same magnitude always wins a tie.
+    /// </summary>
+    public const string IntegrationContributorPrefix = "integration:";
+
     private readonly IVirtualGamepad _gamepad;
     private readonly object _sync = new();
     private readonly Dictionary<string, ContributorState> _contributors = new(StringComparer.Ordinal);
@@ -605,6 +615,7 @@ public sealed class ControllerOutputService
         _ when contributor.StartsWith("preset.chord:", StringComparison.Ordinal) => 5,
         _ when contributor.StartsWith(VisualProfileContributor + ":", StringComparison.Ordinal) => 1,
         _ when contributor.StartsWith(PresetContributor + ":", StringComparison.Ordinal) => 2,
+        _ when contributor.StartsWith(IntegrationContributorPrefix, StringComparison.Ordinal) => 200,
         _ => 100,
     };
 

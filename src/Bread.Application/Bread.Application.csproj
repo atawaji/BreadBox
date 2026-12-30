@@ -14,6 +14,7 @@
   <ItemGroup>
     <ProjectReference Include="../Bread.Core/Bread.Core.csproj" />
     <ProjectReference Include="../Bread.Infrastructure/Bread.Infrastructure.csproj" />
+    <ProjectReference Include="../Bread.Integrations.Protocol/Bread.Integrations.Protocol.csproj" />
     <InternalsVisibleTo Include="Bread.Application.Tests" />
   </ItemGroup>
 

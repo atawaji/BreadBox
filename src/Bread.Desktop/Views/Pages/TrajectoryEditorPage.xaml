@@ -20,103 +20,88 @@
         </Style>
     </UserControl.Resources>
 
-    <Grid Margin="24,16,24,16">
+    <Grid Margin="{StaticResource PageContentPadding}"
+          MaxWidth="{StaticResource PageContentMaxWidth}"
+          HorizontalAlignment="Stretch">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
         <!-- Header -->
-        <Grid Margin="0,0,0,12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <StackPanel>
-                <ui:TextBlock FontTypography="Title" Text="Trajectories" />
-                <ui:TextBlock Margin="0,4,0,0"
-                              Appearance="Secondary"
-                              TextWrapping="Wrap"
-                              Text="Author analogue stick trajectories: waypoints, bezier handles, timing, direction, loop mode and key triggers. Saved trajectories play through the Core trajectory engine and the same motion arbiter as the Analog Lab." />
-                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                    <ui:TextBlock FontSize="12"
-                                  Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
-                                  Text="{Binding StatusMessage}" />
-                    <ui:TextBlock Margin="8,0,0,0"
-                                  FontSize="12"
-                                  FontWeight="SemiBold"
-                                  Foreground="{DynamicResource SystemFillColorCautionBrush}"
-                                  Text="Unsaved changes"
-                                  Visibility="{Binding HasUnsavedChanges, Converter={StaticResource BoolToVisibility}}" />
-                </StackPanel>
+        <StackPanel Style="{StaticResource PageHeader}">
+            <ui:TextBlock Style="{StaticResource PageTitleText}" Text="Trajectories" />
+            <ui:TextBlock Style="{StaticResource PageSubtitleText}"
+                          Text="Author analogue stick trajectories: waypoints, bezier handles, timing, direction, loop mode and key triggers. Saved trajectories play through the Core trajectory engine and the same motion arbiter as the Analog Lab." />
+            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                <ui:TextBlock FontSize="12"
+                              Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
+                              Text="{Binding StatusMessage}" />
+                <ui:TextBlock Margin="8,0,0,0"
+                              FontSize="12"
+                              FontWeight="SemiBold"
+                              Foreground="{DynamicResource SystemFillColorCautionBrush}"
+                              Text="Unsaved changes"
+                              Visibility="{Binding HasUnsavedChanges, Converter={StaticResource BoolToVisibility}}" />
             </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+            <StackPanel Style="{StaticResource ActionRow}">
                 <ui:Button Content="Test"
                            Command="{Binding TestCommand}"
                            Icon="{ui:SymbolIcon Play24}"
-                           Appearance="Primary"
-                           Margin="0,0,8,0"
+                           Style="{StaticResource PageActionButton}"
+                           Margin="0,0,12,0"
                            ToolTip="Play the valid draft on the host trajectory engine (emulation must be running)." />
                 <ui:Button Content="Cancel playback"
                            Command="{Binding CancelCommand}"
                            Icon="{ui:SymbolIcon Stop24}"
-                           Appearance="Secondary"
-                           Margin="0,0,8,0" />
+                           Style="{StaticResource PageActionButton}"
+                           Margin="0,0,12,0" />
                 <ui:Button Content="Save"
                            Command="{Binding SaveCommand}"
                            Icon="{ui:SymbolIcon Save24}"
-                           Appearance="Primary"
-                           Margin="0,0,8,0" />
+                           Style="{StaticResource PagePrimaryButton}"
+                           Margin="0,0,12,0" />
                 <ui:Button Content="Delete"
                            Command="{Binding DeleteCommand}"
                            Icon="{ui:SymbolIcon Delete24}"
-                           Appearance="Secondary" />
+                           Style="{StaticResource PageDangerButton}" />
             </StackPanel>
-        </Grid>
+        </StackPanel>
 
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="300" />
+                <ColumnDefinition Width="304" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
             <!-- Left column: saved library and templates -->
             <ScrollViewer Grid.Column="0"
-                          Margin="0,0,12,0"
+                          Margin="0,0,16,0"
                           HorizontalScrollBarVisibility="Disabled"
                           VerticalScrollBarVisibility="Auto">
-                <StackPanel Margin="0,0,8,24">
-                    <ui:Card Padding="16" Margin="0,0,0,12">
+                <StackPanel Margin="0,0,8,8">
+                    <Border Style="{StaticResource SectionCard}">
                         <StackPanel>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Orientation="Horizontal">
-                                    <ui:SymbolIcon Symbol="ArrowRouting24"
-                                                   FontSize="18"
-                                                   Margin="0,0,8,0"
-                                                   VerticalAlignment="Center"
-                                                   Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
-                                    <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Saved library" />
-                                </StackPanel>
-                                <ui:Button Grid.Column="1"
-                                           Content="New"
-                                           Command="{Binding NewCommand}"
-                                           Appearance="Secondary"
-                                           Margin="0,0,6,0" />
-                                <ui:Button Grid.Column="2"
-                                           Content="Duplicate"
-                                           Command="{Binding DuplicateCommand}"
-                                           Appearance="Secondary" />
-                            </Grid>
-                            <ui:TextBlock Margin="0,6,0,8"
-                                          Appearance="Secondary"
-                                          FontSize="12"
-                                          TextWrapping="Wrap"
+                            <StackPanel Orientation="Horizontal">
+                                <ui:SymbolIcon Symbol="ArrowRouting24"
+                                               FontSize="18"
+                                               Margin="0,0,8,0"
+                                               VerticalAlignment="Center"
+                                               Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                                <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Saved library" />
+                            </StackPanel>
+                            <ui:TextBlock Style="{StaticResource CaptionText}"
+                                          Margin="0,8,0,0"
                                           Text="{Binding LibraryStatusText}" />
+                            <StackPanel Orientation="Horizontal" Margin="0,12,0,12">
+                                <ui:Button Content="New"
+                                           Command="{Binding NewCommand}"
+                                           Style="{StaticResource PageActionButton}"
+                                           Margin="0,0,12,0" />
+                                <ui:Button Content="Duplicate"
+                                           Command="{Binding DuplicateCommand}"
+                                           Style="{StaticResource PageActionButton}" />
+                            </StackPanel>
                             <ListBox ItemsSource="{Binding SavedTrajectories}"
                                      SelectedItem="{Binding SelectedSaved, Mode=TwoWay}"
                                      DisplayMemberPath="Name"
@@ -125,15 +110,13 @@
                                      ScrollViewer.VerticalScrollBarVisibility="Auto"
                                      ToolTip="A saved trajectory you select loads into the editor. Unsaved edits trigger a discard prompt." />
                             <ui:TextBlock Margin="0,8,0,0"
-                                          Appearance="Secondary"
-                                          FontSize="12"
-                                          TextWrapping="Wrap"
+                                          Style="{StaticResource CaptionText}"
                                           Text="{Binding SelectedSaved.Summary}"
                                           Visibility="{Binding SelectedSaved, Converter={StaticResource BoolToVisibility}}" />
                         </StackPanel>
-                    </ui:Card>
+                    </Border>
 
-                    <ui:Card Padding="16">
+                    <Border Style="{StaticResource SectionCard}">
                         <StackPanel>
                             <StackPanel Orientation="Horizontal">
                                 <ui:SymbolIcon Symbol="Flash24"
@@ -141,29 +124,24 @@
                                                Margin="0,0,8,0"
                                                VerticalAlignment="Center"
                                                Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
-                                <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Templates" />
+                                <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Templates" />
                             </StackPanel>
-                            <ui:TextBlock Margin="0,4,0,10"
-                                          Appearance="Secondary"
-                                          FontSize="12"
-                                          TextWrapping="Wrap"
+                            <ui:TextBlock Style="{StaticResource CaptionText}"
+                                          Margin="0,8,0,0"
                                           Text="Templates load as unsaved drafts. Tune the path, timing and triggers, then save under a new name." />
-                            <ItemsControl ItemsSource="{Binding Templates}">
+                            <ItemsControl ItemsSource="{Binding Templates}" Margin="0,12,0,0">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Margin="0,0,0,8"
-                                                Padding="10,8"
-                                                CornerRadius="6"
-                                                Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}">
+                                        <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                BorderThickness="0,1,0,0"
+                                                Padding="0,12">
                                             <StackPanel>
                                                 <ui:TextBlock FontWeight="SemiBold" Text="{Binding Name}" />
-                                                <ui:TextBlock Margin="0,2,0,6"
-                                                              Appearance="Secondary"
-                                                              FontSize="11.5"
-                                                              TextWrapping="Wrap"
+                                                <ui:TextBlock Margin="0,2,0,8"
+                                                              Style="{StaticResource CaptionText}"
                                                               Text="{Binding Description}" />
                                                 <ui:Button Content="Load template"
-                                                           Appearance="Secondary"
+                                                           Style="{StaticResource PageActionButton}"
                                                            HorizontalAlignment="Left"
                                                            Command="{Binding DataContext.ApplyTemplateCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                            CommandParameter="{Binding}" />
@@ -173,7 +151,7 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </StackPanel>
-                    </ui:Card>
+                    </Border>
                 </StackPanel>
             </ScrollViewer>
 
@@ -181,8 +159,8 @@
             <ScrollViewer Grid.Column="1"
                           HorizontalScrollBarVisibility="Disabled"
                           VerticalScrollBarVisibility="Auto">
-                <StackPanel Margin="0,0,8,24">
-                    <ui:Card Padding="16" Margin="0,0,0,12">
+                <StackPanel Margin="0,0,8,8">
+                    <Border Style="{StaticResource SectionCard}">
                         <StackPanel>
                             <StackPanel Orientation="Horizontal">
                                 <ui:SymbolIcon Symbol="Edit24"
@@ -190,7 +168,7 @@
                                                Margin="0,0,8,0"
                                                VerticalAlignment="Center"
                                                Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
-                                <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Trajectory definition" />
+                                <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Trajectory definition" />
                                 <Border Style="{StaticResource Badge}" Margin="10,0,0,0">
                                     <ui:TextBlock FontSize="11"
                                                   Text="{Binding IsDraftValid, Converter={StaticResource FriendlyEnumDisplay}, StringFormat=Valid: {0}}" />
@@ -277,64 +255,54 @@
                                 </StackPanel>
                             </WrapPanel>
 
-                            <Border Margin="0,4,0,0"
-                                    Padding="12"
-                                    CornerRadius="6"
-                                    Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}">
-                                <StackPanel>
-                                    <WrapPanel>
-                                        <StackPanel Style="{StaticResource TrajectoryField}">
-                                            <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Scale X" />
-                                            <TextBox Style="{StaticResource TrajectoryNumberBox}"
-                                                     Text="{Binding ScaleX, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
-                                        </StackPanel>
-                                        <StackPanel Style="{StaticResource TrajectoryField}">
-                                            <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Scale Y" />
-                                            <TextBox Style="{StaticResource TrajectoryNumberBox}"
-                                                     Text="{Binding ScaleY, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
-                                        </StackPanel>
-                                        <ui:Button Content="Apply scale"
-                                                   Command="{Binding ApplyScaleCommand}"
-                                                   Appearance="Secondary"
-                                                   VerticalAlignment="Center"
-                                                   Margin="0,4,8,0" />
-                                        <StackPanel Style="{StaticResource TrajectoryField}">
-                                            <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Rotate degrees" />
-                                            <TextBox Style="{StaticResource TrajectoryNumberBox}"
-                                                     Text="{Binding RotationDegrees, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
-                                        </StackPanel>
-                                        <ui:Button Content="Apply rotation"
-                                                   Command="{Binding ApplyRotationCommand}"
-                                                   Appearance="Secondary"
-                                                   VerticalAlignment="Center"
-                                                   Margin="0,4,8,0" />
-                                        <ui:Button Content="Mirror X"
-                                                   Command="{Binding MirrorXCommand}"
-                                                   Appearance="Secondary"
-                                                   VerticalAlignment="Center"
-                                                   Margin="0,4,4,0" />
-                                        <ui:Button Content="Mirror Y"
-                                                   Command="{Binding MirrorYCommand}"
-                                                   Appearance="Secondary"
-                                                   VerticalAlignment="Center"
-                                                   Margin="0,4,8,0" />
-                                        <StackPanel Style="{StaticResource TrajectoryField}">
-                                            <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Target duration (s)" />
-                                            <TextBox Style="{StaticResource TrajectoryNumberBox}"
-                                                     Text="{Binding TargetDurationSeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
-                                        </StackPanel>
-                                        <ui:Button Content="Set duration"
-                                                   Command="{Binding SetDurationCommand}"
-                                                   Appearance="Secondary"
-                                                   VerticalAlignment="Center"
-                                                   Margin="0,4,0,0" />
-                                    </WrapPanel>
-                                    <ui:TextBlock Appearance="Secondary"
-                                                  FontSize="11.5"
-                                                  TextWrapping="Wrap"
-                                                  Text="Transforms rewrite the waypoints in place. Scaling, rotation and mirroring clamp to the stick's unit circle; setting duration rescales every waypoint time evenly." />
-                                </StackPanel>
-                            </Border>
+                            <Border Style="{StaticResource SectionDivider}" />
+                            <StackPanel Margin="0,16,0,0">
+                                <WrapPanel>
+                                    <StackPanel Style="{StaticResource TrajectoryField}">
+                                        <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Scale X" />
+                                        <TextBox Style="{StaticResource TrajectoryNumberBox}"
+                                                 Text="{Binding ScaleX, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                    </StackPanel>
+                                    <StackPanel Style="{StaticResource TrajectoryField}">
+                                        <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Scale Y" />
+                                        <TextBox Style="{StaticResource TrajectoryNumberBox}"
+                                                 Text="{Binding ScaleY, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                    </StackPanel>
+                                    <ui:Button Content="Apply scale"
+                                               Command="{Binding ApplyScaleCommand}"
+                                               Style="{StaticResource PageActionButton}"
+                                               Margin="0,4,12,0" />
+                                    <StackPanel Style="{StaticResource TrajectoryField}">
+                                        <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Rotate degrees" />
+                                        <TextBox Style="{StaticResource TrajectoryNumberBox}"
+                                                 Text="{Binding RotationDegrees, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                    </StackPanel>
+                                    <ui:Button Content="Apply rotation"
+                                               Command="{Binding ApplyRotationCommand}"
+                                               Style="{StaticResource PageActionButton}"
+                                               Margin="0,4,12,0" />
+                                    <ui:Button Content="Mirror X"
+                                               Command="{Binding MirrorXCommand}"
+                                               Style="{StaticResource PageActionButton}"
+                                               Margin="0,4,8,0" />
+                                    <ui:Button Content="Mirror Y"
+                                               Command="{Binding MirrorYCommand}"
+                                               Style="{StaticResource PageActionButton}"
+                                               Margin="0,4,12,0" />
+                                    <StackPanel Style="{StaticResource TrajectoryField}">
+                                        <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Target duration (s)" />
+                                        <TextBox Style="{StaticResource TrajectoryNumberBox}"
+                                                 Text="{Binding TargetDurationSeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                    </StackPanel>
+                                    <ui:Button Content="Set duration"
+                                               Command="{Binding SetDurationCommand}"
+                                               Style="{StaticResource PageActionButton}"
+                                               Margin="0,4,0,0" />
+                                </WrapPanel>
+                                <ui:TextBlock Style="{StaticResource CaptionText}"
+                                              Margin="0,8,0,0"
+                                              Text="Transforms rewrite the waypoints in place. Scaling, rotation and mirroring clamp to the stick's unit circle; setting duration rescales every waypoint time evenly." />
+                            </StackPanel>
 
                             <ItemsControl ItemsSource="{Binding ValidationErrors}" Margin="0,8,0,0">
                                 <ItemsControl.ItemTemplate>
@@ -347,9 +315,9 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </StackPanel>
-                    </ui:Card>
+                    </Border>
 
-                    <ui:Card Padding="16" Margin="0,0,0,12">
+                    <Border Style="{StaticResource SectionCard}">
                         <StackPanel>
                             <Grid>
                                 <Grid.ColumnDefinitions>
@@ -362,22 +330,20 @@
                                                    Margin="0,0,8,0"
                                                    VerticalAlignment="Center"
                                                    Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
-                                    <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Waypoints and preview" />
+                                    <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Waypoints and preview" />
                                 </StackPanel>
                                 <ui:Button Grid.Column="1"
                                            Content="Add waypoint"
                                            Command="{Binding AddWaypointCommand}"
-                                           Appearance="Secondary" />
+                                           Style="{StaticResource PageActionButton}" />
                             </Grid>
-                            <ui:TextBlock Margin="0,4,0,10"
-                                          Appearance="Secondary"
-                                          FontSize="12"
-                                          TextWrapping="Wrap"
+                            <ui:TextBlock Style="{StaticResource CaptionText}"
+                                          Margin="0,8,0,0"
                                           Text="Time is measured in seconds from playback start and must increase between waypoints. Segment controls the curve from a waypoint to the next. In/out handles are relative offsets from the waypoint and only apply to cubic segments." />
 
-                            <Grid Margin="0,0,0,10">
+                            <Grid Margin="0,16,0,0">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="210" />
+                                    <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <Border Grid.Column="0"
@@ -411,8 +377,8 @@
                                                  Canvas.Top="{Binding PreviewThumbY}" />
                                     </Canvas>
                                 </Border>
-                                <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Top">
-                                    <ui:TextBlock FontWeight="SemiBold" Text="Preview" />
+                                <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Top">
+                                    <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Preview" />
                                     <ui:TextBlock Margin="0,4,0,0"
                                                   FontFamily="{StaticResource MonoFontFamily}"
                                                   FontSize="12"
@@ -435,13 +401,12 @@
                                 </StackPanel>
                             </Grid>
 
-                            <ItemsControl ItemsSource="{Binding Waypoints}">
+                            <ItemsControl ItemsSource="{Binding Waypoints}" Margin="0,16,0,0">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Margin="0,0,0,8"
-                                                Padding="10,8"
-                                                CornerRadius="6"
-                                                Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}">
+                                        <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                BorderThickness="0,1,0,0"
+                                                Padding="0,14">
                                             <StackPanel>
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
@@ -451,7 +416,7 @@
                                                     <ui:TextBlock FontWeight="SemiBold" Text="{Binding Header}" VerticalAlignment="Center" />
                                                     <ui:Button Grid.Column="1"
                                                                Content="Remove"
-                                                               Appearance="Secondary"
+                                                               Style="{StaticResource PageActionButton}"
                                                                Command="{Binding DataContext.RemoveWaypointCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                                CommandParameter="{Binding}" />
                                                 </Grid>
@@ -514,7 +479,7 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </StackPanel>
-                    </ui:Card>
+                    </Border>
                 </StackPanel>
             </ScrollViewer>
         </Grid>

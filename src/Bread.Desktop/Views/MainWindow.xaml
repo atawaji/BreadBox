@@ -3,6 +3,7 @@
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
                  xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                 xmlns:controls="clr-namespace:Bread.Desktop.Views.Controls"
                  xmlns:pages="clr-namespace:Bread.Desktop.Views.Pages"
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  x:Name="Root"
@@ -72,6 +73,10 @@
                 <ui:NavigationViewItem Content="Masking"
                                        Icon="{ui:SymbolIcon Shield24}"
                                        TargetPageType="{x:Type pages:MaskingPage}"
+                                       Visibility="{Binding IsExpertMode, Converter={StaticResource BoolToVisibility}}" />
+                <ui:NavigationViewItem Content="Integrations"
+                                       Icon="{ui:SymbolIcon PlugConnected24}"
+                                       TargetPageType="{x:Type pages:IntegrationsPage}"
                                        Visibility="{Binding IsExpertMode, Converter={StaticResource BoolToVisibility}}" />
                 <ui:NavigationViewItem Content="Diagnostics"
                                        Icon="{ui:SymbolIcon Pulse24}"
@@ -449,5 +454,12 @@
                 </ListBox>
             </Grid>
         </Border>
+
+        <!-- First-run setup wizard overlay: sits above the whole shell incl. title bar/status. -->
+        <controls:SetupWizardView Grid.Row="0"
+                                  Grid.RowSpan="3"
+                                  Panel.ZIndex="50"
+                                  DataContext="{Binding Setup}"
+                                  Visibility="{Binding IsOpen, Converter={StaticResource BoolToVisibility}}" />
     </Grid>
 </ui:FluentWindow>

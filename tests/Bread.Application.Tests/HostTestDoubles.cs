@@ -6,6 +6,7 @@ using Bread.Core.Input;
 using Bread.Core.Masking;
 using Bread.Core.Preset;
 using Bread.Core.Profiles;
+using Bread.Integrations.Protocol;
 using Microsoft.Extensions.Logging;
 
 internal sealed class FakeInputMonitor : IInputMonitor, IMouseMoveDeadZoneConfigurable
@@ -505,6 +506,8 @@ internal sealed class HostFixture : IDisposable
             TrajectoriesFilePath = Temp.File("trajectories.json"),
             MacrosFilePath = Temp.File("macros.json"),
             GameProfilePollInterval = TimeSpan.FromSeconds(2),
+            IntegrationGrantsFilePath = Temp.File(Path.Combine("integrations", "grants.json")),
+            IntegrationPipeName = BreadPipeName.ForUser(Environment.UserName, Guid.NewGuid().ToString("N")),
             EmulationManagerOptions = new EmulationManagerOptions
             {
                 SuggestInputDevicesForNewSlots = true,
@@ -534,7 +537,8 @@ internal sealed class HostFixture : IDisposable
         bool includeMasking = true,
         ILoggerFactory? loggerFactory = null,
         IGamepadInputSource? gamepadSource = null,
-        IKeyboardOutput? keyboardOutput = null)
+        IKeyboardOutput? keyboardOutput = null,
+        Bread.Application.Integrations.IExternalInputTransport? integrationTransport = null)
     {
         return new BreadHost(
             options ?? Options,
@@ -546,7 +550,8 @@ internal sealed class HostFixture : IDisposable
             Time,
             loggerFactory,
             gamepadSource,
-            keyboardOutput);
+            keyboardOutput,
+            integrationTransport);
     }
 
     public FakeVirtualGamepad CreateGamepad(uint userIndex)

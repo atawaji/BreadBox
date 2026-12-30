@@ -9,120 +9,94 @@
              Foreground="{DynamicResource TextFillColorPrimaryBrush}"
              TextElement.Foreground="{DynamicResource TextFillColorPrimaryBrush}"
              mc:Ignorable="d">
-    <Grid Margin="24,16,24,16">
+    <Grid Margin="{StaticResource PageContentPadding}"
+          MaxWidth="{StaticResource PageContentMaxWidth}"
+          HorizontalAlignment="Stretch">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <StackPanel Margin="0,0,0,14">
-            <ui:TextBlock FontTypography="Title" Text="Masking" />
-            <ui:TextBlock Margin="0,4,0,0"
-                          Appearance="Secondary"
-                          TextWrapping="Wrap"
+        <StackPanel Style="{StaticResource PageHeader}">
+            <ui:TextBlock Style="{StaticResource PageTitleText}" Text="Masking" />
+            <ui:TextBlock Style="{StaticResource PageSubtitleText}"
                           Text="Hide physical keyboards and mice from selected game processes only, using an optional hidshim-compatible CLI helper. Raw Input capture and other applications keep receiving input." />
+            <StackPanel Style="{StaticResource ActionRow}">
+                <ui:Button Content="Apply rules"
+                           Command="{Binding Masking.ApplyRulesCommand}"
+                           Icon="{ui:SymbolIcon ShieldCheckmark24}"
+                           Style="{StaticResource PagePrimaryButton}"
+                           Margin="0,0,12,0"
+                           ToolTip="Validate, save and apply the rules below through the compatible helper." />
+                <ui:Button Content="Clear rules"
+                           Command="{Binding Masking.ClearRulesCommand}"
+                           Icon="{ui:SymbolIcon Delete24}"
+                           Style="{StaticResource PageDangerButton}"
+                           ToolTip="Remove all masking rules and ask the helper to stop hiding devices." />
+            </StackPanel>
         </StackPanel>
 
         <ScrollViewer Grid.Row="1"
                       HorizontalScrollBarVisibility="Disabled"
                       VerticalScrollBarVisibility="Auto">
-            <StackPanel Margin="0,0,6,0">
+            <StackPanel>
                 <!-- Proxy status -->
-                <ui:Card Margin="0,0,0,12" Padding="16">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-
-                        <StackPanel>
-                            <StackPanel Orientation="Horizontal">
-                                <Ellipse Width="9"
-                                         Height="9"
-                                         Margin="0,0,8,0"
-                                         VerticalAlignment="Center">
-                                    <Ellipse.Style>
-                                        <Style TargetType="{x:Type Ellipse}">
-                                            <Setter Property="Fill" Value="{DynamicResource SystemFillColorCautionBrush}" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding Masking.IsAvailable}" Value="True">
-                                                    <Setter Property="Fill" Value="{DynamicResource SystemFillColorSuccessBrush}" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Ellipse.Style>
-                                </Ellipse>
-                                <ui:TextBlock FontSize="16"
-                                              FontWeight="SemiBold"
-                                              Text="hidshim-compatible helper" />
-                            </StackPanel>
-                            <ui:TextBlock Margin="0,6,0,0"
-                                          Appearance="Secondary"
-                                          FontSize="12.5"
-                                          TextWrapping="Wrap"
-                                          Text="{Binding Masking.AvailabilityText}" />
-                            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                                <ui:TextBlock Style="{StaticResource CaptionText}"
-                                              Text="Helper:" />
-                                <ui:TextBlock Margin="6,0,0,0"
-                                              FontFamily="{StaticResource MonoFontFamily}"
-                                              FontSize="11.5"
-                                              TextTrimming="CharacterEllipsis"
-                                              Text="{Binding Masking.ProxyPathText}" />
-                            </StackPanel>
+                <Border Style="{StaticResource SectionCard}">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse Width="9"
+                                     Height="9"
+                                     Margin="0,0,8,0"
+                                     VerticalAlignment="Center">
+                                <Ellipse.Style>
+                                    <Style TargetType="{x:Type Ellipse}">
+                                        <Setter Property="Fill" Value="{DynamicResource SystemFillColorCautionBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Masking.IsAvailable}" Value="True">
+                                                <Setter Property="Fill" Value="{DynamicResource SystemFillColorSuccessBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Ellipse.Style>
+                            </Ellipse>
+                            <ui:TextBlock Style="{StaticResource SectionTitleText}"
+                                          Text="hidshim-compatible helper" />
                         </StackPanel>
-
-                        <StackPanel Grid.Column="1"
-                                    Orientation="Horizontal"
-                                    VerticalAlignment="Center"
-                                    Margin="16,0,0,0">
-                            <ui:Button Content="Apply rules"
-                                       Command="{Binding Masking.ApplyRulesCommand}"
-                                       Icon="{ui:SymbolIcon ShieldCheckmark24}"
-                                       Appearance="Primary"
-                                       Margin="0,0,8,0"
-                                       ToolTip="Validate, save and apply the rules below through the compatible helper." />
-                            <ui:Button Content="Clear rules"
-                                       Command="{Binding Masking.ClearRulesCommand}"
-                                       Icon="{ui:SymbolIcon Delete24}"
-                                       Appearance="Danger"
-                                       ToolTip="Remove all masking rules and ask the helper to stop hiding devices." />
+                        <ui:TextBlock Margin="0,8,0,0"
+                                      Style="{StaticResource SectionBodyText}"
+                                      Text="{Binding Masking.AvailabilityText}" />
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                            <ui:TextBlock Style="{StaticResource CaptionText}"
+                                          Text="Helper:" />
+                            <ui:TextBlock Margin="6,0,0,0"
+                                          Style="{StaticResource MonoText}"
+                                          TextTrimming="CharacterEllipsis"
+                                          Text="{Binding Masking.ProxyPathText}" />
                         </StackPanel>
-                    </Grid>
-                </ui:Card>
+                    </StackPanel>
+                </Border>
 
                 <!-- Rules -->
-                <ui:Card Padding="16">
+                <Border Style="{StaticResource SectionCard}">
                     <StackPanel>
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel>
-                                <ui:TextBlock FontSize="16"
-                                              FontWeight="SemiBold"
-                                              Text="Masking rules" />
-                                <ui:TextBlock Margin="0,2,0,0"
-                                              Appearance="Secondary"
-                                              FontSize="12.5"
-                                              TextWrapping="Wrap"
-                                              Text="Each rule hides matching physical devices from one process. Leave the device filter empty to hide every keyboard or mouse from that process." />
-                            </StackPanel>
-                            <ui:Button Grid.Column="1"
-                                       Content="Add rule"
+                        <ui:TextBlock Style="{StaticResource SectionTitleText}"
+                                      Text="Masking rules" />
+                        <ui:TextBlock Margin="0,8,0,0"
+                                      Style="{StaticResource SectionBodyText}"
+                                      Text="Each rule hides matching physical devices from one process. Leave the device filter empty to hide every keyboard or mouse from that process." />
+                        <StackPanel Style="{StaticResource ActionRow}">
+                            <ui:Button Content="Add rule"
                                        Command="{Binding Masking.AddRuleCommand}"
                                        Icon="{ui:SymbolIcon Add24}"
-                                       Appearance="Secondary"
-                                       VerticalAlignment="Top"
-                                       Margin="16,0,0,0"
+                                       Style="{StaticResource PageActionButton}"
                                        ToolTip="Add a new masking rule." />
-                        </Grid>
+                        </StackPanel>
 
-                        <ui:TextBlock Margin="0,10,0,6"
+                        <ui:TextBlock Margin="0,16,0,0"
                                       FontSize="12.5"
                                       FontWeight="SemiBold"
                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                      TextWrapping="Wrap"
                                       Text="{Binding Masking.RulesSummary}"
                                       Visibility="{Binding Masking.HasRules, Converter={StaticResource BoolToVisibility}}" />
 
@@ -142,16 +116,14 @@
                         <ItemsControl ItemsSource="{Binding Masking.Rules}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Margin="0,0,0,8"
-                                            Padding="12"
-                                            Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}"
+                                    <Border Margin="0,12,0,0"
+                                            Padding="0,12,0,0"
                                             BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-                                            BorderThickness="1"
-                                            CornerRadius="6">
+                                            BorderThickness="0,1,0,0">
                                         <Grid>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="2*" />
-                                                <ColumnDefinition Width="12" />
+                                                <ColumnDefinition Width="16" />
                                                 <ColumnDefinition Width="2*" />
                                                 <ColumnDefinition Width="16" />
                                                 <ColumnDefinition Width="Auto" />
@@ -197,9 +169,7 @@
                                                        Content="Remove"
                                                        Command="{Binding DataContext.Masking.RemoveRuleCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
                                                        CommandParameter="{Binding}"
-                                                       Appearance="Danger"
-                                                       Padding="10,4"
-                                                       FontSize="12.5"
+                                                       Style="{StaticResource PageDangerButton}"
                                                        VerticalAlignment="Center"
                                                        ToolTip="Remove this masking rule." />
                                         </Grid>
@@ -208,12 +178,10 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                     </StackPanel>
-                </ui:Card>
+                </Border>
 
-                <ui:TextBlock Margin="4,10,4,0"
-                              Appearance="Secondary"
-                              FontSize="12"
-                              TextWrapping="Wrap"
+                <ui:TextBlock Margin="4,0,4,0"
+                              Style="{StaticResource CaptionText}"
                               Text="Masking requires a hidshim-compatible CLI helper (hidshim.exe with apply/clear --config). The public mattruggio/hidshim proxy DLL is a per-game tool and is not compatible with this page. Ctrl+Alt+Delete still acts as an emergency stop for emulation." />
             </StackPanel>
         </ScrollViewer>

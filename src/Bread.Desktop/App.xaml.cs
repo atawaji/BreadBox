@@ -146,9 +146,12 @@ public partial class App : Application
 
         // Capture starts according to the persisted preference; emulation is always explicit.
         _viewModel.Initialize();
+        // Apply the persisted setup scenario (gamepad passthrough) and open the first-run
+        // wizard for a profile that has never finished setup.
+        _viewModel.ApplySetupOnStartup();
         SyncTrayState();
         _ = _viewModel.CheckForUpdatesOnStartupAsync();
-        if (_settingsService.Current.General.StartMinimized)
+        if (_settingsService.Current.General.StartMinimized && !_viewModel.Setup.IsOpen)
         {
             _window.HideToTray();
         }

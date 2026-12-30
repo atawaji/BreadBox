@@ -18,6 +18,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Bread.Application\Bread.Application.csproj" />
     <ProjectReference Include="..\..\src\Bread.Core\Bread.Core.csproj" />
+    <ProjectReference Include="..\..\src\Bread.Integrations.Protocol\Bread.Integrations.Protocol.csproj" />
+    <ProjectReference Include="..\..\src\Bread.Integrations.Client\Bread.Integrations.Client.csproj" />
     <Using Include="Xunit" />
   </ItemGroup>
 

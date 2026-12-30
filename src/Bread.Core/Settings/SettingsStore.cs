@@ -116,6 +116,24 @@ public sealed class SettingsStore
             settings.General.UiMode = AppSettings.UiModeExpert;
         }
 
+        if (!DocumentHasSection(json, "setup"))
+        {
+            // Profiles written before the setup wizard exist are already configured;
+            // only a brand-new profile (no settings file) runs the wizard.
+            settings.Setup ??= new SetupPreferences();
+            settings.Setup.Completed = true;
+        }
+
+        if (!DocumentHasSection(json, "integrations"))
+        {
+            // Profiles written before the integrations section existed carry the opt-in on
+            // the setup wizard answers; seed the section from them so the choice survives
+            // the upgrade. A document that already has the section keeps its own values.
+            settings.Integrations ??= new IntegrationsPreferences();
+            settings.Integrations.AutoStart = settings.Setup.IntegrationsEnabled;
+            settings.Integrations.TargetProcess = settings.Setup.TargetProcess;
+        }
+
         var errors = settings.Validate();
         if (errors.Count > 0)
         {
@@ -126,7 +144,10 @@ public sealed class SettingsStore
         return settings;
     }
 
-    private static bool DocumentHasUiMode(string json)
+    private static bool DocumentHasUiMode(string json) =>
+        DocumentHasProperty(json, "general", "uiMode");
+
+    private static bool DocumentHasSection(string json, string sectionName)
     {
         using var document = JsonDocument.Parse(json, new JsonDocumentOptions
         {
@@ -140,15 +161,39 @@ public sealed class SettingsStore
 
         foreach (var property in document.RootElement.EnumerateObject())
         {
-            if (!string.Equals(property.Name, "general", StringComparison.OrdinalIgnoreCase)
+            if (string.Equals(property.Name, sectionName, StringComparison.OrdinalIgnoreCase)
+                && property.Value.ValueKind == JsonValueKind.Object)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool DocumentHasProperty(string json, string sectionName, string propertyName)
+    {
+        using var document = JsonDocument.Parse(json, new JsonDocumentOptions
+        {
+            AllowTrailingCommas = true,
+            CommentHandling = JsonCommentHandling.Skip,
+        });
+        if (document.RootElement.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        foreach (var property in document.RootElement.EnumerateObject())
+        {
+            if (!string.Equals(property.Name, sectionName, StringComparison.OrdinalIgnoreCase)
                 || property.Value.ValueKind != JsonValueKind.Object)
             {
                 continue;
             }
 
-            foreach (var general in property.Value.EnumerateObject())
+            foreach (var child in property.Value.EnumerateObject())
             {
-                if (string.Equals(general.Name, "uiMode", StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(child.Name, propertyName, StringComparison.OrdinalIgnoreCase))
                 {
                     return true;
                 }

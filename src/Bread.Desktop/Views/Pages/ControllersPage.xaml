@@ -9,47 +9,38 @@
              Foreground="{DynamicResource TextFillColorPrimaryBrush}"
              TextElement.Foreground="{DynamicResource TextFillColorPrimaryBrush}"
              mc:Ignorable="d">
-    <Grid Margin="24,16,24,16">
+    <Grid Margin="{StaticResource PageContentPadding}"
+          MaxWidth="{StaticResource PageContentMaxWidth}"
+          HorizontalAlignment="Stretch">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Grid Margin="0,0,0,14">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <StackPanel>
-                <ui:TextBlock FontTypography="Title" Text="Controllers" />
-                <ui:TextBlock Margin="0,4,0,0"
-                              Appearance="Secondary"
-                              TextWrapping="Wrap"
-                              Text="Assign one keyboard and mouse to each virtual Xbox 360 controller. Devices can only be changed while emulation is stopped." />
-            </StackPanel>
-            <StackPanel Grid.Column="1"
-                        Orientation="Horizontal"
-                        VerticalAlignment="Center"
-                        Margin="16,0,0,0">
+        <StackPanel Style="{StaticResource PageHeader}">
+            <ui:TextBlock Style="{StaticResource PageTitleText}" Text="Controllers" />
+            <ui:TextBlock Style="{StaticResource PageSubtitleText}"
+                          Text="Assign one keyboard and mouse to each virtual Xbox 360 controller. Devices can only be changed while emulation is stopped." />
+            <StackPanel Style="{StaticResource ActionRow}">
                 <ui:Button Content="Auto-assign"
                            Command="{Binding AutoAssignDevicesCommand}"
                            Icon="{ui:SymbolIcon ArrowSync24}"
-                           Appearance="Secondary"
-                           Margin="0,0,8,0"
+                           Style="{StaticResource PageActionButton}"
+                           Margin="0,0,12,0"
                            ToolTip="Assign connected keyboards and mice that are not used by another slot to empty slots." />
                 <ui:Button Content="Remove slot"
                            Command="{Binding RemoveSlotCommand}"
                            Icon="{ui:SymbolIcon SubtractCircle24}"
-                           Appearance="Secondary"
-                           Margin="0,0,8,0"
+                           Style="{StaticResource PageDangerButton}"
+                           Margin="0,0,12,0"
                            ToolTip="Remove the last slot (at least one slot is kept)." />
                 <ui:Button Content="Add slot"
                            Command="{Binding AddSlotCommand}"
                            Icon="{ui:SymbolIcon Add24}"
-                           Appearance="Primary"
+                           Style="{StaticResource PagePrimaryButton}"
                            ToolTip="Add another virtual controller slot (up to four)." />
             </StackPanel>
-        </Grid>
+        </StackPanel>
 
         <ScrollViewer Grid.Row="1"
                       HorizontalScrollBarVisibility="Disabled"
@@ -62,10 +53,10 @@
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <ui:Card Width="350"
-                                 Margin="0,0,12,12"
-                                 Padding="16"
-                                 VerticalAlignment="Top">
+                        <Border Width="350"
+                                Margin="0,0,16,16"
+                                VerticalAlignment="Top"
+                                Style="{StaticResource SectionCard}">
                             <StackPanel>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -73,10 +64,9 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel>
-                                        <ui:TextBlock FontSize="16"
-                                                      FontWeight="SemiBold"
+                                        <ui:TextBlock Style="{StaticResource SectionTitleText}"
                                                       Text="{Binding SlotTitle}" />
-                                        <ui:TextBlock Margin="0,2,0,0"
+                                        <ui:TextBlock Margin="0,4,0,0"
                                                       Appearance="Secondary"
                                                       FontSize="12"
                                                       TextTrimming="CharacterEllipsis"
@@ -108,67 +98,39 @@
                                     </Border>
                                 </Grid>
 
-                                <Grid Margin="0,14,0,0">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="68" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                    </Grid.RowDefinitions>
-
-                                    <ui:TextBlock Grid.Row="0"
-                                                  Grid.Column="0"
-                                                  Style="{StaticResource FieldLabel}"
-                                                  VerticalAlignment="Center"
-                                                  Margin="0,0,8,8"
-                                                  Text="Keyboard" />
-                                    <ComboBox Grid.Row="0"
-                                              Grid.Column="1"
-                                              Margin="0,0,0,8"
-                                              ItemsSource="{Binding AvailableKeyboards}"
-                                              SelectedItem="{Binding SelectedKeyboard}"
-                                              DisplayMemberPath="FriendlyName"
-                                              IsEnabled="{Binding CanEditDevices}"
-                                              ToolTip="Keyboard assigned to this slot." />
-
-                                    <ui:TextBlock Grid.Row="1"
-                                                  Grid.Column="0"
-                                                  Style="{StaticResource FieldLabel}"
-                                                  VerticalAlignment="Center"
-                                                  Margin="0,0,8,8"
-                                                  Text="Mouse" />
-                                    <ComboBox Grid.Row="1"
-                                              Grid.Column="1"
-                                              Margin="0,0,0,8"
-                                              ItemsSource="{Binding AvailableMice}"
-                                              SelectedItem="{Binding SelectedMouse}"
-                                              DisplayMemberPath="FriendlyName"
-                                              IsEnabled="{Binding CanEditDevices}"
-                                              ToolTip="Mouse assigned to this slot." />
-
-                                    <ui:TextBlock Grid.Row="2"
-                                                  Grid.Column="0"
-                                                  Style="{StaticResource FieldLabel}"
-                                                  VerticalAlignment="Center"
-                                                  Margin="0,0,8,0"
-                                                  Text="Preset" />
-                                    <ComboBox Grid.Row="2"
-                                              Grid.Column="1"
-                                              ItemsSource="{Binding AvailablePresets}"
-                                              SelectedItem="{Binding SelectedPreset}"
-                                              DisplayMemberPath="Name"
-                                              ToolTip="Preset that maps keys from this slot's devices to controller inputs." />
-                                </Grid>
+                                <StackPanel Margin="0,16,0,0">
+                                    <StackPanel>
+                                        <ui:TextBlock Style="{StaticResource FieldLabel}"
+                                                      Text="Keyboard" />
+                                        <ComboBox ItemsSource="{Binding AvailableKeyboards}"
+                                                  SelectedItem="{Binding SelectedKeyboard}"
+                                                  DisplayMemberPath="FriendlyName"
+                                                  IsEnabled="{Binding CanEditDevices}"
+                                                  ToolTip="Keyboard assigned to this slot." />
+                                    </StackPanel>
+                                    <StackPanel Margin="0,12,0,0">
+                                        <ui:TextBlock Style="{StaticResource FieldLabel}"
+                                                      Text="Mouse" />
+                                        <ComboBox ItemsSource="{Binding AvailableMice}"
+                                                  SelectedItem="{Binding SelectedMouse}"
+                                                  DisplayMemberPath="FriendlyName"
+                                                  IsEnabled="{Binding CanEditDevices}"
+                                                  ToolTip="Mouse assigned to this slot." />
+                                    </StackPanel>
+                                    <StackPanel Margin="0,12,0,0">
+                                        <ui:TextBlock Style="{StaticResource FieldLabel}"
+                                                      Text="Preset" />
+                                        <ComboBox ItemsSource="{Binding AvailablePresets}"
+                                                  SelectedItem="{Binding SelectedPreset}"
+                                                  DisplayMemberPath="Name"
+                                                  ToolTip="Preset that maps keys from this slot's devices to controller inputs." />
+                                    </StackPanel>
+                                </StackPanel>
 
                                 <!-- Per-stick circular-motion state and live emitted position preview. -->
-                                <Border Height="1"
-                                        Margin="0,12,0,10"
-                                        Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
+                                <Border Style="{StaticResource SectionDivider}" Margin="0,16,0,12" />
                                 <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Stick preview and circular motion" />
-                                <UniformGrid Columns="2" Margin="0,4,0,0">
+                                <UniformGrid Columns="2" Margin="0,8,0,0">
                                     <StackPanel Margin="0,0,6,0">
                                         <ui:TextBlock FontSize="12" FontWeight="SemiBold" Text="Left stick" />
                                         <Border Width="100"
@@ -193,10 +155,8 @@
                                                          Canvas.Top="{Binding LeftStickMarkerY}" />
                                             </Canvas>
                                         </Border>
-                                        <ui:TextBlock Margin="0,4,0,0"
-                                                      Appearance="Secondary"
-                                                      FontSize="11.5"
-                                                      TextWrapping="Wrap"
+                                        <ui:TextBlock Margin="0,6,0,0"
+                                                      Style="{StaticResource CaptionText}"
                                                       Text="{Binding LeftCircularStateText}" />
                                     </StackPanel>
                                     <StackPanel Margin="6,0,0,0">
@@ -223,42 +183,32 @@
                                                          Canvas.Top="{Binding RightStickMarkerY}" />
                                             </Canvas>
                                         </Border>
-                                        <ui:TextBlock Margin="0,4,0,0"
-                                                      Appearance="Secondary"
-                                                      FontSize="11.5"
-                                                      TextWrapping="Wrap"
+                                        <ui:TextBlock Margin="0,6,0,0"
+                                                      Style="{StaticResource CaptionText}"
                                                       Text="{Binding RightCircularStateText}" />
                                     </StackPanel>
                                 </UniformGrid>
 
                                 <!-- Output test is only useful while emulating, so it appears then. -->
-                                <StackPanel Margin="0,12,0,0"
+                                <StackPanel Margin="0,16,0,0"
                                             Visibility="{Binding CanTestOutput, Converter={StaticResource BoolToVisibility}}">
-                                    <Border Height="1"
-                                            Margin="0,0,0,10"
-                                            Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
+                                    <Border Style="{StaticResource SectionDivider}" Margin="0,0,0,12" />
                                     <ui:TextBlock Style="{StaticResource FieldLabel}"
                                                   Text="Controller output test" />
                                     <ComboBox ItemsSource="{Binding TestPatternDescriptions}"
                                               SelectedIndex="{Binding SelectedTestPatternIndex}"
                                               IsEnabled="{Binding CanTestOutput}" />
-                                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                    <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
                                         <ui:Button Content="Apply test"
                                                    Command="{Binding ApplyOutputPatternCommand}"
-                                                   Appearance="Primary"
-                                                   Padding="10,4"
-                                                   FontSize="12.5"
-                                                   Margin="0,0,8,0" />
+                                                   Style="{StaticResource PagePrimaryButton}"
+                                                   Margin="0,0,12,0" />
                                         <ui:Button Content="Release all"
                                                    Command="{Binding ResetOutputTestCommand}"
-                                                   Appearance="Secondary"
-                                                   Padding="10,4"
-                                                   FontSize="12.5" />
+                                                   Style="{StaticResource PageActionButton}" />
                                     </StackPanel>
                                     <ui:TextBlock Margin="0,8,0,0"
-                                                  Appearance="Secondary"
-                                                  FontSize="12"
-                                                  TextWrapping="Wrap">
+                                                  Style="{StaticResource CaptionText}">
                                         <Run Text="Selected: " /><Run Text="{Binding SelectedTestPatternDescription, Mode=OneWay}" />
                                     </ui:TextBlock>
                                 </StackPanel>
@@ -266,14 +216,12 @@
                                 <ui:Button Content="Reset slot"
                                            Command="{Binding ResetSlotCommand}"
                                            Icon="{ui:SymbolIcon ArrowCounterclockwise24}"
-                                           Appearance="Secondary"
-                                           Padding="10,4"
-                                           FontSize="12.5"
+                                           Style="{StaticResource PageActionButton}"
                                            HorizontalAlignment="Right"
-                                           Margin="0,14,0,0"
+                                           Margin="0,16,0,0"
                                            ToolTip="Recreate the slot's controller and clear transient state. Only available while emulation is stopped." />
                             </StackPanel>
-                        </ui:Card>
+                        </Border>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>

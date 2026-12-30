@@ -322,6 +322,16 @@ public sealed class SettingsViewModel : ObservableObject
             {
                 Enabled = HotkeysEnabled,
             },
+            // Owned by the setup wizard; a stale settings draft must not reset completion
+            // or the saved setup answers.
+            Setup = _service.Current.Setup is { } currentSetup ? CloneSetup(currentSetup) : new SetupPreferences(),
+            // Owned by the Integrations page; the Settings draft must not reset the bridge
+            // preferences it does not edit.
+            Integrations = new IntegrationsPreferences
+            {
+                AutoStart = _service.Current.Integrations.AutoStart,
+                TargetProcess = _service.Current.Integrations.TargetProcess,
+            },
         };
 
         foreach (var binding in Hotkeys)
@@ -414,6 +424,16 @@ public sealed class SettingsViewModel : ObservableObject
                 : string.Empty;
         }
     }
+
+    private static SetupPreferences CloneSetup(SetupPreferences source) => new()
+    {
+        Completed = source.Completed,
+        Scenario = source.Scenario,
+        TargetProcess = source.TargetProcess,
+        KeyboardBlockingEnabled = source.KeyboardBlockingEnabled,
+        IntegrationsEnabled = source.IntegrationsEnabled,
+        ResumeStep = source.ResumeStep,
+    };
 
     private static int ParseWholeNumber(string text, string label, IList<string>? errors, int fallback)
     {

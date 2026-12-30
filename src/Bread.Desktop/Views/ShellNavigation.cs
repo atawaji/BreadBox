@@ -15,6 +15,7 @@ public static class ShellNavigation
     public const string Presets = "Presets";
     public const string GameProfiles = "GameProfiles";
     public const string Masking = "Masking";
+    public const string Integrations = "Integrations";
     public const string Diagnostics = "Diagnostics";
     public const string DiagnosticsLab = "DiagnosticsLab";
     public const string VisualMapper = "VisualMapper";
@@ -36,6 +37,7 @@ public static class ShellNavigation
             [Presets] = typeof(PresetsPage),
             [GameProfiles] = typeof(GameProfilesPage),
             [Masking] = typeof(MaskingPage),
+            [Integrations] = typeof(IntegrationsPage),
             [Diagnostics] = typeof(DiagnosticsPage),
             [DiagnosticsLab] = typeof(DiagnosticsLabPage),
             [VisualMapper] = typeof(VisualMapperPage),

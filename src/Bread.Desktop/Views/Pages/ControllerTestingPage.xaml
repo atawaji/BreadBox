@@ -11,34 +11,32 @@
              TextElement.Foreground="{DynamicResource TextFillColorPrimaryBrush}"
              mc:Ignorable="d">
     <ScrollViewer HorizontalScrollBarVisibility="Disabled"
-                  VerticalScrollBarVisibility="Auto">
-        <StackPanel Margin="24,16,24,24">
-            <ui:TextBlock FontTypography="Title" Text="Controller Testing" />
-            <ui:TextBlock Margin="0,4,0,14"
-                          Appearance="Secondary"
-                          TextWrapping="Wrap"
-                          Text="Inspect each virtual controller slot in real time: the 3D controller lights up with live output, raw and normalized axes update continuously, and every virtual control is traced back to the physical input that drove it. Recordings replay only as a simulation and reports export to JSON or Markdown." />
+                  VerticalScrollBarVisibility="Auto"
+                  Padding="{StaticResource PageContentPadding}">
+        <StackPanel MaxWidth="{StaticResource PageContentMaxWidth}"
+                    HorizontalAlignment="Stretch">
+            <StackPanel Style="{StaticResource PageHeader}">
+                <ui:TextBlock Style="{StaticResource PageTitleText}" Text="Controller Testing" />
+                <ui:TextBlock Style="{StaticResource PageSubtitleText}"
+                              Text="Inspect each virtual controller slot in real time: the 3D controller lights up with live output, raw and normalized axes update continuously, and every virtual control is traced back to the physical input that drove it. Recordings replay only as a simulation and reports export to JSON or Markdown." />
+            </StackPanel>
 
             <!-- Slot selector, identity and live/simulated badge. -->
-            <ui:Card Padding="14" Margin="0,0,0,14">
+            <Border Style="{StaticResource SectionCard}">
                 <Grid>
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <ui:TextBlock Grid.Column="0"
-                                  Style="{StaticResource FieldLabel}"
-                                  VerticalAlignment="Center"
-                                  Margin="0,0,8,0"
-                                  Text="Slot" />
-                    <ComboBox Grid.Column="1"
-                              Width="96"
-                              ItemsSource="{Binding SlotNumbers}"
-                              SelectedItem="{Binding SelectedSlotNumber}" />
-                    <StackPanel Grid.Column="2" Margin="16,0,8,0" VerticalAlignment="Center">
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                        <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Slot" />
+                        <ComboBox Width="96"
+                                  ItemsSource="{Binding SlotNumbers}"
+                                  SelectedItem="{Binding SelectedSlotNumber}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Margin="16,0,8,0" VerticalAlignment="Center">
                         <ui:TextBlock FontWeight="SemiBold"
                                       Text="{Binding ControllerName}"
                                       TextTrimming="CharacterEllipsis" />
@@ -47,10 +45,10 @@
                                       Text="{Binding ControllerIdentity}"
                                       TextTrimming="CharacterEllipsis" />
                     </StackPanel>
-                    <Border Grid.Column="3" Style="{StaticResource Badge}" Margin="8,0">
+                    <Border Grid.Column="2" Style="{StaticResource Badge}" Margin="8,0">
                         <ui:TextBlock FontSize="11" FontWeight="SemiBold" Text="{Binding ModeBadgeText}" />
                     </Border>
-                    <StackPanel Grid.Column="4" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <StackPanel Grid.Column="3" HorizontalAlignment="Right" VerticalAlignment="Center">
                         <ui:TextBlock Style="{StaticResource MetricLabel}"
                                       Margin="0,0,0,2"
                                       HorizontalAlignment="Right"
@@ -61,22 +59,17 @@
                                       Text="{Binding UpdateRateText}" />
                     </StackPanel>
                 </Grid>
-            </ui:Card>
+            </Border>
 
             <!-- Upper workspace: 3D controller on the left, live readouts on the right. -->
-            <Grid Margin="0,0,0,14">
+            <Grid>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="470" />
-                    <ColumnDefinition Width="14" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="16" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <Border Grid.Column="0"
-                        Padding="12"
-                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
-                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-                        BorderThickness="1"
-                        CornerRadius="8">
+                <Border Grid.Column="0" Style="{StaticResource SectionCard}">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -84,12 +77,12 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <StackPanel Grid.Row="0" Margin="0,0,0,6">
-                            <ui:TextBlock FontSize="15" FontWeight="SemiBold" Text="{Binding ControllerName}" />
+                        <StackPanel Grid.Row="0" Margin="0,0,0,12">
+                            <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="{Binding ControllerName}" />
                             <ui:TextBlock Appearance="Secondary" FontSize="11.5" Text="{Binding LayoutName}" />
                         </StackPanel>
                         <components:ControllerVisualView Grid.Row="1" />
-                        <StackPanel Grid.Row="2" Margin="0,8,0,0">
+                        <StackPanel Grid.Row="2" Margin="0,16,0,0">
                             <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Selected control" />
                             <ui:TextBlock FontWeight="SemiBold" Text="{Binding SelectedControlTitle}" TextWrapping="Wrap" />
                             <ui:TextBlock Appearance="Secondary"
@@ -99,24 +92,24 @@
                             <ui:TextBlock Appearance="Secondary"
                                           FontSize="12"
                                           TextWrapping="Wrap"
-                                          Margin="0,2,0,0"
+                                          Margin="0,4,0,0"
                                           Visibility="{Binding HasSelectedControl, Converter={StaticResource BoolToVisibility}}"
                                           Text="{Binding SelectedControlAttributionText}" />
                         </StackPanel>
                         <ui:TextBlock Grid.Row="3"
                                       Appearance="Secondary"
                                       FontSize="11.5"
-                                      Margin="0,6,0,0"
+                                      Margin="0,8,0,0"
                                       TextWrapping="Wrap"
                                       Text="Click a control on the 3D model to inspect its virtual value and physical attribution. Highlights follow the displayed frame." />
                     </Grid>
                 </Border>
 
                 <StackPanel Grid.Column="2">
-                    <ui:Card Padding="14" Margin="0,0,0,10">
+                    <Border Style="{StaticResource SectionCard}">
                         <StackPanel>
-                            <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Connection status" />
-                            <ui:TextBlock FontSize="13" TextWrapping="Wrap" Text="{Binding ConnectionStatusText}" />
+                            <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Connection status" />
+                            <ui:TextBlock FontSize="13" TextWrapping="Wrap" Margin="0,8,0,0" Text="{Binding ConnectionStatusText}" />
                             <ui:TextBlock Appearance="Secondary"
                                           FontSize="12"
                                           TextWrapping="Wrap"
@@ -127,18 +120,18 @@
                                           Margin="0,4,0,0"
                                           Text="{Binding VirtualMaskSummary}" />
                         </StackPanel>
-                    </ui:Card>
+                    </Border>
 
-                    <ui:Card Padding="14" Margin="0,0,0,10">
+                    <Border Style="{StaticResource SectionCard}">
                         <StackPanel>
-                            <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Virtual output" />
-                            <ItemsControl ItemsSource="{Binding VirtualOutputRows}">
+                            <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Virtual output" />
+                            <ItemsControl ItemsSource="{Binding VirtualOutputRows}" Margin="0,8,0,0">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Grid Margin="0,2,0,2">
+                                        <Grid Margin="0,4,0,4">
                                             <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="110" />
                                                 <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="1.6*" />
                                             </Grid.ColumnDefinitions>
                                             <ui:TextBlock Grid.Column="0"
                                                           Appearance="Secondary"
@@ -153,15 +146,15 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </StackPanel>
-                    </ui:Card>
+                    </Border>
 
-                    <ui:Card Padding="14">
+                    <Border Style="{StaticResource SectionCard}">
                         <StackPanel>
-                            <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Stick and trigger axes (raw / normalized)" />
-                            <Grid Margin="0,0,0,4">
+                            <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Stick and trigger axes (raw / normalized)" />
+                            <Grid Margin="0,8,0,4">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="110" />
-                                    <ColumnDefinition Width="100" />
+                                    <ColumnDefinition Width="1.2*" />
+                                    <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <ui:TextBlock Grid.Column="0" Style="{StaticResource CaptionText}" Text="Axis" />
@@ -171,10 +164,10 @@
                             <ItemsControl ItemsSource="{Binding AxisRows}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Grid Margin="0,2,0,2">
+                                        <Grid Margin="0,4,0,4">
                                             <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="110" />
-                                                <ColumnDefinition Width="100" />
+                                                <ColumnDefinition Width="1.2*" />
+                                                <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
                                             <ui:TextBlock Grid.Column="0" Appearance="Secondary" FontSize="12.5" Text="{Binding Axis}" />
@@ -185,34 +178,31 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </StackPanel>
-                    </ui:Card>
+                    </Border>
                 </StackPanel>
             </Grid>
 
             <!-- Physical input vs virtual output comparison. -->
-            <Grid Margin="0,0,0,14">
+            <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="14" />
+                    <ColumnDefinition Width="16" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <ui:Card Grid.Column="0" Padding="14">
+                <Border Grid.Column="0" Style="{StaticResource SectionCard}">
                     <StackPanel>
-                        <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Active physical inputs" />
-                        <ui:TextBlock Appearance="Secondary"
-                                      FontSize="12"
-                                      Margin="0,0,0,6"
+                        <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Active physical inputs" />
+                        <ui:TextBlock Style="{StaticResource InlineEmptyState}"
+                                      Margin="0,8,0,0"
                                       Visibility="{Binding HasPhysicalInputs, Converter={StaticResource InverseBoolToVisibility}}"
                                       Text="No active physical inputs routed to this slot." />
                         <ItemsControl ItemsSource="{Binding PhysicalInputRows}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Margin="0,0,0,6"
-                                            Padding="10"
-                                            CornerRadius="6"
-                                            Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}">
-                                        <StackPanel>
+                                    <StackPanel>
+                                        <Border Style="{StaticResource SectionDivider}" />
+                                        <StackPanel Margin="0,12,0,0">
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
@@ -230,29 +220,26 @@
                                                           TextTrimming="CharacterEllipsis"
                                                           Text="{Binding Device}" />
                                         </StackPanel>
-                                    </Border>
+                                    </StackPanel>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                     </StackPanel>
-                </ui:Card>
+                </Border>
 
-                <ui:Card Grid.Column="2" Padding="14">
+                <Border Grid.Column="2" Style="{StaticResource SectionCard}">
                     <StackPanel>
-                        <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Physical input vs virtual output" />
-                        <ui:TextBlock Appearance="Secondary"
-                                      FontSize="12"
-                                      Margin="0,0,0,6"
+                        <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Physical input vs virtual output" />
+                        <ui:TextBlock Style="{StaticResource InlineEmptyState}"
+                                      Margin="0,8,0,0"
                                       Visibility="{Binding HasComparisonRows, Converter={StaticResource InverseBoolToVisibility}}"
                                       Text="No active virtual outputs on this slot." />
                         <ItemsControl ItemsSource="{Binding ComparisonRows}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Margin="0,0,0,6"
-                                            Padding="10"
-                                            CornerRadius="6"
-                                            Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}">
-                                        <StackPanel>
+                                    <StackPanel>
+                                        <Border Style="{StaticResource SectionDivider}" />
+                                        <StackPanel Margin="0,12,0,0">
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
@@ -266,31 +253,30 @@
                                                           TextWrapping="Wrap"
                                                           Text="{Binding PhysicalInputs}" />
                                         </StackPanel>
-                                    </Border>
+                                    </StackPanel>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                     </StackPanel>
-                </ui:Card>
+                </Border>
             </Grid>
 
             <!-- Physical input attribution per virtual control. -->
-            <ui:Card Padding="14" Margin="0,0,0,14">
+            <Border Style="{StaticResource SectionCard}">
                 <StackPanel>
-                    <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Physical input attribution per virtual control" />
-                    <ui:TextBlock Appearance="Secondary"
-                                  FontSize="12"
-                                  Margin="0,0,0,6"
+                    <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Physical input attribution per virtual control" />
+                    <ui:TextBlock Style="{StaticResource InlineEmptyState}"
+                                  Margin="0,8,0,0"
                                   Visibility="{Binding HasAttributionRows, Converter={StaticResource InverseBoolToVisibility}}"
                                   Text="No active attributions for this slot." />
-                    <Grid Margin="0,0,0,4">
+                    <Grid Margin="0,16,0,4">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="140" />
-                            <ColumnDefinition Width="120" />
-                            <ColumnDefinition Width="2*" />
-                            <ColumnDefinition Width="130" />
-                            <ColumnDefinition Width="120" />
-                            <ColumnDefinition Width="160" />
+                            <ColumnDefinition Width="1.2*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="1.5*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="1.4*" />
                         </Grid.ColumnDefinitions>
                         <ui:TextBlock Grid.Column="0" Style="{StaticResource CaptionText}" Text="Virtual control" />
                         <ui:TextBlock Grid.Column="1" Style="{StaticResource CaptionText}" Text="Physical input" />
@@ -302,14 +288,14 @@
                     <ItemsControl ItemsSource="{Binding AttributionRows}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Grid Margin="0,3,0,3">
+                                <Grid Margin="0,4,0,4">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="140" />
-                                        <ColumnDefinition Width="120" />
-                                        <ColumnDefinition Width="2*" />
-                                        <ColumnDefinition Width="130" />
-                                        <ColumnDefinition Width="120" />
-                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="1.2*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="1.5*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="1.4*" />
                                     </Grid.ColumnDefinitions>
                                     <ui:TextBlock Grid.Column="0" FontWeight="SemiBold" FontSize="12.5" Text="{Binding VirtualControl}" TextTrimming="CharacterEllipsis" />
                                     <ui:TextBlock Grid.Column="1" FontSize="12.5" Text="{Binding PhysicalInput}" TextTrimming="CharacterEllipsis" />
@@ -322,73 +308,61 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
                 </StackPanel>
-            </ui:Card>
+            </Border>
 
             <!-- Recording, simulation-only replay and report export. -->
-            <ui:Card Padding="16">
+            <Border Style="{StaticResource SectionCard}">
                 <StackPanel>
-                    <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Event recording, simulated replay and report export" />
-                    <ui:TextBlock Appearance="Secondary"
-                                  FontSize="12"
-                                  TextWrapping="Wrap"
-                                  Margin="0,0,0,8"
+                    <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Event recording, simulated replay and report export" />
+                    <ui:TextBlock Style="{StaticResource SectionBodyText}"
+                                  Margin="0,4,0,0"
                                   Text="Recordings stay in memory for the selected slot and are capped. Replay renders a simulated frame for this page only; it never writes to a virtual controller or game." />
 
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                    <StackPanel Style="{StaticResource ActionRow}">
                         <ui:Button Content="Start recording"
                                    Command="{Binding StartRecordingCommand}"
-                                   Appearance="Primary"
-                                   Padding="10,4"
-                                   FontSize="12.5"
+                                   Style="{StaticResource PagePrimaryButton}"
                                    Margin="0,0,8,0" />
                         <ui:Button Content="Stop recording"
                                    Command="{Binding StopRecordingCommand}"
-                                   Appearance="Secondary"
-                                   Padding="10,4"
-                                   FontSize="12.5"
+                                   Style="{StaticResource PageActionButton}"
                                    Margin="0,0,8,0" />
                         <ui:Button Content="Cancel recording"
                                    Command="{Binding CancelRecordingCommand}"
-                                   Appearance="Secondary"
-                                   Padding="10,4"
-                                   FontSize="12.5"
+                                   Style="{StaticResource PageActionButton}"
                                    Margin="0,0,8,0" />
                         <ui:Button Content="Clear recording"
                                    Command="{Binding ClearRecordingCommand}"
-                                   Appearance="Secondary"
-                                   Padding="10,4"
-                                   FontSize="12.5" />
+                                   Style="{StaticResource PageActionButton}" />
                     </StackPanel>
                     <ui:TextBlock FontSize="12.5"
                                   TextWrapping="Wrap"
-                                  Margin="0,0,0,10"
+                                  Margin="0,8,0,0"
                                   Text="{Binding RecordingStatusText}" />
 
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                    <Border Style="{StaticResource SectionDivider}" />
+                    <StackPanel Style="{StaticResource ActionRow}">
                         <ui:Button Content="Start simulated replay"
                                    Command="{Binding StartReplayCommand}"
-                                   Appearance="Primary"
-                                   Padding="10,4"
-                                   FontSize="12.5"
+                                   Style="{StaticResource PageActionButton}"
                                    Margin="0,0,8,0" />
                         <ui:Button Content="Stop replay"
                                    Command="{Binding StopReplayCommand}"
-                                   Appearance="Secondary"
-                                   Padding="10,4"
-                                   FontSize="12.5" />
+                                   Style="{StaticResource PageActionButton}" />
                     </StackPanel>
                     <ui:TextBlock FontSize="12.5"
                                   TextWrapping="Wrap"
-                                  Margin="0,0,0,12"
+                                  Margin="0,8,0,0"
                                   Text="{Binding ReplayStatusText}" />
 
-                    <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Export test report (JSON)" />
-                    <Grid Margin="0,0,0,8">
+                    <Border Style="{StaticResource SectionDivider}" />
+                    <ui:TextBlock Style="{StaticResource FieldLabel}" Margin="0,12,0,4" Text="Export test report (JSON)" />
+                    <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="6" />
+                            <ColumnDefinition Width="8" />
                             <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="6" />
+                            <ColumnDefinition Width="8" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <TextBox Grid.Column="0"
@@ -397,25 +371,21 @@
                         <ui:Button Grid.Column="2"
                                    Content="Browse"
                                    Click="OnBrowseJsonClick"
-                                   Appearance="Secondary"
-                                   Padding="10,4"
-                                   FontSize="12.5"
+                                   Style="{StaticResource PageActionButton}"
                                    ToolTip="Choose the JSON report destination with the Windows save dialog." />
                         <ui:Button Grid.Column="4"
                                    Content="Export JSON"
                                    Command="{Binding ExportJsonCommand}"
-                                   Appearance="Primary"
-                                   Padding="10,4"
-                                   FontSize="12.5" />
+                                   Style="{StaticResource PageActionButton}" />
                     </Grid>
 
-                    <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Export test report (Markdown)" />
+                    <ui:TextBlock Style="{StaticResource FieldLabel}" Margin="0,16,0,4" Text="Export test report (Markdown)" />
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="6" />
+                            <ColumnDefinition Width="8" />
                             <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="6" />
+                            <ColumnDefinition Width="8" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <TextBox Grid.Column="0"
@@ -424,19 +394,15 @@
                         <ui:Button Grid.Column="2"
                                    Content="Browse"
                                    Click="OnBrowseMarkdownClick"
-                                   Appearance="Secondary"
-                                   Padding="10,4"
-                                   FontSize="12.5"
+                                   Style="{StaticResource PageActionButton}"
                                    ToolTip="Choose the Markdown report destination with the Windows save dialog." />
                         <ui:Button Grid.Column="4"
                                    Content="Export Markdown"
                                    Command="{Binding ExportMarkdownCommand}"
-                                   Appearance="Primary"
-                                   Padding="10,4"
-                                   FontSize="12.5" />
+                                   Style="{StaticResource PageActionButton}" />
                     </Grid>
                 </StackPanel>
-            </ui:Card>
+            </Border>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

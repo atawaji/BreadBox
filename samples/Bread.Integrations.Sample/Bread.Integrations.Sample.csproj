@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Bread.Integrations.Sample</RootNamespace>
+    <AssemblyName>Bread.Integrations.Sample</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Bread.Integrations.Client/Bread.Integrations.Client.csproj" />
+    <ProjectReference Include="../../src/Bread.Integrations.Protocol/Bread.Integrations.Protocol.csproj" />
+  </ItemGroup>
+
+</Project>

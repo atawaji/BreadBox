@@ -6,8 +6,10 @@ using Bread.Core.Input;
 using Bread.Core.Macros;
 using Bread.Core.Preset;
 using Bread.Core.Services;
+using Bread.Application.Integrations;
 using Bread.Core.Translation;
 using Bread.Infrastructure.Masking;
+using Bread.Integrations.Protocol;
 
 /// <summary>
 /// Settings used to compose and configure a <see cref="BreadHost"/>.
@@ -64,4 +66,32 @@ public sealed class BreadHostOptions
     /// Use <see cref="TimeSpan.Zero"/> to disable periodic polling.
     /// </summary>
     public TimeSpan GameProfilePollInterval { get; init; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>Gets the persisted integrations grant store path.</summary>
+    public string IntegrationGrantsFilePath { get; init; } =
+        Path.Combine(DefaultDataDirectory, "integrations", IntegrationGrantStore.FileName);
+
+    /// <summary>Gets the local named pipe the integrations bridge listens on.</summary>
+    public string IntegrationPipeName { get; init; } = BreadPipeName.ForCurrentUser();
+
+    /// <summary>Gets whether the integrations bridge is enabled automatically when emulation starts.</summary>
+    public bool IntegrationsAutoStart { get; init; }
+
+    /// <summary>Gets the executable or process name the integrations target-process gate waits for; empty means always open.</summary>
+    public string IntegrationsTargetProcess { get; init; } = string.Empty;
+
+    /// <summary>Gets the integrations state lease lifetime in milliseconds.</summary>
+    public int IntegrationLeaseTtlMs { get; init; } = IntegrationProtocol.LeaseTtlMs;
+
+    /// <summary>Gets the integrations approval request timeout in milliseconds.</summary>
+    public int IntegrationApprovalTimeoutMs { get; init; } = IntegrationProtocol.ApprovalTimeoutMs;
+
+    /// <summary>Gets the sustained integrations state message rate per second.</summary>
+    public int IntegrationMaxStateMessagesPerSecond { get; init; } = IntegrationProtocol.MaxStateMessagesPerSecond;
+
+    /// <summary>Gets the integrations state message burst allowance.</summary>
+    public int IntegrationStateBurst { get; init; } = IntegrationProtocol.StateBurst;
+
+    /// <summary>Gets the maximum concurrent integrations client connections.</summary>
+    public int IntegrationMaxConnections { get; init; } = IntegrationProtocol.MaxConnections;
 }

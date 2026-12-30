@@ -10,72 +10,74 @@
              TextElement.Foreground="{DynamicResource TextFillColorPrimaryBrush}"
              mc:Ignorable="d">
     <ScrollViewer HorizontalScrollBarVisibility="Disabled"
-                  VerticalScrollBarVisibility="Auto">
-        <StackPanel Margin="24,16,24,24" DataContext="{Binding Devices}">
-            <ui:TextBlock FontTypography="Title" Text="Devices" />
-            <ui:TextBlock Margin="0,4,0,14"
-                          Appearance="Secondary"
-                          TextWrapping="Wrap"
-                          Text="Assign multiple keyboards and mice to each virtual controller. Enable or disable a binding independently of presets, mark it shared to use it across slots, and layer a device-specific mapping profile over the slot preset." />
+                  VerticalScrollBarVisibility="Auto"
+                  Padding="{StaticResource PageContentPadding}">
+        <StackPanel DataContext="{Binding Devices}"
+                    MaxWidth="{StaticResource PageContentMaxWidth}"
+                    HorizontalAlignment="Stretch">
+            <StackPanel Style="{StaticResource PageHeader}">
+                <ui:TextBlock Style="{StaticResource PageTitleText}" Text="Devices" />
+                <ui:TextBlock Style="{StaticResource PageSubtitleText}"
+                              Text="Assign multiple keyboards and mice to each virtual controller. Enable or disable a binding independently of presets, mark it shared to use it across slots, and layer a device-specific mapping profile over the slot preset." />
+            </StackPanel>
 
             <!-- Add a connected or previously known physical device to a slot. -->
-            <ui:Card Padding="16" Margin="0,0,0,14">
+            <Border Style="{StaticResource SectionCard}">
                 <StackPanel>
-                    <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Add a device to a slot" />
-                    <Grid>
+                    <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Add a device to a slot" />
+                    <Grid Margin="0,16,0,0">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="90" />
                             <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="90" />
+                            <ColumnDefinition Width="16" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <ui:TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Text="Slot" />
-                        <ComboBox Grid.Row="0" Grid.Column="1"
-                                  Margin="0,0,12,8"
-                                  ItemsSource="{Binding SlotNumbers}"
-                                  SelectedItem="{Binding SelectedAddSlot}" />
-
-                        <ui:TextBlock Grid.Row="0" Grid.Column="2" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Text="Device" />
-                        <ComboBox Grid.Row="0" Grid.Column="3"
-                                  Margin="0,0,0,8"
-                                  ItemsSource="{Binding KnownDevices}"
-                                  SelectedItem="{Binding SelectedAddDevice}"
-                                  DisplayMemberPath="DisplayName" />
-
-                        <ui:TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Text="Layer" />
-                        <ComboBox Grid.Row="1" Grid.Column="1"
-                                  Margin="0,0,12,8"
-                                  ItemsSource="{Binding LayerOptions}"
-                                  SelectedItem="{Binding SelectedAddLayer}"
-                                  DisplayMemberPath="DisplayName" />
-
-                        <StackPanel Grid.Row="1" Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,8">
-                            <CheckBox Content="Shareable" IsChecked="{Binding AddDeviceShared}" Margin="0,0,12,0"
-                                      ToolTip="Allow this device to be assigned to another slot as well." />
-                            <ui:Button Content="Add device"
-                                       Command="{Binding AddDeviceCommand}"
-                                       Appearance="Primary"
-                                       Padding="10,4"
-                                       FontSize="12.5" />
+                        <StackPanel Grid.Row="0" Grid.Column="0">
+                            <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Slot" />
+                            <ComboBox ItemsSource="{Binding SlotNumbers}"
+                                      SelectedItem="{Binding SelectedAddSlot}" />
                         </StackPanel>
+
+                        <StackPanel Grid.Row="0" Grid.Column="2">
+                            <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Device" />
+                            <ComboBox ItemsSource="{Binding KnownDevices}"
+                                      SelectedItem="{Binding SelectedAddDevice}"
+                                      DisplayMemberPath="DisplayName" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,12,0,0">
+                            <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Layer" />
+                            <ComboBox ItemsSource="{Binding LayerOptions}"
+                                      SelectedItem="{Binding SelectedAddLayer}"
+                                      DisplayMemberPath="DisplayName" />
+                        </StackPanel>
+
+                        <CheckBox Grid.Row="1" Grid.Column="2" Margin="0,12,0,0"
+                                  VerticalAlignment="Bottom"
+                                  Content="Shareable"
+                                  IsChecked="{Binding AddDeviceShared}"
+                                  ToolTip="Allow this device to be assigned to another slot as well." />
                     </Grid>
-                    <ui:TextBlock Appearance="Secondary"
-                                  FontSize="12"
-                                  TextWrapping="Wrap"
+                    <StackPanel Style="{StaticResource ActionRow}">
+                        <ui:Button Content="Add device"
+                                   Command="{Binding AddDeviceCommand}"
+                                   Style="{StaticResource PagePrimaryButton}" />
+                    </StackPanel>
+                    <ui:TextBlock Style="{StaticResource InlineEmptyState}"
                                   Visibility="{Binding HasKnownDevices, Converter={StaticResource InverseBoolToVisibility}}"
                                   Text="No keyboards or mice are known yet. Start input capture on the Controllers tab first." />
                 </StackPanel>
-            </ui:Card>
+            </Border>
 
             <!-- Per-slot bindings showing exclusive/shared state, enabled state and layer. -->
-            <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Slot assignments" />
-            <ItemsControl ItemsSource="{Binding Slots}" Margin="0,0,0,10">
+            <ui:TextBlock Style="{StaticResource SectionTitleText}"
+                          Margin="0,8,0,12"
+                          Text="Slot assignments" />
+            <ItemsControl ItemsSource="{Binding Slots}">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
                         <WrapPanel />
@@ -83,82 +85,74 @@
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <ui:Card Width="470" Margin="0,0,12,12" Padding="14" VerticalAlignment="Top">
+                        <Border Width="470" Margin="0,0,16,16" VerticalAlignment="Top" Style="{StaticResource SectionCard}">
                             <StackPanel>
-                                <ui:TextBlock FontSize="15" FontWeight="SemiBold" Text="{Binding SlotTitle}" />
-                                <ui:TextBlock Appearance="Secondary" FontSize="12" TextWrapping="Wrap" Text="{Binding Summary}" />
-                                <ItemsControl ItemsSource="{Binding Bindings}" Margin="0,8,0,0">
+                                <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="{Binding SlotTitle}" />
+                                <ui:TextBlock Style="{StaticResource SectionBodyText}" Margin="0,4,0,0" Text="{Binding Summary}" />
+                                <ItemsControl ItemsSource="{Binding Bindings}" Margin="0,4,0,0">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <Border Margin="0,0,0,8"
-                                                    Padding="10"
-                                                    CornerRadius="6"
-                                                    Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}"
-                                                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-                                                    BorderThickness="1">
-                                                <StackPanel>
-                                                    <Grid>
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="*" />
-                                                            <ColumnDefinition Width="Auto" />
-                                                        </Grid.ColumnDefinitions>
-                                                        <StackPanel>
-                                                            <ui:TextBlock FontWeight="SemiBold" Text="{Binding DeviceName}" TextTrimming="CharacterEllipsis" />
-                                                            <ui:TextBlock Appearance="Secondary" FontSize="11.5" Text="{Binding KindText}" />
-                                                        </StackPanel>
-                                                        <Border Grid.Column="1" VerticalAlignment="Center" Padding="8,3" CornerRadius="10"
-                                                                Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
-                                                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-                                                                BorderThickness="1">
-                                                            <ui:TextBlock FontSize="11.5" Text="{Binding SharingStateText}" />
-                                                        </Border>
-                                                    </Grid>
-                                                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                                                        <CheckBox Content="Enabled" IsChecked="{Binding Enabled, Mode=TwoWay}" Margin="0,0,12,0"
-                                                                  ToolTip="Gate this binding's routing independently of the slot preset." />
-                                                        <CheckBox Content="Shared" IsChecked="{Binding Shared, Mode=TwoWay}" Margin="0,0,12,0"
-                                                                  ToolTip="Mark the binding shareable across slots or exclusive to this slot." />
-                                                        <ui:Button Content="Remove"
-                                                                   Command="{Binding RemoveCommand}"
-                                                                   Appearance="Secondary"
-                                                                   Padding="8,3"
-                                                                   FontSize="12" />
+                                            <StackPanel>
+                                                <Border Style="{StaticResource SectionDivider}" />
+                                                <Grid Margin="0,12,0,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel>
+                                                        <ui:TextBlock FontWeight="SemiBold" Text="{Binding DeviceName}" TextTrimming="CharacterEllipsis" />
+                                                        <ui:TextBlock Appearance="Secondary" FontSize="11.5" Text="{Binding KindText}" />
                                                     </StackPanel>
-                                                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                                                        <ui:TextBlock Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Margin="0,0,8,0" Text="Layer" />
-                                                        <ComboBox Width="280"
-                                                                  ItemsSource="{Binding LayerOptions}"
-                                                                  SelectedItem="{Binding SelectedLayer}"
-                                                                  DisplayMemberPath="DisplayName" />
-                                                    </StackPanel>
+                                                    <Border Grid.Column="1" Margin="8,0,0,0" Style="{StaticResource Badge}">
+                                                        <ui:TextBlock FontSize="11.5" Text="{Binding SharingStateText}" />
+                                                    </Border>
+                                                </Grid>
+                                                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                                    <CheckBox Content="Enabled" IsChecked="{Binding Enabled, Mode=TwoWay}" Margin="0,0,16,0"
+                                                              ToolTip="Gate this binding's routing independently of the slot preset." />
+                                                    <CheckBox Content="Shared" IsChecked="{Binding Shared, Mode=TwoWay}"
+                                                              ToolTip="Mark the binding shareable across slots or exclusive to this slot." />
                                                 </StackPanel>
-                                            </Border>
+                                                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                                    <ui:TextBlock Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Margin="0,0,8,0" Text="Layer" />
+                                                    <ComboBox Width="280"
+                                                              ItemsSource="{Binding LayerOptions}"
+                                                              SelectedItem="{Binding SelectedLayer}"
+                                                              DisplayMemberPath="DisplayName" />
+                                                </StackPanel>
+                                                <StackPanel Style="{StaticResource ActionRow}">
+                                                    <ui:Button Content="Remove"
+                                                               Command="{Binding RemoveCommand}"
+                                                               Style="{StaticResource PageActionButton}" />
+                                                </StackPanel>
+                                            </StackPanel>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
-                                <ui:TextBlock Appearance="Secondary"
-                                              FontSize="12"
+                                <ui:TextBlock Style="{StaticResource InlineEmptyState}"
                                               Visibility="{Binding HasBindings, Converter={StaticResource InverseBoolToVisibility}}"
                                               Text="No devices assigned to this slot yet." />
                             </StackPanel>
-                        </ui:Card>
+                        </Border>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
 
             <!-- Reusable device groups. -->
-            <ui:Card Padding="16" Margin="0,0,0,14">
+            <Border Style="{StaticResource SectionCard}">
                 <StackPanel>
-                    <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Device groups" />
-                    <ui:TextBlock Appearance="Secondary" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8"
+                    <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Device groups" />
+                    <ui:TextBlock Style="{StaticResource SectionBodyText}" Margin="0,4,0,0"
                                   Text="Save a named set of devices and assign the whole group to a slot atomically. Devices not marked shared refuse a second slot." />
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                        <TextBox Width="220" Margin="0,0,8,0"
-                                 Text="{Binding NewGroupName, UpdateSourceTrigger=PropertyChanged}"
+                    <StackPanel Margin="0,16,0,0" MaxWidth="420" HorizontalAlignment="Left">
+                        <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Group name" />
+                        <TextBox Text="{Binding NewGroupName, UpdateSourceTrigger=PropertyChanged}"
                                  ToolTip="Group name" />
-                        <ui:Button Content="Save group" Command="{Binding SaveGroupCommand}" Appearance="Primary" Padding="10,4" FontSize="12.5" />
                     </StackPanel>
-                    <ItemsControl ItemsSource="{Binding GroupDeviceOptions}">
+                    <StackPanel Style="{StaticResource ActionRow}">
+                        <ui:Button Content="Save group" Command="{Binding SaveGroupCommand}" Style="{StaticResource PagePrimaryButton}" />
+                    </StackPanel>
+                    <ItemsControl ItemsSource="{Binding GroupDeviceOptions}" Margin="0,16,0,0">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
                                 <WrapPanel />
@@ -166,62 +160,65 @@
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <CheckBox Content="{Binding DisplayName}" IsChecked="{Binding IsSelected, Mode=TwoWay}" Margin="0,0,14,4" />
+                                <CheckBox Content="{Binding DisplayName}" IsChecked="{Binding IsSelected, Mode=TwoWay}" Margin="0,0,16,8" />
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                    <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
                         <ui:TextBlock Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Margin="0,0,8,0" Text="Assign groups to slot" />
                         <ComboBox Width="90" ItemsSource="{Binding SlotNumbers}" SelectedItem="{Binding SelectedTargetSlot}" />
                     </StackPanel>
-                    <ItemsControl ItemsSource="{Binding Groups}" Margin="0,8,0,0">
+                    <ItemsControl ItemsSource="{Binding Groups}" Margin="0,4,0,0">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Border Margin="0,0,0,6" Padding="10" CornerRadius="6"
-                                        Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}">
-                                    <Grid>
+                                <StackPanel>
+                                    <Border Style="{StaticResource SectionDivider}" />
+                                    <Grid Margin="0,12,0,0">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <StackPanel>
+                                        <StackPanel Margin="0,0,12,0">
                                             <ui:TextBlock FontWeight="SemiBold" Text="{Binding Name}" />
-                                            <ui:TextBlock Appearance="Secondary" FontSize="12" TextWrapping="Wrap" Text="{Binding DeviceSummary}" />
+                                            <ui:TextBlock Appearance="Secondary" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" Text="{Binding DeviceSummary}" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                             <ui:Button Content="Assign"
                                                        Command="{Binding DataContext.AssignGroupCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                                        CommandParameter="{Binding}"
-                                                       Appearance="Primary" Padding="8,3" FontSize="12" Margin="0,0,6,0" />
+                                                       Style="{StaticResource PageActionButton}"
+                                                       Margin="0,0,8,0" />
                                             <ui:Button Content="Remove"
                                                        Command="{Binding DataContext.RemoveGroupCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                                        CommandParameter="{Binding}"
-                                                       Appearance="Secondary" Padding="8,3" FontSize="12" />
+                                                       Style="{StaticResource PageActionButton}" />
                                         </StackPanel>
                                     </Grid>
-                                </Border>
+                                </StackPanel>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                    <ui:TextBlock Appearance="Secondary" FontSize="12" Margin="0,4,0,0"
+                    <ui:TextBlock Style="{StaticResource InlineEmptyState}"
                                   Visibility="{Binding HasGroups, Converter={StaticResource InverseBoolToVisibility}}"
                                   Text="No device groups saved." />
                 </StackPanel>
-            </ui:Card>
+            </Border>
 
             <!-- Reusable slot assignment configurations. -->
-            <ui:Card Padding="16" Margin="0,0,0,10">
+            <Border Style="{StaticResource SectionCard}">
                 <StackPanel>
-                    <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Reusable assignment configurations" />
-                    <ui:TextBlock Appearance="Secondary" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8"
+                    <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Reusable assignment configurations" />
+                    <ui:TextBlock Style="{StaticResource SectionBodyText}" Margin="0,4,0,0"
                                   Text="Capture the current device bindings of selected slots as a named configuration and reapply them later after sharing validation." />
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                        <TextBox Width="220" Margin="0,0,8,0"
-                                 Text="{Binding NewConfigurationName, UpdateSourceTrigger=PropertyChanged}"
+                    <StackPanel Margin="0,16,0,0" MaxWidth="420" HorizontalAlignment="Left">
+                        <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Configuration name" />
+                        <TextBox Text="{Binding NewConfigurationName, UpdateSourceTrigger=PropertyChanged}"
                                  ToolTip="Configuration name" />
-                        <ui:Button Content="Capture configuration" Command="{Binding SaveConfigurationCommand}" Appearance="Primary" Padding="10,4" FontSize="12.5" />
                     </StackPanel>
-                    <ItemsControl ItemsSource="{Binding ConfigurationSlotOptions}">
+                    <StackPanel Style="{StaticResource ActionRow}">
+                        <ui:Button Content="Capture configuration" Command="{Binding SaveConfigurationCommand}" Style="{StaticResource PagePrimaryButton}" />
+                    </StackPanel>
+                    <ItemsControl ItemsSource="{Binding ConfigurationSlotOptions}" Margin="0,16,0,0">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
                                 <WrapPanel />
@@ -229,44 +226,45 @@
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <CheckBox Content="{Binding Label}" IsChecked="{Binding IsSelected, Mode=TwoWay}" Margin="0,0,14,4" />
+                                <CheckBox Content="{Binding Label}" IsChecked="{Binding IsSelected, Mode=TwoWay}" Margin="0,0,16,8" />
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                    <ItemsControl ItemsSource="{Binding Configurations}" Margin="0,8,0,0">
+                    <ItemsControl ItemsSource="{Binding Configurations}" Margin="0,4,0,0">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Border Margin="0,0,0,6" Padding="10" CornerRadius="6"
-                                        Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}">
-                                    <Grid>
+                                <StackPanel>
+                                    <Border Style="{StaticResource SectionDivider}" />
+                                    <Grid Margin="0,12,0,0">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <StackPanel>
+                                        <StackPanel Margin="0,0,12,0">
                                             <ui:TextBlock FontWeight="SemiBold" Text="{Binding Name}" />
-                                            <ui:TextBlock Appearance="Secondary" FontSize="12" TextWrapping="Wrap" Text="{Binding Summary}" />
+                                            <ui:TextBlock Appearance="Secondary" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" Text="{Binding Summary}" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                             <ui:Button Content="Apply"
                                                        Command="{Binding DataContext.ApplyConfigurationCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                                        CommandParameter="{Binding}"
-                                                       Appearance="Primary" Padding="8,3" FontSize="12" Margin="0,0,6,0" />
+                                                       Style="{StaticResource PageActionButton}"
+                                                       Margin="0,0,8,0" />
                                             <ui:Button Content="Remove"
                                                        Command="{Binding DataContext.RemoveConfigurationCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                                        CommandParameter="{Binding}"
-                                                       Appearance="Secondary" Padding="8,3" FontSize="12" />
+                                                       Style="{StaticResource PageActionButton}" />
                                         </StackPanel>
                                     </Grid>
-                                </Border>
+                                </StackPanel>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                    <ui:TextBlock Appearance="Secondary" FontSize="12" Margin="0,4,0,0"
+                    <ui:TextBlock Style="{StaticResource InlineEmptyState}"
                                   Visibility="{Binding HasConfigurations, Converter={StaticResource InverseBoolToVisibility}}"
                                   Text="No assignment configurations saved." />
                 </StackPanel>
-            </ui:Card>
+            </Border>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

@@ -26,6 +26,9 @@
 
   <ItemGroup>
     <Compile Include="..\Bread.Application.Tests\HostTestDoubles.cs" Link="HostTestDoubles.cs" />
+    <Content Include="..\..\src\Bread.Desktop\Themes\Theme.xaml" Link="UiSnapshot\Theme.xaml" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\src\Bread.Desktop\Views\Pages\IntegrationsPage.xaml" Link="UiSnapshot\IntegrationsPage.xaml" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\src\Bread.Desktop\Views\MainWindow.xaml" Link="UiSnapshot\MainWindow.xaml" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

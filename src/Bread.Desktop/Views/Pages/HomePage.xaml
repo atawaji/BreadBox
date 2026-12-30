@@ -193,6 +193,12 @@
                                    Icon="{ui:SymbolIcon ArrowDownload24}"
                                    Style="{StaticResource PageActionButton}"
                                    Margin="0,0,12,12" />
+                        <ui:Button Content="Run setup again"
+                                   Command="{Binding Setup.OpenCommand}"
+                                   Icon="{ui:SymbolIcon ArrowClockwise24}"
+                                   Style="{StaticResource PageActionButton}"
+                                   Margin="0,0,12,12"
+                                   ToolTip="Reopen the setup wizard. Your saved choices stay until you finish again." />
                     </WrapPanel>
                 </StackPanel>
             </Border>

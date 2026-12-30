@@ -16,80 +16,74 @@
             <Setter Property="HorizontalAlignment" Value="Left" />
         </Style>
         <Style x:Key="MacroField" TargetType="StackPanel">
-            <Setter Property="Margin" Value="0,0,14,10" />
+            <Setter Property="Margin" Value="0,0,12,8" />
         </Style>
     </UserControl.Resources>
 
-    <Grid Margin="24,16,24,16">
+    <Grid Margin="{StaticResource PageContentPadding}"
+          MaxWidth="{StaticResource PageContentMaxWidth}"
+          HorizontalAlignment="Stretch">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
         <!-- Header -->
-        <Grid Margin="0,0,0,12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <StackPanel>
-                <ui:TextBlock FontTypography="Title" Text="Macro Studio" />
-                <ui:TextBlock Margin="0,4,0,0"
-                              Appearance="Secondary"
-                              TextWrapping="Wrap"
-                              Text="Author, record and run input macros: keyboard and mouse steps on an editable timeline, bounded loops and repetitions, profile and slot bindings, press/toggle/hold triggers, saved libraries, and an active-run scheduler with pause, resume and guaranteed cancellation." />
-                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                    <ui:TextBlock FontSize="12"
-                                  Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
-                                  Text="{Binding StatusMessage}" />
-                    <ui:TextBlock Margin="8,0,0,0"
-                                  FontSize="12"
-                                  FontWeight="SemiBold"
-                                  Foreground="{DynamicResource SystemFillColorCautionBrush}"
-                                  Text="Error"
-                                  Visibility="{Binding IsStatusError, Converter={StaticResource BoolToVisibility}}" />
-                </StackPanel>
-                <ui:TextBlock Margin="0,2,0,0"
-                              Appearance="Secondary"
-                              FontSize="11.5"
-                              TextWrapping="Wrap"
-                              Text="{Binding LimitsText}" />
-            </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                <Border Style="{StaticResource Badge}" Margin="0,0,8,0" VerticalAlignment="Center">
+        <StackPanel Style="{StaticResource PageHeader}">
+            <StackPanel Orientation="Horizontal">
+                <ui:TextBlock Style="{StaticResource PageTitleText}" Text="Macro Studio" />
+                <Border Style="{StaticResource Badge}" Margin="12,0,0,0">
                     <ui:TextBlock FontSize="11" Text="{Binding RecordingBadgeText}" />
                 </Border>
+            </StackPanel>
+            <ui:TextBlock Style="{StaticResource PageSubtitleText}"
+                          Text="Author, record and run input macros: keyboard and mouse steps on an editable timeline, bounded loops and repetitions, profile and slot bindings, press/toggle/hold triggers, saved libraries, and an active-run scheduler with pause, resume and guaranteed cancellation." />
+            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                <ui:TextBlock FontSize="12"
+                              Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
+                              Text="{Binding StatusMessage}" />
+                <ui:TextBlock Margin="8,0,0,0"
+                              FontSize="12"
+                              FontWeight="SemiBold"
+                              Foreground="{DynamicResource SystemFillColorCautionBrush}"
+                              Text="Error"
+                              Visibility="{Binding IsStatusError, Converter={StaticResource BoolToVisibility}}" />
+            </StackPanel>
+            <ui:TextBlock Margin="0,4,0,0"
+                          Style="{StaticResource CaptionText}"
+                          Text="{Binding LimitsText}" />
+            <StackPanel Style="{StaticResource ActionRow}">
                 <ui:Button Content="Start recording"
                            Command="{Binding StartRecordingCommand}"
                            Icon="{ui:SymbolIcon Record24}"
-                           Appearance="Primary"
-                           Margin="0,0,8,0"
+                           Style="{StaticResource PageActionButton}"
+                           Margin="0,0,12,0"
                            ToolTip="Opt in to capturing your keyboard, mouse buttons and mouse movement for the selected slot (emulation must be stopped)." />
                 <ui:Button Content="Stop recording"
                            Command="{Binding StopRecordingCommand}"
                            Icon="{ui:SymbolIcon Stop24}"
-                           Appearance="Secondary"
-                           Margin="0,0,8,0"
+                           Style="{StaticResource PageActionButton}"
+                           Margin="0,0,12,0"
                            ToolTip="Stop capturing and load the recorded steps into the draft for review and editing." />
                 <ui:Button Content="Cancel recording"
                            Command="{Binding CancelRecordingCommand}"
                            Icon="{ui:SymbolIcon Delete24}"
-                           Appearance="Secondary"
-                           Margin="0,0,8,0"
+                           Style="{StaticResource PageActionButton}"
+                           Margin="0,0,12,0"
                            ToolTip="Stop capturing and discard the recorded steps." />
                 <ui:Button Content="Save macro"
                            Command="{Binding SaveCommand}"
                            Icon="{ui:SymbolIcon Save24}"
-                           Appearance="Primary"
-                           Margin="0,0,8,0"
+                           Style="{StaticResource PagePrimaryButton}"
+                           Margin="0,0,12,0"
                            ToolTip="Validate and save the draft to the macro library." />
                 <ui:Button Content="Delete"
                            Command="{Binding DeleteCommand}"
                            Icon="{ui:SymbolIcon Delete24}"
-                           Appearance="Secondary"
+                           Style="{StaticResource PageDangerButton}"
                            ToolTip="Remove the saved macro from the library and cancel any active run." />
             </StackPanel>
-        </Grid>
+        </StackPanel>
 
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
@@ -102,34 +96,23 @@
             <ScrollViewer Grid.Column="0"
                           HorizontalScrollBarVisibility="Disabled"
                           VerticalScrollBarVisibility="Auto">
-                <StackPanel Margin="0,0,4,16">
-                    <ui:Card Padding="14" Margin="0,0,0,12">
+                <StackPanel>
+                    <Border Style="{StaticResource SectionCard}">
                         <StackPanel>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <ui:TextBlock FontSize="16"
-                                              FontWeight="SemiBold"
-                                              VerticalAlignment="Center"
-                                              Text="Saved macros" />
-                                <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                    <ui:Button Content="New"
-                                               Command="{Binding NewCommand}"
-                                               Appearance="Secondary"
-                                               Margin="0,0,6,0"
-                                               ToolTip="Start a new unsaved macro draft." />
-                                    <ui:Button Content="Duplicate"
-                                               Command="{Binding DuplicateCommand}"
-                                               Appearance="Secondary"
-                                               ToolTip="Copy the current draft into a new unsaved macro." />
-                                </StackPanel>
-                            </Grid>
-                            <ui:TextBlock Margin="0,6,0,8"
-                                          Appearance="Secondary"
-                                          FontSize="12"
-                                          TextWrapping="Wrap"
+                            <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Saved macros" />
+                            <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                <ui:Button Content="New"
+                                           Command="{Binding NewCommand}"
+                                           Style="{StaticResource PageActionButton}"
+                                           Margin="0,0,8,0"
+                                           ToolTip="Start a new unsaved macro draft." />
+                                <ui:Button Content="Duplicate"
+                                           Command="{Binding DuplicateCommand}"
+                                           Style="{StaticResource PageActionButton}"
+                                           ToolTip="Copy the current draft into a new unsaved macro." />
+                            </StackPanel>
+                            <ui:TextBlock Margin="0,12,0,8"
+                                          Style="{StaticResource CaptionText}"
                                           Text="{Binding LibraryStatusText}" />
                             <ListBox ItemsSource="{Binding SavedMacros}"
                                      SelectedItem="{Binding SelectedSaved, Mode=TwoWay}"
@@ -151,101 +134,92 @@
                                         <StackPanel>
                                             <ui:TextBlock FontWeight="SemiBold" Text="{Binding Name}" />
                                             <ui:TextBlock Margin="0,2,0,0"
-                                                          Appearance="Secondary"
-                                                          FontSize="11.5"
-                                                          TextWrapping="Wrap"
+                                                          Style="{StaticResource CaptionText}"
                                                           Text="{Binding Summary}" />
                                         </StackPanel>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
-                            <ui:Button Margin="0,8,0,0"
+                            <ui:Button Margin="0,16,0,0"
                                        HorizontalAlignment="Stretch"
                                        Content="Run selected macro"
                                        Command="{Binding RunCommand}"
                                        Icon="{ui:SymbolIcon Play24}"
-                                       Appearance="Primary"
+                                       Style="{StaticResource PagePrimaryButton}"
                                        ToolTip="Run the selected saved macro once now. Emulation must be running and the macro must be in scope (profile and slot)." />
                             <ui:TextBlock Margin="0,8,0,0"
-                                          Appearance="Secondary"
-                                          FontSize="11.5"
-                                          TextWrapping="Wrap"
+                                          Style="{StaticResource CaptionText}"
                                           Text="{Binding ScopeText}" />
                         </StackPanel>
-                    </ui:Card>
+                    </Border>
 
-                    <ui:Card Padding="14">
+                    <Border Style="{StaticResource SectionCard}">
                         <StackPanel>
-                            <StackPanel Orientation="Horizontal">
-                                <ui:SymbolIcon Symbol="ArrowDownload24"
-                                               FontSize="18"
-                                               Margin="0,0,8,0"
-                                               VerticalAlignment="Center"
-                                               Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
-                                <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Library import / export" />
-                            </StackPanel>
-                            <ui:TextBlock Margin="0,8,0,0"
+                            <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Library import / export" />
+                            <ui:TextBlock Margin="0,12,0,0"
                                           Style="{StaticResource FieldLabel}"
                                           Text="Export file path" />
                             <Grid Margin="0,2,0,0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="6" />
+                                    <ColumnDefinition Width="8" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBox Grid.Column="0"
+                                         VerticalAlignment="Center"
                                          Text="{Binding ExportPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                          ToolTip="Destination JSON file. Parent folders are created on export." />
                                 <ui:Button Grid.Column="2"
                                            Content="Browse"
                                            Click="OnBrowseExportClick"
-                                           Appearance="Secondary"
+                                           Style="{StaticResource PageActionButton}"
                                            ToolTip="Choose the export destination with the Windows save dialog." />
                             </Grid>
-                            <ui:Button Margin="0,8,0,0"
+                            <ui:Button Margin="0,12,0,0"
                                        HorizontalAlignment="Stretch"
                                        Content="Export macro library"
                                        Command="{Binding ExportCommand}"
                                        Icon="{ui:SymbolIcon ArrowDownload24}"
-                                       Appearance="Secondary"
+                                       Style="{StaticResource PageActionButton}"
                                        ToolTip="Write every saved macro to the export path as a versioned JSON library." />
 
-                            <ui:TextBlock Margin="0,12,0,0"
+                            <ui:TextBlock Margin="0,16,0,0"
                                           Style="{StaticResource FieldLabel}"
                                           Text="Import file path" />
                             <Grid Margin="0,2,0,0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="6" />
+                                    <ColumnDefinition Width="8" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBox Grid.Column="0"
+                                         VerticalAlignment="Center"
                                          Text="{Binding ImportPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                          ToolTip="JSON macro library to import." />
                                 <ui:Button Grid.Column="2"
                                            Content="Browse"
                                            Click="OnBrowseImportClick"
-                                           Appearance="Secondary"
+                                           Style="{StaticResource PageActionButton}"
                                            ToolTip="Choose the macro library JSON file to import." />
                             </Grid>
-                            <CheckBox Margin="0,8,0,0"
-                                      Content="Replace existing library on import"
+                            <CheckBox Margin="0,12,0,0"
+                                      AutomationProperties.Name="Replace existing library on import"
                                       IsChecked="{Binding ReplaceExistingOnImport, Mode=TwoWay}"
-                                      ToolTip="When checked, the imported library replaces all saved macros. When unchecked, macros are upserted by id." />
-                            <ui:Button Margin="0,8,0,0"
+                                      ToolTip="When checked, the imported library replaces all saved macros. When unchecked, macros are upserted by id.">
+                                <TextBlock Text="Replace existing library on import" TextWrapping="Wrap" />
+                            </CheckBox>
+                            <ui:Button Margin="0,12,0,0"
                                        HorizontalAlignment="Stretch"
                                        Content="Import macro library"
                                        Command="{Binding ImportCommand}"
                                        Icon="{ui:SymbolIcon ArrowClockwise24}"
-                                       Appearance="Secondary"
+                                       Style="{StaticResource PageActionButton}"
                                        ToolTip="Read the JSON library from the import path and apply it to the saved macro library." />
                             <ui:TextBlock Margin="0,8,0,0"
-                                          Appearance="Secondary"
-                                          FontSize="11.5"
-                                          TextWrapping="Wrap"
+                                          Style="{StaticResource CaptionText}"
                                           Text="{Binding LibraryPathText, StringFormat=Library file: {0}}" />
                         </StackPanel>
-                    </ui:Card>
+                    </Border>
                 </StackPanel>
             </ScrollViewer>
 
@@ -253,16 +227,15 @@
             <ScrollViewer Grid.Column="2"
                           HorizontalScrollBarVisibility="Disabled"
                           VerticalScrollBarVisibility="Auto">
-                <StackPanel Margin="0,0,4,16">
-                    <ui:Card Padding="14" Margin="0,0,0,12">
+                <StackPanel>
+                    <Border Style="{StaticResource SectionCard}">
                         <StackPanel>
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <ui:TextBlock FontSize="16"
-                                              FontWeight="SemiBold"
+                                <ui:TextBlock Style="{StaticResource SectionTitleText}"
                                               VerticalAlignment="Center"
                                               Text="Macro draft" />
                                 <StackPanel Grid.Column="1" Orientation="Horizontal">
@@ -274,10 +247,8 @@
                                     </Border>
                                 </StackPanel>
                             </Grid>
-                            <ui:TextBlock Margin="0,6,0,0"
-                                          Appearance="Secondary"
-                                          FontSize="12"
-                                          TextWrapping="Wrap"
+                            <ui:TextBlock Margin="0,8,0,0"
+                                          Style="{StaticResource CaptionText}"
                                           Text="{Binding RecordingHintText}" />
                             <ui:TextBlock Margin="0,4,0,0"
                                           FontSize="12"
@@ -285,14 +256,14 @@
                                           Text="{Binding RecordingStateText}"
                                           Visibility="{Binding IsRecording, Converter={StaticResource BoolToVisibility}}" />
 
-                            <WrapPanel Margin="0,12,0,0">
-                                <StackPanel Style="{StaticResource MacroField}" Width="260">
+                            <WrapPanel Margin="0,16,0,0">
+                                <StackPanel Style="{StaticResource MacroField}" Width="230">
                                     <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Name" />
                                     <TextBox Text="{Binding DraftName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                              MaxLength="80"
                                              ToolTip="Up to 80 characters." />
                                 </StackPanel>
-                                <StackPanel Style="{StaticResource MacroField}" Width="220">
+                                <StackPanel Style="{StaticResource MacroField}" Width="190">
                                     <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Macro id" />
                                     <TextBox Text="{Binding DraftId, Mode=OneWay}"
                                              IsReadOnly="True"
@@ -314,7 +285,7 @@
                                 </StackPanel>
                             </WrapPanel>
                             <WrapPanel>
-                                <StackPanel Style="{StaticResource MacroField}" Width="220">
+                                <StackPanel Style="{StaticResource MacroField}" Width="260">
                                     <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Trigger key" />
                                     <ComboBox ItemsSource="{Binding TriggerKeyOptions}"
                                               DisplayMemberPath="Label"
@@ -322,7 +293,7 @@
                                               SelectedValue="{Binding SelectedTriggerKey, Mode=TwoWay}"
                                               ToolTip="Physical key that activates the macro. None means manual runs only." />
                                 </StackPanel>
-                                <StackPanel Style="{StaticResource MacroField}" Width="180">
+                                <StackPanel Style="{StaticResource MacroField}" Width="230">
                                     <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Trigger mode" />
                                     <ComboBox ItemsSource="{Binding TriggerModeOptions}"
                                               SelectedItem="{Binding SelectedTriggerMode, Mode=TwoWay}"
@@ -336,81 +307,71 @@
                                               SelectedValue="{Binding SelectedSlotNumber, Mode=TwoWay}"
                                               ToolTip="Slot that must be selected for this macro to be in scope, or Any slot." />
                                 </StackPanel>
-                                <StackPanel Style="{StaticResource MacroField}" Width="220">
+                                <StackPanel Style="{StaticResource MacroField}" Width="230">
                                     <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Profile binding (optional)" />
                                     <TextBox Text="{Binding ProfileBindingText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                              ToolTip="Mapping profile id that must be active for this macro to be in scope. Leave empty for any profile." />
                                 </StackPanel>
                             </WrapPanel>
                         </StackPanel>
-                    </ui:Card>
+                    </Border>
 
-                    <ui:Card Padding="14" Margin="0,0,0,12">
+                    <Border Style="{StaticResource SectionCard}">
                         <StackPanel>
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <ui:TextBlock FontSize="16"
-                                              FontWeight="SemiBold"
+                                <ui:TextBlock Style="{StaticResource SectionTitleText}"
                                               VerticalAlignment="Center"
                                               Text="Steps" />
                                 <ui:Button Grid.Column="1"
                                            Content="Add step"
                                            Command="{Binding AddStepCommand}"
-                                           Appearance="Secondary"
+                                           Style="{StaticResource PageActionButton}"
                                            ToolTip="Append a key press step to the timeline." />
                             </Grid>
-                            <ItemsControl Margin="0,8,0,0" ItemsSource="{Binding Steps}">
+                            <ItemsControl Margin="0,4,0,0" ItemsSource="{Binding Steps}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Margin="0,0,0,8"
-                                                Padding="10,8"
-                                                CornerRadius="6"
-                                                Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}">
-                                            <StackPanel>
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <ui:TextBlock FontWeight="SemiBold"
-                                                                  VerticalAlignment="Center"
-                                                                  Text="{Binding Header}" />
-                                                    <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                                        <ui:Button Content="Up"
-                                                                   Appearance="Secondary"
-                                                                   Margin="0,0,4,0"
-                                                                   Command="{Binding DataContext.MoveStepUpCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                                   CommandParameter="{Binding}" />
-                                                        <ui:Button Content="Down"
-                                                                   Appearance="Secondary"
-                                                                   Margin="0,0,4,0"
-                                                                   Command="{Binding DataContext.MoveStepDownCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                                   CommandParameter="{Binding}" />
-                                                        <ui:Button Content="Duplicate"
-                                                                   Appearance="Secondary"
-                                                                   Margin="0,0,4,0"
-                                                                   Command="{Binding DataContext.DuplicateStepCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                                   CommandParameter="{Binding}" />
-                                                        <ui:Button Content="Remove"
-                                                                   Appearance="Secondary"
-                                                                   Command="{Binding DataContext.RemoveStepCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                                   CommandParameter="{Binding}" />
-                                                    </StackPanel>
-                                                </Grid>
-                                                <WrapPanel Margin="0,6,0,0">
+                                        <StackPanel>
+                                            <StackPanel Margin="0,12,0,0">
+                                                <ui:TextBlock FontWeight="SemiBold"
+                                                              TextWrapping="Wrap"
+                                                              Text="{Binding Header}" />
+                                                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                                    <ui:Button Content="Up"
+                                                               Style="{StaticResource PageActionButton}"
+                                                               Margin="0,0,8,0"
+                                                               Command="{Binding DataContext.MoveStepUpCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                               CommandParameter="{Binding}" />
+                                                    <ui:Button Content="Down"
+                                                               Style="{StaticResource PageActionButton}"
+                                                               Margin="0,0,8,0"
+                                                               Command="{Binding DataContext.MoveStepDownCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                               CommandParameter="{Binding}" />
+                                                    <ui:Button Content="Duplicate"
+                                                               Style="{StaticResource PageActionButton}"
+                                                               Margin="0,0,8,0"
+                                                               Command="{Binding DataContext.DuplicateStepCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                               CommandParameter="{Binding}" />
+                                                    <ui:Button Content="Remove"
+                                                               Style="{StaticResource PageDangerButton}"
+                                                               Command="{Binding DataContext.RemoveStepCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                               CommandParameter="{Binding}" />
+                                                </StackPanel>
+                                                <WrapPanel Margin="0,12,0,0">
                                                     <StackPanel Style="{StaticResource MacroField}">
                                                         <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Kind" />
-                                                        <ComboBox Width="150"
+                                                        <ComboBox Width="140"
                                                                   ItemsSource="{Binding DataContext.StepKindOptions, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                                   SelectedItem="{Binding Kind, Mode=TwoWay}"
                                                                   ToolTip="Key press, mouse button click, relative mouse movement or delay." />
                                                     </StackPanel>
                                                     <StackPanel Style="{StaticResource MacroField}">
                                                         <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Key / mouse control" />
-                                                        <ComboBox Width="160"
+                                                        <ComboBox Width="150"
                                                                   ItemsSource="{Binding DataContext.KeyOptions, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                                   DisplayMemberPath="Label"
                                                                   SelectedValuePath="Value"
@@ -447,12 +408,13 @@
                                                     </StackPanel>
                                                 </WrapPanel>
                                             </StackPanel>
-                                        </Border>
+                                            <Border Style="{StaticResource SectionDivider}" />
+                                        </StackPanel>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
 
-                            <ItemsControl Margin="0,2,0,0" ItemsSource="{Binding ValidationErrors}">
+                            <ItemsControl Margin="0,8,0,0" ItemsSource="{Binding ValidationErrors}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <ui:TextBlock Margin="0,2,0,0"
@@ -464,9 +426,9 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </StackPanel>
-                    </ui:Card>
+                    </Border>
 
-                    <ui:Card Padding="14">
+                    <Border Style="{StaticResource SectionCard}">
                         <StackPanel>
                             <Grid>
                                 <Grid.ColumnDefinitions>
@@ -474,13 +436,10 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel>
-                                    <ui:TextBlock FontSize="16"
-                                                  FontWeight="SemiBold"
+                                    <ui:TextBlock Style="{StaticResource SectionTitleText}"
                                                   Text="Active macros" />
                                     <ui:TextBlock Margin="0,4,0,0"
-                                                  Appearance="Secondary"
-                                                  FontSize="12"
-                                                  TextWrapping="Wrap"
+                                                  Style="{StaticResource SectionBodyText}"
                                                   Text="{Binding ActiveMacrosSummary}" />
                                 </StackPanel>
                                 <ui:Button Grid.Column="1"
@@ -488,26 +447,23 @@
                                            Content="Cancel all"
                                            Command="{Binding CancelAllMacrosCommand}"
                                            Icon="{ui:SymbolIcon Stop24}"
-                                           Appearance="Secondary"
+                                           Style="{StaticResource PageDangerButton}"
                                            ToolTip="Immediately cancel every running macro." />
                             </Grid>
-                            <ui:TextBlock Margin="0,10,0,0"
+                            <ui:TextBlock Margin="0,12,0,0"
                                           Style="{StaticResource EmptyState}"
                                           Text="No macros are running. Start emulation, select a macro and press Run selected macro, or trigger a saved macro from its activation key."
                                           Visibility="{Binding HasActiveMacros, Converter={StaticResource InverseBoolToVisibility}}" />
-                            <ItemsControl Margin="0,8,0,0" ItemsSource="{Binding ActiveMacros}">
+                            <ItemsControl Margin="0,4,0,0" ItemsSource="{Binding ActiveMacros}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Margin="0,0,0,8"
-                                                Padding="10,8"
-                                                CornerRadius="6"
-                                                Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}">
-                                            <Grid>
+                                        <StackPanel>
+                                            <Grid Margin="0,12,0,0">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
-                                                <StackPanel>
+                                                <StackPanel Grid.Column="0" Margin="0,0,12,0">
                                                     <StackPanel Orientation="Horizontal">
                                                         <ui:TextBlock FontWeight="SemiBold"
                                                                       VerticalAlignment="Center"
@@ -517,36 +473,35 @@
                                                         </Border>
                                                     </StackPanel>
                                                     <ui:TextBlock Margin="0,2,0,0"
-                                                                  Appearance="Secondary"
-                                                                  FontSize="11.5"
-                                                                  TextWrapping="Wrap"
+                                                                  Style="{StaticResource CaptionText}"
                                                                   Text="{Binding Summary}" />
                                                 </StackPanel>
                                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                                     <ui:Button Content="Pause"
-                                                               Appearance="Secondary"
-                                                               Margin="0,0,4,0"
+                                                               Style="{StaticResource PageActionButton}"
+                                                               Margin="0,0,8,0"
                                                                IsEnabled="{Binding CanPause}"
                                                                Command="{Binding DataContext.PauseMacroCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                                CommandParameter="{Binding}" />
                                                     <ui:Button Content="Resume"
-                                                               Appearance="Secondary"
-                                                               Margin="0,0,4,0"
+                                                               Style="{StaticResource PageActionButton}"
+                                                               Margin="0,0,8,0"
                                                                IsEnabled="{Binding CanResume}"
                                                                Command="{Binding DataContext.ResumeMacroCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                                CommandParameter="{Binding}" />
                                                     <ui:Button Content="Cancel"
-                                                               Appearance="Secondary"
+                                                               Style="{StaticResource PageDangerButton}"
                                                                Command="{Binding DataContext.CancelMacroCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                                CommandParameter="{Binding}" />
                                                 </StackPanel>
                                             </Grid>
-                                        </Border>
+                                            <Border Style="{StaticResource SectionDivider}" />
+                                        </StackPanel>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </StackPanel>
-                    </ui:Card>
+                    </Border>
                 </StackPanel>
             </ScrollViewer>
         </Grid>

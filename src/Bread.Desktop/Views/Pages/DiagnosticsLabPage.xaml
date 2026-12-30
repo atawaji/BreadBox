@@ -9,7 +9,9 @@
              Foreground="{DynamicResource TextFillColorPrimaryBrush}"
              TextElement.Foreground="{DynamicResource TextFillColorPrimaryBrush}"
              mc:Ignorable="d">
-    <Grid Margin="24,16,24,16">
+    <Grid Margin="{StaticResource PageContentPadding}"
+          MaxWidth="{StaticResource PageContentMaxWidth}"
+          HorizontalAlignment="Stretch">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -17,95 +19,84 @@
         </Grid.RowDefinitions>
 
         <!-- Header -->
-        <Grid Margin="0,0,0,10">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <StackPanel>
-                <ui:TextBlock FontTypography="Title" Text="Diagnostics Lab" />
-                <ui:TextBlock Margin="0,4,0,0"
-                              Appearance="Secondary"
-                              TextWrapping="Wrap"
-                              Text="Developer diagnostics: live input monitor, device and controller-output viewers, pipeline and health monitors, graphs, history, compatibility report and redacted bundle export. Every string is redacted before display or storage." />
-                <ui:TextBlock Margin="0,4,0,0"
-                              Appearance="Secondary"
-                              FontSize="11.5"
-                              Text="{Binding Lab.LastUpdatedText}" />
-            </StackPanel>
-        </Grid>
+        <StackPanel Style="{StaticResource PageHeader}">
+            <ui:TextBlock Style="{StaticResource PageTitleText}" Text="Diagnostics Lab" />
+            <ui:TextBlock Style="{StaticResource PageSubtitleText}"
+                          Text="Developer diagnostics: live input monitor, device and controller-output viewers, pipeline and health monitors, graphs, history, compatibility report and redacted bundle export. Every string is redacted before display or storage." />
+            <ui:TextBlock Style="{StaticResource CaptionText}"
+                          Margin="0,8,0,0"
+                          Text="{Binding Lab.LastUpdatedText}" />
+        </StackPanel>
 
         <!-- Controls -->
-        <ui:Card Grid.Row="1" Margin="0,0,0,10" Padding="14,10">
+        <Border Grid.Row="1" Style="{StaticResource SectionCard}">
             <StackPanel>
                 <WrapPanel>
-                    <CheckBox Margin="0,0,18,6"
+                    <CheckBox Margin="0,0,16,8"
                               VerticalAlignment="Center"
                               Content="Live event monitor (session only, not exported)"
                               IsChecked="{Binding Lab.IsLiveMonitorEnabled, Mode=TwoWay}" />
-                    <ui:Button Margin="0,0,8,6"
+                    <ui:Button Margin="0,0,12,8"
                                Content="{Binding Lab.RecordingToggleText}"
                                Command="{Binding Lab.ToggleRecordingCommand}"
-                               Appearance="Primary"
+                               Style="{StaticResource PagePrimaryButton}"
                                Icon="{ui:SymbolIcon Record24}"
                                ToolTip="Start or stop explicit opt-in recording of bounded, redacted diagnostic history in memory for this session." />
-                    <ui:Button Margin="0,0,8,6"
+                    <ui:Button Margin="0,0,12,8"
                                Content="Clear live view"
                                Command="{Binding Lab.ClearLiveCommand}"
-                               Appearance="Secondary"
+                               Style="{StaticResource PageDangerButton}"
                                Icon="{ui:SymbolIcon Delete24}" />
-                    <ui:Button Margin="0,0,8,6"
+                    <ui:Button Margin="0,0,12,8"
                                Content="Clear recorded history"
                                Command="{Binding Lab.ClearHistoryCommand}"
-                               Appearance="Secondary"
+                               Style="{StaticResource PageDangerButton}"
                                Icon="{ui:SymbolIcon Delete24}" />
-                    <ui:Button Margin="0,0,8,6"
+                    <ui:Button Margin="0,0,12,8"
                                Content="Export redacted bundle"
                                Command="{Binding Lab.ExportBundleCommand}"
-                               Appearance="Primary"
+                               Style="{StaticResource PageActionButton}"
                                Icon="{ui:SymbolIcon ArrowDownload24}" />
-                    <ui:Button Margin="0,0,8,6"
+                    <ui:Button Margin="0,0,12,8"
                                Content="Open bundle folder"
                                Command="{Binding Lab.OpenBundleFolderCommand}"
-                               Appearance="Secondary" />
+                               Style="{StaticResource PageActionButton}" />
                 </WrapPanel>
-                <Grid Margin="0,4,0,0">
+                <Grid Margin="0,8,0,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Bundle path" VerticalAlignment="Center" />
+                    <ui:TextBlock Style="{StaticResource FieldLabel}" Text="Bundle path" VerticalAlignment="Center" Margin="0" />
                     <TextBox Grid.Column="1"
-                             Margin="10,0,0,0"
+                             Margin="12,0,0,0"
                              AutomationProperties.Name="Diagnostics bundle path"
                              Text="{Binding Lab.BundlePath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                 </Grid>
-                <ui:TextBlock Margin="0,6,0,0"
-                              Appearance="Secondary"
-                              FontSize="12"
-                              TextWrapping="Wrap"
+                <ui:TextBlock Style="{StaticResource CaptionText}"
+                              Margin="0,8,0,0"
                               Text="{Binding Lab.RecordingStatusText}" />
-                <ui:TextBlock Margin="0,3,0,0"
+                <ui:TextBlock Margin="0,4,0,0"
                               FontSize="12"
                               TextWrapping="Wrap"
                               Text="{Binding Lab.ExportStatus}" />
             </StackPanel>
-        </ui:Card>
+        </Border>
 
         <ScrollViewer Grid.Row="2"
                       HorizontalScrollBarVisibility="Disabled"
                       VerticalScrollBarVisibility="Auto">
-            <StackPanel Margin="0,0,6,12">
+            <StackPanel Margin="0,0,0,8">
 
                 <!-- 30.1 Live input event monitor + Raw Input viewer -->
-                <ui:Card Padding="16" Margin="0,0,0,12">
+                <Border Style="{StaticResource SectionCard}">
                     <StackPanel>
                         <StackPanel Orientation="Horizontal">
                             <ui:SymbolIcon Symbol="Cursor24" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center" />
-                            <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Live input event monitor and Raw Input viewer" />
+                            <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Live input event monitor and Raw Input viewer" />
                         </StackPanel>
-                        <ui:TextBlock Margin="0,8,0,0" Style="{StaticResource MetricValue}" Text="{Binding Lab.RawInputSummary}" />
-                        <ui:TextBlock Margin="0,2,0,0" Appearance="Secondary" FontSize="12" TextWrapping="Wrap" Text="{Binding Lab.RawInputDetail}" />
+                        <ui:TextBlock Margin="0,12,0,0" Style="{StaticResource MetricValue}" Text="{Binding Lab.RawInputSummary}" />
+                        <ui:TextBlock Style="{StaticResource CaptionText}" Margin="0,2,0,0" Text="{Binding Lab.RawInputDetail}" />
                         <ui:TextBlock Margin="0,8,0,4"
                                       Style="{StaticResource InlineEmptyState}"
                                       Text="Live monitor is off. Enable it above to stream redacted input, macro and profile events (last 100 kept in this session only)."
@@ -122,30 +113,31 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                     </StackPanel>
-                </ui:Card>
+                </Border>
 
                 <!-- 30.2 Device enumeration and controller output viewers -->
-                <Grid Margin="0,0,0,12">
+                <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="16" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <ui:Card Grid.Column="0" Padding="16" VerticalAlignment="Top">
+                    <Border Grid.Column="0" VerticalAlignment="Top" Style="{StaticResource SectionCard}">
                         <StackPanel>
                             <StackPanel Orientation="Horizontal">
                                 <ui:SymbolIcon Symbol="UsbStick24" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center" />
-                                <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Device enumeration" />
+                                <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Device enumeration" />
                             </StackPanel>
                             <ui:TextBlock Margin="0,8,0,0"
                                           Style="{StaticResource EmptyState}"
                                           Text="No physical or virtual devices are reported by the active input monitor yet."
                                           Visibility="{Binding Lab.HasDevices, Converter={StaticResource InverseBoolToVisibility}}" />
-                            <ItemsControl Margin="0,8,0,0" ItemsSource="{Binding Lab.Devices}">
+                            <ItemsControl Margin="0,12,0,0" ItemsSource="{Binding Lab.Devices}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Margin="0,0,0,6" Padding="10,8" CornerRadius="4" BorderThickness="1"
-                                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                                        <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                BorderThickness="0,1,0,0"
+                                                Padding="0,10">
                                             <StackPanel>
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
@@ -163,23 +155,24 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </StackPanel>
-                    </ui:Card>
+                    </Border>
 
-                    <ui:Card Grid.Column="2" Padding="16" VerticalAlignment="Top">
+                    <Border Grid.Column="2" VerticalAlignment="Top" Style="{StaticResource SectionCard}">
                         <StackPanel>
                             <StackPanel Orientation="Horizontal">
                                 <ui:SymbolIcon Symbol="Games24" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center" />
-                                <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Controller output viewer" />
+                                <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Controller output viewer" />
                             </StackPanel>
                             <ui:TextBlock Margin="0,8,0,0"
                                           Style="{StaticResource EmptyState}"
                                           Text="No emulation slots configured."
                                           Visibility="{Binding Lab.HasControllerOutputs, Converter={StaticResource InverseBoolToVisibility}}" />
-                            <ItemsControl Margin="0,8,0,0" ItemsSource="{Binding Lab.ControllerOutputs}">
+                            <ItemsControl Margin="0,12,0,0" ItemsSource="{Binding Lab.ControllerOutputs}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Margin="0,0,0,6" Padding="10,8" CornerRadius="4" BorderThickness="1"
-                                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                                        <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                BorderThickness="0,1,0,0"
+                                                Padding="0,10">
                                             <StackPanel>
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
@@ -201,27 +194,28 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </StackPanel>
-                    </ui:Card>
+                    </Border>
                 </Grid>
 
                 <!-- 30.3 Pipeline visualization + 30.9 health monitors -->
-                <Grid Margin="0,0,0,12">
+                <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="16" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <ui:Card Grid.Column="0" Padding="16" VerticalAlignment="Top">
+                    <Border Grid.Column="0" VerticalAlignment="Top" Style="{StaticResource SectionCard}">
                         <StackPanel>
                             <StackPanel Orientation="Horizontal">
                                 <ui:SymbolIcon Symbol="ArrowRouting24" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center" />
-                                <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Input pipeline visualization" />
+                                <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Input pipeline visualization" />
                             </StackPanel>
-                            <ItemsControl Margin="0,8,0,0" ItemsSource="{Binding Lab.PipelineStages}">
+                            <ItemsControl Margin="0,12,0,0" ItemsSource="{Binding Lab.PipelineStages}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Margin="0,0,0,6" Padding="10,8" CornerRadius="4" BorderThickness="1"
-                                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                                        <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                BorderThickness="0,1,0,0"
+                                                Padding="0,10">
                                             <StackPanel>
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
@@ -239,23 +233,24 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </StackPanel>
-                    </ui:Card>
+                    </Border>
 
-                    <ui:Card Grid.Column="2" Padding="16" VerticalAlignment="Top">
+                    <Border Grid.Column="2" VerticalAlignment="Top" Style="{StaticResource SectionCard}">
                         <StackPanel>
                             <StackPanel Orientation="Horizontal">
                                 <ui:SymbolIcon Symbol="Shield24" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center" />
-                                <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Driver and masking health monitors" />
+                                <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Driver and masking health monitors" />
                             </StackPanel>
                             <ui:TextBlock Margin="0,8,0,0"
                                           Style="{StaticResource EmptyState}"
                                           Text="No health readings yet."
                                           Visibility="{Binding Lab.HasHealthMonitors, Converter={StaticResource InverseBoolToVisibility}}" />
-                            <ItemsControl Margin="0,8,0,0" ItemsSource="{Binding Lab.HealthMonitors}">
+                            <ItemsControl Margin="0,12,0,0" ItemsSource="{Binding Lab.HealthMonitors}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Margin="0,0,0,6" Padding="10,8" CornerRadius="4" BorderThickness="1"
-                                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                                        <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                BorderThickness="0,1,0,0"
+                                                Padding="0,10">
                                             <StackPanel>
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
@@ -273,17 +268,17 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </StackPanel>
-                    </ui:Card>
+                    </Border>
                 </Grid>
 
                 <!-- 30.4 Queue utilization and latency graphs -->
-                <ui:Card Margin="0,0,0,12" Padding="16">
+                <Border Style="{StaticResource SectionCard}">
                     <StackPanel>
                         <StackPanel Orientation="Horizontal">
                             <ui:SymbolIcon Symbol="DataHistogram24" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center" />
-                            <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Queue utilization and latency graphs" />
+                            <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Queue utilization and latency graphs" />
                         </StackPanel>
-                        <ui:TextBlock Margin="0,4,0,8" Appearance="Secondary" FontSize="11.5" TextWrapping="Wrap"
+                        <ui:TextBlock Style="{StaticResource CaptionText}" Margin="0,8,0,0"
                                       Text="Samples are collected only while explicit recording is on (bounded in memory for this session). Turn recording on to populate the graphs." />
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -322,26 +317,26 @@
                         </Grid>
                         <ui:TextBlock Margin="0,8,0,0" FontSize="12" TextWrapping="Wrap" Text="{Binding Lab.PipelineSummaryText}" />
                     </StackPanel>
-                </ui:Card>
+                </Border>
 
                 <!-- 30.5 Macro execution viewer + profile switching history -->
-                <Grid Margin="0,0,0,12">
+                <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="16" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <ui:Card Grid.Column="0" Padding="16" VerticalAlignment="Top">
+                    <Border Grid.Column="0" VerticalAlignment="Top" Style="{StaticResource SectionCard}">
                         <StackPanel>
                             <StackPanel Orientation="Horizontal">
                                 <ui:SymbolIcon Symbol="Flash24" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center" />
-                                <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Macro execution history" />
+                                <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Macro execution history" />
                             </StackPanel>
                             <ui:TextBlock Margin="0,8,0,0"
                                           Style="{StaticResource EmptyState}"
                                           Text="No macro transitions recorded. Start recording, then run a macro to retain its scheduler transitions here."
                                           Visibility="{Binding Lab.HasMacroHistory, Converter={StaticResource InverseBoolToVisibility}}" />
-                            <ItemsControl Margin="0,8,0,0" ItemsSource="{Binding Lab.MacroHistory}">
+                            <ItemsControl Margin="0,12,0,0" ItemsSource="{Binding Lab.MacroHistory}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <ui:TextBlock Margin="0,2,0,0" FontSize="12" TextWrapping="Wrap">
@@ -353,19 +348,19 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </StackPanel>
-                    </ui:Card>
+                    </Border>
 
-                    <ui:Card Grid.Column="2" Padding="16" VerticalAlignment="Top">
+                    <Border Grid.Column="2" VerticalAlignment="Top" Style="{StaticResource SectionCard}">
                         <StackPanel>
                             <StackPanel Orientation="Horizontal">
                                 <ui:SymbolIcon Symbol="ArrowSwap24" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center" />
-                                <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Profile switching history" />
+                                <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Profile switching history" />
                             </StackPanel>
                             <ui:TextBlock Margin="0,8,0,0"
                                           Style="{StaticResource EmptyState}"
                                           Text="No profile switches recorded. Start recording, then apply or automatically switch a game profile to retain it here."
                                           Visibility="{Binding Lab.HasProfileHistory, Converter={StaticResource InverseBoolToVisibility}}" />
-                            <ItemsControl Margin="0,8,0,0" ItemsSource="{Binding Lab.ProfileHistory}">
+                            <ItemsControl Margin="0,12,0,0" ItemsSource="{Binding Lab.ProfileHistory}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <ui:TextBlock Margin="0,2,0,0" FontSize="12" TextWrapping="Wrap" Text="{Binding Summary}" />
@@ -373,32 +368,32 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </StackPanel>
-                    </ui:Card>
+                    </Border>
                 </Grid>
 
                 <!-- 30.8 Error history and performance metrics -->
-                <Grid Margin="0,0,0,12">
+                <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="16" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <ui:Card Grid.Column="0" Padding="16" VerticalAlignment="Top">
+                    <Border Grid.Column="0" VerticalAlignment="Top" Style="{StaticResource SectionCard}">
                         <StackPanel>
                             <StackPanel Orientation="Horizontal">
                                 <ui:SymbolIcon Symbol="History24" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center" />
-                                <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Error and warning history" />
+                                <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Error and warning history" />
                             </StackPanel>
-                            <ui:TextBlock Margin="0,4,0,0" Appearance="Secondary" FontSize="11.5" TextWrapping="Wrap"
+                            <ui:TextBlock Style="{StaticResource CaptionText}" Margin="0,8,0,0"
                                           Text="Last 200 warning/error entries from the bounded in-memory activity log (redacted)." />
                             <ui:TextBlock Margin="0,8,0,0"
                                           Style="{StaticResource EmptyState}"
                                           Text="No warnings or errors in the activity log."
                                           Visibility="{Binding Lab.HasErrors, Converter={StaticResource InverseBoolToVisibility}}" />
-                            <ItemsControl Margin="0,8,0,0" ItemsSource="{Binding Lab.Errors}">
+                            <ItemsControl Margin="0,12,0,0" ItemsSource="{Binding Lab.Errors}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <StackPanel Margin="0,0,0,6">
+                                        <StackPanel Margin="0,0,0,8">
                                             <ui:TextBlock FontFamily="{StaticResource MonoFontFamily}" FontSize="11" Appearance="Secondary">
                                                 <Run Text="{Binding TimestampText, Mode=OneWay}" />
                                                 <Run Text=" " />
@@ -410,15 +405,15 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </StackPanel>
-                    </ui:Card>
+                    </Border>
 
-                    <ui:Card Grid.Column="2" Padding="16" VerticalAlignment="Top">
+                    <Border Grid.Column="2" VerticalAlignment="Top" Style="{StaticResource SectionCard}">
                         <StackPanel>
                             <StackPanel Orientation="Horizontal">
                                 <ui:SymbolIcon Symbol="TopSpeed24" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center" />
-                                <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Performance metrics" />
+                                <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Performance metrics" />
                             </StackPanel>
-                            <Grid Margin="0,10,0,0">
+                            <Grid Margin="0,12,0,0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="150" />
                                     <ColumnDefinition Width="*" />
@@ -450,23 +445,24 @@
                                 <ui:TextBlock Grid.Row="6" Grid.Column="1" Style="{StaticResource MetricValue}" TextWrapping="Wrap" Text="{Binding Lab.PerformanceLatency}" />
                             </Grid>
                         </StackPanel>
-                    </ui:Card>
+                    </Border>
                 </Grid>
 
                 <!-- 30.7 and 30.10 Compatibility report and developer environment readouts -->
-                <ui:Card Padding="16">
+                <Border Style="{StaticResource SectionCard}">
                     <StackPanel>
                         <StackPanel Orientation="Horizontal">
                             <ui:SymbolIcon Symbol="Info24" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center" />
-                            <ui:TextBlock FontSize="16" FontWeight="SemiBold" Text="Compatibility report" />
+                            <ui:TextBlock Style="{StaticResource SectionTitleText}" Text="Compatibility report" />
                         </StackPanel>
-                        <ui:TextBlock Margin="0,8,0,0" FontWeight="SemiBold" Text="{Binding Lab.CompatibilityOverall}" />
-                        <ui:TextBlock Margin="0,2,0,0" Appearance="Secondary" FontSize="12" TextWrapping="Wrap" Text="{Binding Lab.CompatibilitySummary}" />
-                        <ItemsControl Margin="0,8,0,0" ItemsSource="{Binding Lab.CompatibilityFindings}">
+                        <ui:TextBlock Margin="0,12,0,0" FontWeight="SemiBold" Text="{Binding Lab.CompatibilityOverall}" />
+                        <ui:TextBlock Style="{StaticResource CaptionText}" Margin="0,4,0,0" Text="{Binding Lab.CompatibilitySummary}" />
+                        <ItemsControl Margin="0,12,0,0" ItemsSource="{Binding Lab.CompatibilityFindings}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Margin="0,0,0,6" Padding="10,8" CornerRadius="4" BorderThickness="1"
-                                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                                    <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="0,1,0,0"
+                                            Padding="0,10">
                                         <StackPanel>
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
@@ -483,10 +479,10 @@
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
-                        <ui:TextBlock Margin="0,8,0,0" FontFamily="{StaticResource MonoFontFamily}" FontSize="11" Appearance="Secondary"
+                        <ui:TextBlock Margin="0,12,0,0" FontFamily="{StaticResource MonoFontFamily}" FontSize="11" Appearance="Secondary"
                                       TextWrapping="Wrap" Text="{Binding Lab.DeveloperEnvironmentText}" />
                     </StackPanel>
-                </ui:Card>
+                </Border>
             </StackPanel>
         </ScrollViewer>
     </Grid>

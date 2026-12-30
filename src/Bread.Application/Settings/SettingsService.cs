@@ -122,6 +122,8 @@ public sealed class SettingsService
 
         host.SetAutomaticProfileSwitching(settings.Profiles.AutomaticSwitchingEnabled);
         host.SetGameProfilePollIntervalSeconds(settings.Profiles.PollIntervalSeconds);
+        host.SetIntegrationsTargetProcess(settings.Integrations.TargetProcess);
+        host.SetIntegrationsAutoStart(settings.Integrations.AutoStart);
         return warning;
     }
 
@@ -149,6 +151,15 @@ public sealed class SettingsService
             InitialSlotCount = baseOptions.InitialSlotCount,
             DefaultPresetName = baseOptions.DefaultPresetName,
             GameProfilePollInterval = TimeSpan.FromSeconds(settings.Profiles.PollIntervalSeconds),
+            IntegrationGrantsFilePath = baseOptions.IntegrationGrantsFilePath,
+            IntegrationPipeName = baseOptions.IntegrationPipeName,
+            IntegrationsAutoStart = settings.Integrations.AutoStart,
+            IntegrationsTargetProcess = settings.Integrations.TargetProcess,
+            IntegrationLeaseTtlMs = baseOptions.IntegrationLeaseTtlMs,
+            IntegrationApprovalTimeoutMs = baseOptions.IntegrationApprovalTimeoutMs,
+            IntegrationMaxStateMessagesPerSecond = baseOptions.IntegrationMaxStateMessagesPerSecond,
+            IntegrationStateBurst = baseOptions.IntegrationStateBurst,
+            IntegrationMaxConnections = baseOptions.IntegrationMaxConnections,
         };
     }
 

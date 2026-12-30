@@ -108,6 +108,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Presets = new PresetsViewModel(host, SetStatus, circularEditor, discardPrompt);
         GameProfiles = new GameProfilesViewModel(host, SetStatus);
         Masking = new MaskingViewModel(host, SetStatus);
+        Integrations = new IntegrationsViewModel(host, SetStatus, _dispatch, _settingsService);
         About = new AboutViewModel();
 
         var layoutRegistry = new VisualLayoutRegistry();
@@ -137,6 +138,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Macros = new MacroStudioViewModel(host, SetStatus, discardPrompt, _dispatch);
         Devices = new DeviceAssignmentsViewModel(host, SetStatus, _dispatch);
         ControllerTesting = new ControllerTestingViewModel(host, SetStatus, _dispatch);
+        Setup = new SetupViewModel(host, _settingsService, _dispatch, _installDriver);
+        Setup.Completed += OnSetupCompleted;
 
         StartEmulationCommand = new RelayCommand(StartEmulation, () => !_isEmulationStarted);
         StopEmulationCommand = new RelayCommand(StopEmulation, () => _isEmulationStarted);
@@ -181,6 +184,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public MaskingViewModel Masking { get; }
 
+    /// <summary>Integrations page view model (local named-pipe bridge, grants and approvals).</summary>
+    public IntegrationsViewModel Integrations { get; }
+
     public VisualMapperViewModel VisualMapper { get; }
 
     public AnalogLabViewModel AnalogLab { get; }
@@ -194,6 +200,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public DeviceAssignmentsViewModel Devices { get; }
 
     public ControllerTestingViewModel ControllerTesting { get; }
+
+    /// <summary>First-run setup wizard; also reopened from Home/Settings for a rerun.</summary>
+    public SetupViewModel Setup { get; }
 
     public AboutViewModel About { get; }
 
@@ -470,6 +479,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         StartDiagnosticsTimer();
         RefreshFromHost();
+        // Reflect the bridge state only; auto-start is owned by the host when emulation starts.
+        Integrations.Refresh();
 
         if (!_settingsService.Current.Input.StartCaptureOnStartup)
         {
@@ -598,6 +609,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         GameProfiles.RefreshActiveState();
         Masking.RefreshStatus();
+        Integrations.Refresh();
         Devices.RefreshFromHost();
         ControllerTesting.RefreshNow();
         Presets.RefreshTargetsFromHost();
@@ -630,6 +642,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         Lab.Dispose();
         LabService.Dispose();
+        Integrations.Dispose();
         _host.StateChanged -= OnHostStateChanged;
         _host.PresetsChanged -= OnHostPresetsChanged;
         _host.ProfilesChanged -= OnHostProfilesChanged;
@@ -637,6 +650,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _host.PresetLoadFailed -= OnHostPresetLoadFailed;
         _host.PropertyChanged -= OnHostPropertyChanged;
         _settingsService.Changed -= OnSettingsSaved;
+        Setup.Completed -= OnSetupCompleted;
+        Setup.Dispose();
         Presets.PresetsChanged -= OnPresetsChanged;
         Presets.MappingProfileCopied -= OnMappingProfileCopied;
         VisualMapper.PresetsChanged -= OnVisualMapperPresetsChanged;
@@ -1119,6 +1134,74 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         RefreshFromHost();
     }
+
+    /// <summary>
+    /// Applies the persisted setup scenario to the host and opens the first-run wizard when
+    /// setup has never been completed. Called once by the shell after <see cref="Initialize"/>.
+    /// </summary>
+    public void ApplySetupOnStartup()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var setup = _settingsService.Current.Setup;
+        try
+        {
+            _host.SetGamepadPassthrough(string.Equals(
+                setup.Scenario,
+                SetupPreferences.ScenarioGamepadPassthrough,
+                StringComparison.Ordinal));
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(exception, "Applying the persisted gamepad passthrough scenario failed");
+        }
+
+        if (!setup.Completed)
+        {
+            Setup.OpenForFirstRun();
+        }
+    }
+
+    private void OnSetupCompleted(object? sender, SetupCompletedEventArgs e)
+    {
+        _dispatch(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            var passthrough = string.Equals(
+                _settingsService.Current.Setup.Scenario,
+                SetupPreferences.ScenarioGamepadPassthrough,
+                StringComparison.Ordinal);
+            RefreshFromHost();
+
+            if (e.StartEmulation && !_host.IsEmulationStarted)
+            {
+                StartEmulation();
+            }
+
+            // A failed start keeps StartEmulation's error status; completion only lands when
+            // no start was requested or emulation actually started.
+            if (!e.StartEmulation || _host.IsEmulationStarted)
+            {
+                SetStatus(passthrough
+                    ? "Setup complete. Gamepad passthrough is on."
+                    : "Setup complete. You can start emulation whenever you're ready.");
+            }
+
+            if (e.OpenControllerTesting)
+            {
+                RequestNavigation(ShellNavigationKeyControllerTesting);
+            }
+        });
+    }
+
+    private const string ShellNavigationKeyControllerTesting = "ControllerTesting";
 
     private void StartEmulation()
     {

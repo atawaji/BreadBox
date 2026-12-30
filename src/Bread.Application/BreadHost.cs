@@ -15,12 +15,14 @@ using Bread.Core.Preset;
 using Bread.Core.Profiles;
 using Bread.Core.Services;
 using Bread.Core.Testing;
+using Bread.Application.Integrations;
 using Bread.Core.Translation;
 using Bread.Infrastructure.HidMaestro;
 using Bread.Infrastructure.Keyboard;
 using Bread.Infrastructure.Masking;
 using Bread.Infrastructure.RawInput;
 using Bread.Infrastructure.XInput;
+using Bread.Integrations.Protocol;
 using Microsoft.Extensions.Logging;
 
 /// <summary>
@@ -28,7 +30,7 @@ using Microsoft.Extensions.Logging;
 /// translation pipeline, preset and game-profile persistence and optional HID masking.
 /// The WPF desktop client consumes this facade plus the underlying observables.
 /// </summary>
-public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
+public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink, IIntegrationHost
 {
     private readonly BreadHostOptions _options;
     private readonly IInputMonitor _monitor;
@@ -39,6 +41,10 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
     private readonly ILogger<BreadHost>? _logger;
     private readonly InputManager _inputManager;
     private readonly IGamepadInputSource? _gamepadSource;
+    private readonly object _gamepadPassthroughSync = new();
+    private IEmulationSlot[] _gamepadPassthroughSlots = Array.Empty<IEmulationSlot>();
+    private GamepadInputSnapshot? _lastGamepadSnapshot;
+    private bool _gamepadPassthroughEnabled;
     private readonly IKeyboardOutput? _keyboardOutput;
     private readonly MappingProfileStore _mappingProfileStore;
     private readonly MappingExecutor _mappingExecutor;
@@ -76,6 +82,31 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
     private readonly object _sync = new();
     private readonly object _mappingSync = new();
     private readonly object _mouseAccumSync = new();
+
+    // Integrations bridge state. _integrationSync is the outermost host lock: it may be
+    // taken before _mappingSync, never while holding _mappingSync/_gamepadPassthroughSync,
+    // and it is never held across bridge async/pipe I/O or NotifyHostStateChanged.
+    private readonly object _integrationSync = new();
+    private readonly IntegrationBridgeService _integrations;
+
+    // Serialises the host latch and every bridge enable/disable so a slot invalidation can
+    // never race an enable and leave the host flag and the bridge disagreeing. Acquired before
+    // _integrationSync. It is held across bridge EnableAsync/DisableAsync by design: the
+    // bridge raises Changed after releasing its own lifecycle gate, so OnIntegrationsChanged
+    // runs synchronously on the enabling/disabling thread while this gate is still held.
+    // Subscribers to Integrations.Changed must therefore never call host integration
+    // enable/disable synchronously (they would deadlock on this gate); OnIntegrationsChanged
+    // itself never takes the gate and only reconciles under _integrationSync.
+    private readonly SemaphoreSlim _integrationLifecycleGate = new(1, 1);
+    private readonly Dictionary<string, AppliedIntegrationState> _integrationApplied = new(StringComparer.Ordinal);
+    private bool _integrationBridgeEnabled;
+    private bool _integrationEnableInFlight;
+    private uint? _integrationLatchedSlot;
+    private string? _integrationAnalogRightOwner;
+    private bool _integrationsAutoStart;
+    private string _integrationsTargetProcess = string.Empty;
+    private Task? _pendingIntegrationEnable;
+    private Task? _pendingIntegrationDisable;
     private readonly Dictionary<uint, Preset> _basePresets = new();
     private readonly Dictionary<uint, GameProfile> _slotGameProfiles = new();
     private readonly Dictionary<uint, Preset> _slotProfilePresets = new();
@@ -92,7 +123,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
     private string? _lastProfileError;
     private TimeSpan _profilePollInterval;
     private bool _automaticProfileSwitchingEnabled = true;
-    private bool _translationPaused;
+    private volatile bool _translationPaused;
     private IReadOnlyList<HidMaskingRule>? _suspendedMaskingRules;
     private bool _disposed;
     private long _lastAnalogTimestamp;
@@ -114,7 +145,8 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         TimeProvider? timeProvider = null,
         ILoggerFactory? loggerFactory = null,
         IGamepadInputSource? gamepadSource = null,
-        IKeyboardOutput? keyboardOutput = null)
+        IKeyboardOutput? keyboardOutput = null,
+        IExternalInputTransport? integrationTransport = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(monitor);
@@ -266,6 +298,36 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             SlotDeviceKeyResolver = ResolveAssignmentKey,
             AssignedDeviceProvider = GetRoutedAssignedDevices,
         };
+
+        IRunningProcessDetailsSource integrationProcessSource = _processSource as IRunningProcessDetailsSource
+            ?? new NameOnlyProcessDetailsSource(_processSource);
+        var transport = integrationTransport ?? new NamedPipeExternalInputTransport(
+            options.IntegrationPipeName,
+            options.IntegrationMaxConnections);
+        var integrationOptions = new IntegrationBridgeOptions
+        {
+            PipeName = options.IntegrationPipeName,
+            GrantsFilePath = options.IntegrationGrantsFilePath,
+            LeaseTtlMs = options.IntegrationLeaseTtlMs,
+            ApprovalTimeoutMs = options.IntegrationApprovalTimeoutMs,
+            MaxStateMessagesPerSecond = options.IntegrationMaxStateMessagesPerSecond,
+            StateBurst = options.IntegrationStateBurst,
+            MaxConnections = options.IntegrationMaxConnections,
+            TargetProcess = options.IntegrationsTargetProcess,
+        };
+        _integrations = new IntegrationBridgeService(
+            integrationOptions,
+            this,
+            transport,
+            integrationProcessSource,
+            _timeProvider);
+        _integrationsAutoStart = options.IntegrationsAutoStart;
+        _integrationsTargetProcess = (options.IntegrationsTargetProcess ?? string.Empty).Trim();
+
+        // The bridge raises Changed after releasing its own lifecycle gate. The host uses it
+        // to reconcile when the bridge disables itself (transport fault) so the host flag and
+        // latch never claim an enable the bridge no longer holds.
+        _integrations.Changed += OnIntegrationsChanged;
 
         _inputManager.PropertyChanged += OnInputManagerPropertyChanged;
         _inputManager.EmergencyStop += OnEmergencyStop;
@@ -757,6 +819,28 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             {
                 ApplyMappings(InputStateStore.CreateSnapshot());
             }
+
+            // Passthrough follows the selected slot: release the previous slot and apply the
+            // latest snapshot to the new one only while emulation is running. Taken after the
+            // mapping lock is released so lock order stays passthrough -> mapping.
+            lock (_gamepadPassthroughSync)
+            {
+                if (_gamepadPassthroughEnabled)
+                {
+                    ApplyGamepadPassthroughLocked();
+                }
+                else
+                {
+                    foreach (var passthroughSlot in _gamepadPassthroughSlots)
+                    {
+                        GamepadPassthrough.Release(passthroughSlot.Output);
+                    }
+                }
+            }
+
+            // A slot change invalidates the integration latch: release contributed state,
+            // disable the bridge and require an explicit re-enable on the new slot.
+            HandleIntegrationSlotChange();
 
             OnPropertyChanged(nameof(SelectedSlot));
             OnPropertyChanged(nameof(ActiveMappingProfile));
@@ -1500,6 +1584,348 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
 
     public bool IsEmulationStarted => EmulationManager.IsEmulationStarted;
 
+    /// <summary>Gets the integrations bridge owned by this host.</summary>
+    public IntegrationBridgeService Integrations => _integrations;
+
+    /// <summary>Gets whether the integrations bridge was enabled through this host.</summary>
+    public bool IsIntegrationBridgeEnabled
+    {
+        get
+        {
+            lock (_integrationSync)
+            {
+                return _integrationBridgeEnabled;
+            }
+        }
+    }
+
+    /// <summary>Gets the emulation slot latched for integrations, if the bridge is enabled.</summary>
+    public int? IntegrationLatchedSlot
+    {
+        get
+        {
+            lock (_integrationSync)
+            {
+                return _integrationLatchedSlot is uint slot ? (int)slot : null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Enables or disables the integrations bridge. Enabling latches the currently selected
+    /// slot and requires running emulation; disabling releases every contributed state.
+    /// </summary>
+    public async Task<bool> SetIntegrationBridgeEnabledAsync(
+        bool enabled,
+        CancellationToken cancellationToken = default)
+    {
+        ThrowIfDisposed();
+        if (enabled)
+        {
+            return await TryEnableIntegrationBridgeAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        await DisableIntegrationBridgeAsync().ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>Updates the target-process gate filter live; an empty value keeps the gate open.</summary>
+    public void SetIntegrationsTargetProcess(string? targetProcess)
+    {
+        ThrowIfDisposed();
+        var normalized = (targetProcess ?? string.Empty).Trim();
+        lock (_integrationSync)
+        {
+            _integrationsTargetProcess = normalized;
+        }
+
+        _integrations.SetTargetProcess(normalized);
+    }
+
+    /// <summary>
+    /// Enables or disables automatic bridge enablement when emulation starts. Takes effect on
+    /// the next emulation start; an already running emulation is not started or stopped.
+    /// </summary>
+    public void SetIntegrationsAutoStart(bool enabled)
+    {
+        ThrowIfDisposed();
+        lock (_integrationSync)
+        {
+            _integrationsAutoStart = enabled;
+        }
+    }
+
+    /// <summary>Lets the bridge re-read host state after emulation, translation or slot changes.</summary>
+    public void NotifyHostStateChanged() => _integrations.NotifyHostStateChanged();
+
+    /// <inheritdoc />
+    public IntegrationApplyResult ApplyContributorState(
+        string clientId,
+        IReadOnlyCollection<string> grantedCapabilities,
+        IReadOnlyDictionary<string, double> controls)
+    {
+        if (string.IsNullOrEmpty(clientId))
+        {
+            return IntegrationApplyResult.Fail(ErrorCodes.InvalidState, "a client identifier is required.");
+        }
+
+        try
+        {
+            lock (_integrationSync)
+            {
+                if (!_integrationBridgeEnabled || !_integrations.IsEnabled)
+                {
+                    return IntegrationApplyResult.Fail(
+                        ErrorCodes.BridgeDisabled,
+                        "integrations bridge is disabled.");
+                }
+
+                if (_translationPaused)
+                {
+                    return IntegrationApplyResult.Fail(
+                        ErrorCodes.InvalidState,
+                        "translation is paused.");
+                }
+
+                if (!EmulationManager.IsEmulationStarted)
+                {
+                    return IntegrationApplyResult.Fail(
+                        ErrorCodes.SlotUnavailable,
+                        "emulation is not running.");
+                }
+
+                if (_integrationLatchedSlot is not uint latched)
+                {
+                    return IntegrationApplyResult.Fail(
+                        ErrorCodes.SlotUnavailable,
+                        "no emulation slot is latched for integrations.");
+                }
+
+                IEmulationSlot? slot;
+                uint selected;
+                lock (_mappingSync)
+                {
+                    selected = _selectedSlot;
+                    slot = FindSlot(latched);
+                }
+
+                if (slot is null)
+                {
+                    return IntegrationApplyResult.Fail(
+                        ErrorCodes.SlotUnavailable,
+                        "the latched emulation slot is unavailable.");
+                }
+
+                if (selected != latched)
+                {
+                    return IntegrationApplyResult.Fail(
+                        ErrorCodes.SlotUnavailable,
+                        "the latched emulation slot is not selected.");
+                }
+
+                var capabilities = grantedCapabilities ?? Array.Empty<string>();
+                var values = controls ?? new Dictionary<string, double>();
+                if (capabilities.Contains(Capabilities.PadFull))
+                {
+                    return ApplyFullPadLocked(clientId, latched, slot, values);
+                }
+
+                if (capabilities.Contains(Capabilities.PadAnalogRight))
+                {
+                    return ApplyAnalogRightLocked(clientId, latched, values);
+                }
+
+                return IntegrationApplyResult.Fail(
+                    ErrorCodes.CapabilityRequired,
+                    "the client holds no control write capability.");
+            }
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogDebug(exception, "Applying integration contributor state failed");
+            return IntegrationApplyResult.Fail(ErrorCodes.InternalError, "host apply failed: " + exception.Message);
+        }
+    }
+
+    /// <inheritdoc />
+    public bool ReleaseContributorState(string clientId)
+    {
+        if (string.IsNullOrEmpty(clientId))
+        {
+            return false;
+        }
+
+        try
+        {
+            lock (_integrationSync)
+            {
+                return ReleaseClientStateLocked(clientId, publishAnalog: true);
+            }
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogDebug(exception, "Releasing integration contributor state failed");
+            return false;
+        }
+    }
+
+    /// <inheritdoc />
+    public IntegrationStateSnapshot GetIntegrationStateSnapshot()
+    {
+        lock (_integrationSync)
+        {
+            uint selected;
+            int slotCount;
+            lock (_mappingSync)
+            {
+                selected = _selectedSlot;
+                slotCount = EmulationManager.Slots.Count;
+            }
+
+            return new IntegrationStateSnapshot(
+                BridgeEnabled: _integrationBridgeEnabled,
+                EmulationRunning: EmulationManager.IsEmulationStarted,
+                TranslationPaused: _translationPaused,
+                LatchedSlot: _integrationLatchedSlot is uint latched ? (int)latched : null,
+                SelectedSlot: (int)selected,
+                SlotCount: slotCount,
+                // Read straight from the bridge's gate field (no bridge lock, no GetStatus, so
+                // this cannot recurse back into this snapshot from the bridge).
+                TargetProcessGateOpen: _integrations.IsTargetProcessGateOpen);
+        }
+    }
+
+    /// <summary>Gets whether a connected physical gamepad is passed through to the selected virtual
+    /// controller slot while emulation runs.
+    /// </summary>
+    public bool IsGamepadPassthroughEnabled
+    {
+        get
+        {
+            lock (_gamepadPassthroughSync)
+            {
+                return _gamepadPassthroughEnabled;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Enables or disables physical gamepad passthrough. Disabling immediately releases the
+    /// passthrough contribution from every slot so no control stays held.
+    /// </summary>
+    public void SetGamepadPassthrough(bool enabled)
+    {
+        ThrowIfDisposed();
+        lock (_gamepadPassthroughSync)
+        {
+            if (_gamepadPassthroughEnabled == enabled)
+            {
+                return;
+            }
+
+            _gamepadPassthroughEnabled = enabled;
+            if (enabled)
+            {
+                ApplyGamepadPassthroughLocked();
+            }
+            else
+            {
+                foreach (var slot in _gamepadPassthroughSlots)
+                {
+                    GamepadPassthrough.Release(slot.Output);
+                }
+            }
+        }
+
+        OnPropertyChanged(nameof(IsGamepadPassthroughEnabled));
+    }
+
+    /// <summary>
+    /// Refreshes the immutable slot array used by the passthrough path. Caller must hold
+    /// <see cref="_gamepadPassthroughSync"/>. Slots removed by the change are released so a
+    /// replaced/removed slot cannot keep a held passthrough control on a shared gamepad.
+    /// </summary>
+    private void RefreshGamepadPassthroughSlotsLocked()
+    {
+        var previous = _gamepadPassthroughSlots;
+        var current = EmulationManager.Slots.ToArray();
+        _gamepadPassthroughSlots = current;
+        foreach (var slot in previous)
+        {
+            if (Array.IndexOf(current, slot) < 0)
+            {
+                GamepadPassthrough.Release(slot.Output);
+            }
+        }
+    }
+
+    private static IEmulationSlot? GetSelectedPassthroughSlotLocked(
+        IReadOnlyList<IEmulationSlot> slots,
+        uint selectedSlotNumber)
+    {
+        if (slots.Count == 0)
+        {
+            return null;
+        }
+
+        for (var i = 0; i < slots.Count; i++)
+        {
+            if (slots[i].SlotNumber == selectedSlotNumber)
+            {
+                return slots[i];
+            }
+        }
+
+        return slots[0];
+    }
+
+    private void ApplyGamepadPassthroughLocked()
+    {
+        // Caller holds _gamepadPassthroughSync. Only the stable slot array is enumerated so a
+        // concurrent slot collection mutation on the UI thread cannot invalidate iteration.
+        const int maxSlotRetries = 4;
+        for (var attempt = 0; ; attempt++)
+        {
+            var slots = _gamepadPassthroughSlots;
+            var selectedSlot = GetSelectedPassthroughSlotLocked(slots, SelectedSlot);
+            if (selectedSlot is null)
+            {
+                return;
+            }
+
+            foreach (var slot in slots)
+            {
+                if (!ReferenceEquals(slot, selectedSlot))
+                {
+                    GamepadPassthrough.Release(slot.Output);
+                }
+            }
+
+            var snapshot = _lastGamepadSnapshot;
+            if (!EmulationManager.IsEmulationStarted || snapshot is null || !snapshot.IsConnected)
+            {
+                GamepadPassthrough.Release(selectedSlot.Output);
+                return;
+            }
+
+            GamepadPassthrough.Apply(selectedSlot.Output, snapshot.Readings);
+
+            if (Array.IndexOf(_gamepadPassthroughSlots, selectedSlot) >= 0)
+            {
+                return;
+            }
+
+            // The selected slot was replaced while its frame was applied (for example a slot
+            // reset racing the XInput poll thread). Clear the stale output and reapply to the
+            // new slot, bounded so repeated replacement cannot spin.
+            GamepadPassthrough.Release(selectedSlot.Output);
+            if (attempt >= maxSlotRetries)
+            {
+                return;
+            }
+        }
+    }
+
     /// <summary>
     /// Gets whether the virtual-controller driver is ready. Buses without a separate driver
     /// (such as test doubles) are reported as ready.
@@ -1739,6 +2165,17 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             ApplyMappings(InputStateStore.CreateSnapshot());
         }
 
+        // Pausing releases contributed integration state but keeps the latch and the bridge
+        // enabled; the bridge re-evaluates pause/emulation from the snapshot.
+        if (paused)
+        {
+            lock (_integrationSync)
+            {
+                ReleaseAllIntegrationStateLocked(publishAnalog: false);
+            }
+        }
+
+        _integrations.NotifyHostStateChanged();
         _logger?.LogInformation("Input translation {State}", paused ? "paused" : "resumed");
         OnPropertyChanged(nameof(IsTranslationPaused));
         RaiseStateChanged();
@@ -3510,6 +3947,9 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
         }
 
         _disposed = true;
+        // The bridge releases its host state and stops its transport/timers first, while the
+        // emulation outputs are still alive so release calls cannot fault.
+        DisposeIntegrationBridge();
         _macroRecorder.Cancel();
         _controllerTestStudio.CancelRecording();
         DisposeProfileTimer();
@@ -3799,6 +4239,11 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
 
     private void OnSlotsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        lock (_gamepadPassthroughSync)
+        {
+            RefreshGamepadPassthroughSlotsLocked();
+        }
+
         if (e.Action == NotifyCollectionChangedAction.Reset)
         {
             lock (_sync)
@@ -3869,6 +4314,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
                 OnPropertyChanged(nameof(ActiveMappingComposition));
             }
 
+            HandleIntegrationSlotChange();
             RaiseStateChanged();
             return;
         }
@@ -3938,6 +4384,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             OnPropertyChanged(nameof(DeviceAssignments));
         }
 
+        HandleIntegrationSlotChange();
         RaiseStateChanged();
     }
 
@@ -4005,11 +4452,27 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             // Apply mappings once immediately so inputs already held at start-up take effect
             // without waiting for the next physical input change.
             ApplyMappings(InputStateStore.CreateSnapshot());
+            lock (_gamepadPassthroughSync)
+            {
+                if (_gamepadPassthroughEnabled)
+                {
+                    ApplyGamepadPassthroughLocked();
+                }
+            }
+
             EnsureAnalogTimer();
+            HandleIntegrationEmulationStarted();
         }
         else
         {
             DisposeAnalogTimer();
+            lock (_gamepadPassthroughSync)
+            {
+                foreach (var passthroughSlot in _gamepadPassthroughSlots)
+                {
+                    GamepadPassthrough.Release(passthroughSlot.Output);
+                }
+            }
             try
             {
                 lock (_mappingSync)
@@ -4042,6 +4505,8 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             {
                 _logger?.LogDebug(exception, "Releasing visual mapping outputs failed");
             }
+
+            HandleIntegrationEmulationStopped();
         }
 
         OnPropertyChanged(nameof(IsEmulationStarted));
@@ -4517,6 +4982,713 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
     private IEmulationSlot? GetSelectedSlot() =>
         FindSlot(SelectedSlot) ?? EmulationManager.Slots.FirstOrDefault();
 
+    internal Task PendingIntegrationEnableTask => Volatile.Read(ref _pendingIntegrationEnable) ?? Task.CompletedTask;
+
+    internal Task PendingIntegrationDisableTask => Volatile.Read(ref _pendingIntegrationDisable) ?? Task.CompletedTask;
+
+    private enum IntegrationApplyMode
+    {
+        FullPad,
+        AnalogRight,
+    }
+
+    private readonly record struct AppliedIntegrationState(IntegrationApplyMode Mode, uint Slot);
+
+    private static string IntegrationContributor(string clientId) =>
+        ControllerOutputService.IntegrationContributorPrefix + clientId;
+
+    private async Task<bool> TryEnableIntegrationBridgeAsync(CancellationToken cancellationToken)
+    {
+        await _integrationLifecycleGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_disposed)
+            {
+                return false;
+            }
+
+            // The fast path requires the host flag and the bridge to agree: a bridge that
+            // disabled itself (transport fault) must be restarted, not reported as enabled.
+            bool alreadyEnabled;
+            bool reconciled = false;
+            lock (_integrationSync)
+            {
+                alreadyEnabled = _integrationBridgeEnabled && _integrations.IsEnabled;
+                if (!alreadyEnabled && _integrationBridgeEnabled)
+                {
+                    reconciled = ReconcileIntegrationBridgeDisabledLocked();
+                }
+            }
+
+            if (alreadyEnabled)
+            {
+                return true;
+            }
+
+            if (reconciled)
+            {
+                RaiseIntegrationBridgePropertiesChanged();
+            }
+
+            if (!TryLatchIntegrationSlot(out var latched))
+            {
+                return false;
+            }
+
+            return await EnableIntegrationBridgeCoreAsync(latched, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _integrationLifecycleGate.Release();
+        }
+    }
+
+    private bool TryLatchIntegrationSlot(out uint slot)
+    {
+        slot = 0;
+        lock (_integrationSync)
+        {
+            if (_disposed || _integrationBridgeEnabled || _integrationLatchedSlot is not null)
+            {
+                return false;
+            }
+
+            if (_translationPaused || !EmulationManager.IsEmulationStarted)
+            {
+                return false;
+            }
+
+            uint selected;
+            lock (_mappingSync)
+            {
+                selected = _selectedSlot;
+                if (FindSlot(selected) is null)
+                {
+                    return false;
+                }
+            }
+
+            _integrationLatchedSlot = selected;
+            _integrationBridgeEnabled = true;
+            // Until the bridge commits, IsEnabled is false while the transport starts. This
+            // flag keeps a bridge Changed raised in that window from clearing the latch; the
+            // enable itself decides whether the latch survives once EnableAsync returns.
+            _integrationEnableInFlight = true;
+            slot = selected;
+            return true;
+        }
+    }
+
+    private async Task<bool> EnableIntegrationBridgeCoreAsync(
+        uint latchedSlot,
+        CancellationToken cancellationToken)
+    {
+        var committed = false;
+        try
+        {
+            RaiseIntegrationBridgePropertiesChanged();
+
+            try
+            {
+                await _integrations.EnableAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                _logger?.LogWarning(exception, "Enabling the integrations bridge failed");
+            }
+
+            // The enable only commits when the bridge started and every precondition the latch
+            // was taken under still holds. A Changed raised while the bridge was starting
+            // (translation paused, emulation stopped, target process changed) and a slot change
+            // are both suppressed from clearing the latch by _integrationEnableInFlight, so
+            // the decision is made here instead of trusting IsEnabled alone. IsEnabled is read
+            // in the same _integrationSync hold that clears the in-flight flag: a fault landing
+            // after this hold raises Changed with the flag already false, so
+            // OnIntegrationsChanged reconciles it; a fault landing before the read fails the
+            // commit. _translationPaused is volatile; an emulation stop writes
+            // IsEmulationStarted before raising EmulationStopped, whose host handler
+            // (OnEmulationStateChanged -> HandleIntegrationEmulationStopped) takes
+            // _integrationSync before notifying the bridge, so this lock orders the
+            // validation read with the stop.
+            bool valid;
+            bool bridgeEnabled;
+            lock (_integrationSync)
+            {
+                valid = _integrationBridgeEnabled
+                    && _integrationLatchedSlot == latchedSlot
+                    && !_translationPaused
+                    && EmulationManager.IsEmulationStarted;
+                if (valid)
+                {
+                    lock (_mappingSync)
+                    {
+                        valid = _selectedSlot == latchedSlot && FindSlot(latchedSlot) is not null;
+                    }
+                }
+
+                bridgeEnabled = _integrations.IsEnabled;
+                if (valid && bridgeEnabled)
+                {
+                    _integrationEnableInFlight = false;
+                    committed = true;
+                }
+            }
+
+            if (committed)
+            {
+                return true;
+            }
+
+            // Roll back outside the host locks; the lifecycle gate is still held so no other
+            // enable/disable can interleave with the bridge teardown.
+            if (_integrations.IsEnabled)
+            {
+                try
+                {
+                    await _integrations.DisableAsync().ConfigureAwait(false);
+                }
+                catch (Exception exception)
+                {
+                    _logger?.LogWarning(exception, "Rolling back the integrations bridge after a failed enable failed");
+                }
+            }
+
+            // Roll back only the latch this enable set: a slot invalidation or an explicit
+            // disable may have replaced or cleared it while the bridge was starting.
+            var changed = false;
+            lock (_integrationSync)
+            {
+                if (_integrationLatchedSlot == latchedSlot)
+                {
+                    ReleaseAllIntegrationStateLocked(publishAnalog: true);
+                    _integrationLatchedSlot = null;
+                    _integrationBridgeEnabled = false;
+                    changed = true;
+                }
+            }
+
+            if (changed)
+            {
+                RaiseIntegrationBridgePropertiesChanged();
+            }
+
+            return false;
+        }
+        finally
+        {
+            if (!committed)
+            {
+                // Clear the in-flight flag and reconcile once more: a fault raised in the
+                // commit tail (while the flag was still set) suppressed OnIntegrationsChanged,
+                // so it is picked up here instead of leaving the host flag claiming an enable
+                // the bridge has dropped. The committed path cleared the flag in its own lock
+                // hold, so a fault after that point reaches OnIntegrationsChanged normally.
+                var reconciled = false;
+                lock (_integrationSync)
+                {
+                    _integrationEnableInFlight = false;
+                    reconciled = ReconcileIntegrationBridgeDisabledLocked();
+                }
+
+                if (reconciled)
+                {
+                    RaiseIntegrationBridgePropertiesChanged();
+                }
+            }
+        }
+    }
+
+    private async Task AutoStartIntegrationBridgeAsync()
+    {
+        try
+        {
+            await _integrationLifecycleGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (_disposed || !EmulationManager.IsEmulationStarted)
+                {
+                    return;
+                }
+
+                bool autoStart;
+                string targetProcess;
+                bool alreadyEnabled;
+                lock (_integrationSync)
+                {
+                    autoStart = _integrationsAutoStart;
+                    targetProcess = _integrationsTargetProcess;
+                    alreadyEnabled = _integrationBridgeEnabled && _integrations.IsEnabled;
+                }
+
+                if (!autoStart || string.IsNullOrWhiteSpace(targetProcess) || alreadyEnabled)
+                {
+                    return;
+                }
+
+                if (!TryLatchIntegrationSlot(out var latched))
+                {
+                    return;
+                }
+
+                await EnableIntegrationBridgeCoreAsync(latched, CancellationToken.None).ConfigureAwait(false);
+            }
+            finally
+            {
+                _integrationLifecycleGate.Release();
+            }
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogWarning(exception, "Auto-starting the integrations bridge failed");
+        }
+    }
+
+    private async Task DisableIntegrationBridgeAsync()
+    {
+        await _integrationLifecycleGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            bool changed;
+            lock (_integrationSync)
+            {
+                changed = ClearIntegrationBridgeStateLocked();
+            }
+
+            if (changed)
+            {
+                RaiseIntegrationBridgePropertiesChanged();
+            }
+
+            try
+            {
+                await _integrations.DisableAsync().ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                _logger?.LogWarning(exception, "Disabling the integrations bridge failed");
+            }
+        }
+        finally
+        {
+            _integrationLifecycleGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Releases every contributed state and clears the host latch and flag. Caller must hold
+    /// <see cref="_integrationSync"/>. Returns true when anything was set.
+    /// </summary>
+    private bool ClearIntegrationBridgeStateLocked()
+    {
+        var changed = _integrationBridgeEnabled
+            || _integrationLatchedSlot is not null
+            || _integrationApplied.Count > 0
+            || _integrationAnalogRightOwner is not null;
+        ReleaseAllIntegrationStateLocked(publishAnalog: true);
+        _integrationLatchedSlot = null;
+        _integrationBridgeEnabled = false;
+        return changed;
+    }
+
+    /// <summary>
+    /// Reconciles a host flag that still claims an enable after the bridge disabled itself.
+    /// Caller must hold <see cref="_integrationSync"/>; the bridge lock is taken inside it,
+    /// which is safe because the bridge never calls into the host while holding that lock.
+    /// </summary>
+    private bool ReconcileIntegrationBridgeDisabledLocked()
+    {
+        // A host-initiated enable is still starting the bridge: IsEnabled stays false until
+        // EnableAsync commits, so a Changed raised in that window (NotifyHostStateChanged,
+        // SetTargetProcess) must not clear the latch out from under the in-flight enable.
+        // EnableIntegrationBridgeCoreAsync re-checks the host state after EnableAsync returns.
+        if (_integrationEnableInFlight)
+        {
+            return false;
+        }
+
+        if (!_integrationBridgeEnabled || _integrations.IsEnabled)
+        {
+            return false;
+        }
+
+        return ClearIntegrationBridgeStateLocked();
+    }
+
+    private void RaiseIntegrationBridgePropertiesChanged()
+    {
+        // PropertyChanged subscribers are external code: a throwing handler must not abort a
+        // state transition that has already been applied, or strand an enable latch before the
+        // bridge starts. Each notification is isolated and the failure is only logged.
+        try
+        {
+            OnPropertyChanged(nameof(IsIntegrationBridgeEnabled));
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogDebug(exception, "Notifying IsIntegrationBridgeEnabled subscribers failed");
+        }
+
+        try
+        {
+            OnPropertyChanged(nameof(IntegrationLatchedSlot));
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogDebug(exception, "Notifying IntegrationLatchedSlot subscribers failed");
+        }
+    }
+
+    private void HandleIntegrationSlotChange()
+    {
+        bool changed;
+        lock (_integrationSync)
+        {
+            changed = ClearIntegrationBridgeStateLocked();
+        }
+
+        if (changed)
+        {
+            RaiseIntegrationBridgePropertiesChanged();
+        }
+
+        _integrations.NotifyHostStateChanged();
+
+        // Queued on the lifecycle gate rather than fired blind: an enable that runs after the
+        // invalidation either completes first and is undone by the queued disable, or runs
+        // after it and the disable sees the host re-enabled and leaves the bridge alone.
+        _pendingIntegrationDisable = DisableIntegrationBridgeAfterSlotChangeAsync();
+    }
+
+    private async Task DisableIntegrationBridgeAfterSlotChangeAsync()
+    {
+        await _integrationLifecycleGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            bool reenabled;
+            lock (_integrationSync)
+            {
+                reenabled = _integrationBridgeEnabled;
+            }
+
+            // A re-enable latched after the slot change already restarted or kept the bridge;
+            // disabling here would leave the host flag and the bridge disagreeing.
+            if (reenabled)
+            {
+                return;
+            }
+
+            try
+            {
+                await _integrations.DisableAsync().ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                _logger?.LogWarning(exception, "Disabling the integrations bridge after a slot change failed");
+            }
+        }
+        finally
+        {
+            _integrationLifecycleGate.Release();
+        }
+    }
+
+    private void HandleIntegrationEmulationStarted()
+    {
+        _integrations.NotifyHostStateChanged();
+        if (_disposed)
+        {
+            return;
+        }
+
+        bool autoStart;
+        string targetProcess;
+        lock (_integrationSync)
+        {
+            autoStart = _integrationsAutoStart;
+            targetProcess = _integrationsTargetProcess;
+        }
+
+        if (!autoStart || string.IsNullOrWhiteSpace(targetProcess))
+        {
+            return;
+        }
+
+        _pendingIntegrationEnable = AutoStartIntegrationBridgeAsync();
+    }
+
+    // Runs synchronously on the bridge's Changed-raising thread. It must never take
+    // _integrationLifecycleGate: enable/disable hold that gate while the bridge raises Changed.
+    private void OnIntegrationsChanged(object? sender, EventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        bool changed;
+        lock (_integrationSync)
+        {
+            changed = ReconcileIntegrationBridgeDisabledLocked();
+        }
+
+        if (changed)
+        {
+            RaiseIntegrationBridgePropertiesChanged();
+        }
+    }
+
+    private void HandleIntegrationEmulationStopped()
+    {
+        lock (_integrationSync)
+        {
+            ReleaseAllIntegrationStateLocked(publishAnalog: false);
+        }
+
+        _integrations.NotifyHostStateChanged();
+    }
+
+    private void DisposeIntegrationBridge()
+    {
+        // Unsubscribed before the bridge is disposed so its disposal Changed notification
+        // cannot reach a host that is already tearing down.
+        try
+        {
+            _integrations.Changed -= OnIntegrationsChanged;
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogDebug(exception, "Unsubscribing from the integrations bridge failed");
+        }
+
+        try
+        {
+            lock (_integrationSync)
+            {
+                ReleaseAllIntegrationStateLocked(publishAnalog: false);
+                _integrationLatchedSlot = null;
+                _integrationBridgeEnabled = false;
+            }
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogDebug(exception, "Releasing integration host state during shutdown failed");
+        }
+        finally
+        {
+            // The bridge is always disposed, even when releasing host state failed; otherwise
+            // the transport listener and timers would outlive the host.
+            try
+            {
+                _integrations.Dispose();
+            }
+            catch (Exception exception)
+            {
+                _logger?.LogDebug(exception, "Disposing the integrations bridge failed");
+            }
+        }
+    }
+
+    private IntegrationApplyResult ApplyFullPadLocked(
+        string clientId,
+        uint latchedSlot,
+        IEmulationSlot slot,
+        IReadOnlyDictionary<string, double> controls)
+    {
+        var readings = new List<GamepadInputReading>(controls.Count);
+        foreach (var pair in controls)
+        {
+            if (!IntegrationControls.TryGetControlKind(pair.Key, out var kind))
+            {
+                continue;
+            }
+
+            var value = pair.Value;
+            if (!double.IsFinite(value))
+            {
+                return IntegrationApplyResult.Fail(ErrorCodes.InvalidState, "control value is not finite.");
+            }
+
+            var (inputKind, pressed) = kind switch
+            {
+                ControlKind.Button => (InputKind.Button, value >= 0.5),
+                ControlKind.DPad => (InputKind.Hat, value >= 0.5),
+                ControlKind.Trigger => (InputKind.Trigger, value > 0.0),
+                _ => (InputKind.Axis, false),
+            };
+            readings.Add(new GamepadInputReading(
+                new PhysicalInputId("integration", inputKind, 0, pair.Key),
+                pressed,
+                value));
+        }
+
+        // The frame is validated before the previous contribution is released so a refused
+        // frame leaves the state the host already holds intact. Release and apply happen
+        // under the mapping lock so a concurrent slot replacement cannot detach the output
+        // between the two.
+        lock (_mappingSync)
+        {
+            ReleaseClientStateLocked(clientId, publishAnalog: true);
+            GamepadPassthrough.Apply(slot.Output, IntegrationContributor(clientId), readings);
+        }
+
+        _integrationApplied[clientId] = new AppliedIntegrationState(IntegrationApplyMode.FullPad, latchedSlot);
+        return IntegrationApplyResult.Ok;
+    }
+
+    private IntegrationApplyResult ApplyAnalogRightLocked(
+        string clientId,
+        uint latchedSlot,
+        IReadOnlyDictionary<string, double> controls)
+    {
+        if (_integrationAnalogRightOwner is { } owner
+            && !string.Equals(owner, clientId, StringComparison.Ordinal))
+        {
+            return IntegrationApplyResult.Fail(
+                ErrorCodes.AnalogRightBusy,
+                "the right stick is currently owned by another integration client.");
+        }
+
+        var x = controls.TryGetValue(Pad.RightStickX, out var rawX) ? rawX : 0.0;
+        var y = controls.TryGetValue(Pad.RightStickY, out var rawY) ? rawY : 0.0;
+        if (!double.IsFinite(x) || !double.IsFinite(y))
+        {
+            return IntegrationApplyResult.Fail(ErrorCodes.InvalidState, "control value is not finite.");
+        }
+
+        // Switching from full-pad to analog-right releases the full-pad contributor first.
+        if (_integrationApplied.TryGetValue(clientId, out var previous)
+            && previous.Mode == IntegrationApplyMode.FullPad)
+        {
+            ReleaseClientStateLocked(clientId, publishAnalog: false);
+        }
+
+        lock (_mappingSync)
+        {
+            var timestamp = Math.Max(_timeProvider.GetTimestamp(), _lastAnalogTimestamp);
+            _analogRuntime.SubmitSource(
+                AnalogStickId.Right,
+                AnalogSourceKind.External,
+                x,
+                y,
+                active: true,
+                timestamp);
+            PublishIntegrationAnalogLocked(timestamp);
+        }
+
+        _integrationAnalogRightOwner = clientId;
+        _integrationApplied[clientId] = new AppliedIntegrationState(IntegrationApplyMode.AnalogRight, latchedSlot);
+        return IntegrationApplyResult.Ok;
+    }
+
+    private void PublishIntegrationAnalogLocked(long timestamp)
+    {
+        if (!EmulationManager.IsEmulationStarted || _translationPaused)
+        {
+            return;
+        }
+
+        var slot = _integrationLatchedSlot is uint latched ? FindSlotForIntegration(latched) : null;
+        if (slot is null)
+        {
+            return;
+        }
+
+        timestamp = Math.Max(timestamp, _lastAnalogTimestamp);
+        PublishAnalogLocked(slot, timestamp);
+    }
+
+    /// <summary>
+    /// Resolves a slot for the integration paths. The slot collection can be mutated on the
+    /// host thread while a bridge worker applies or releases state, so the lookup is taken
+    /// under <see cref="_mappingSync"/>; the lock is reentrant for callers that already hold it.
+    /// </summary>
+    private IEmulationSlot? FindSlotForIntegration(uint slotNumber)
+    {
+        lock (_mappingSync)
+        {
+            return FindSlot(slotNumber);
+        }
+    }
+
+    private bool ReleaseClientStateLocked(string clientId, bool publishAnalog)
+    {
+        var held = false;
+        if (_integrationApplied.TryGetValue(clientId, out var applied))
+        {
+            held = true;
+            if (applied.Mode == IntegrationApplyMode.FullPad)
+            {
+                // The slot is resolved before the entry is removed: a lookup that faults
+                // leaves the entry in place so a later release can still undo the hold.
+                if (FindSlotForIntegration(applied.Slot) is { } slot)
+                {
+                    GamepadPassthrough.Release(slot.Output, IntegrationContributor(clientId));
+                }
+            }
+
+            _integrationApplied.Remove(clientId);
+        }
+
+        if (string.Equals(_integrationAnalogRightOwner, clientId, StringComparison.Ordinal))
+        {
+            _integrationAnalogRightOwner = null;
+            ReleaseAnalogRightLocked(publishAnalog);
+            held = true;
+        }
+
+        return held;
+    }
+
+    private bool ReleaseAllIntegrationStateLocked(bool publishAnalog)
+    {
+        var held = false;
+        if (_integrationApplied.Count > 0)
+        {
+            var entries = _integrationApplied.ToArray();
+            foreach (var pair in entries)
+            {
+                held = true;
+                if (pair.Value.Mode == IntegrationApplyMode.FullPad
+                    && FindSlotForIntegration(pair.Value.Slot) is { } slot)
+                {
+                    GamepadPassthrough.Release(slot.Output, IntegrationContributor(pair.Key));
+                }
+
+                // Removed per entry after its release so a fault leaves the remaining
+                // entries reachable for a later release.
+                _integrationApplied.Remove(pair.Key);
+            }
+        }
+
+        if (_integrationAnalogRightOwner is not null)
+        {
+            _integrationAnalogRightOwner = null;
+            ReleaseAnalogRightLocked(publishAnalog);
+            held = true;
+        }
+
+        return held;
+    }
+
+    private void ReleaseAnalogRightLocked(bool publishAnalog)
+    {
+        lock (_mappingSync)
+        {
+            var timestamp = Math.Max(_timeProvider.GetTimestamp(), _lastAnalogTimestamp);
+            _analogRuntime.SubmitSource(
+                AnalogStickId.Right,
+                AnalogSourceKind.External,
+                0.0,
+                0.0,
+                active: false,
+                timestamp);
+            if (publishAnalog)
+            {
+                PublishIntegrationAnalogLocked(timestamp);
+            }
+        }
+    }
+
     private InputSnapshot FilterSnapshotForSlot(IEmulationSlot slot, InputSnapshot snapshot)
     {
         var routing = Volatile.Read(ref _deviceRoutingSnapshot);
@@ -4600,13 +5772,36 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink
             return;
         }
 
-        if (e.Snapshot.IsConnected)
+        try
         {
-            InputStateStore.ApplyGamepadSnapshot(e.Snapshot.DeviceId, e.Snapshot.Readings);
+            if (e.Snapshot.IsConnected)
+            {
+                InputStateStore.ApplyGamepadSnapshot(e.Snapshot.DeviceId, e.Snapshot.Readings);
+            }
+            else
+            {
+                InputStateStore.ClearDevice(e.Snapshot.DeviceId);
+            }
+
+            lock (_gamepadPassthroughSync)
+            {
+                _lastGamepadSnapshot = e.Snapshot;
+                if (_gamepadPassthroughEnabled)
+                {
+                    ApplyGamepadPassthroughLocked();
+                }
+            }
         }
-        else
+        catch (Exception exception)
         {
-            InputStateStore.ClearDevice(e.Snapshot.DeviceId);
+            _logger?.LogWarning(exception, "Applying physical gamepad passthrough failed; releasing passthrough controls");
+            lock (_gamepadPassthroughSync)
+            {
+                foreach (var passthroughSlot in _gamepadPassthroughSlots)
+                {
+                    GamepadPassthrough.Release(passthroughSlot.Output);
+                }
+            }
         }
     }
 
@@ -5952,4 +7147,25 @@ public sealed class MouseMovementObservedEventArgs : EventArgs
     public int DeltaY { get; }
 
     public long TimestampTicks { get; }
+}
+
+/// <summary>
+/// Adapts a name-only <see cref="IRunningProcessSource"/> to
+/// <see cref="IRunningProcessDetailsSource"/> for the integrations target-process gate.
+/// </summary>
+internal sealed class NameOnlyProcessDetailsSource : IRunningProcessDetailsSource
+{
+    private readonly IRunningProcessSource _inner;
+
+    public NameOnlyProcessDetailsSource(IRunningProcessSource inner)
+    {
+        _inner = inner ?? throw new ArgumentNullException(nameof(inner));
+    }
+
+    public IReadOnlyList<string> GetRunningProcessNames() => _inner.GetRunningProcessNames();
+
+    public IReadOnlyList<RunningProcessInfo> GetRunningProcesses() =>
+        _inner.GetRunningProcessNames()
+            .Select((name, index) => new RunningProcessInfo(index + 1, name))
+            .ToArray();
 }

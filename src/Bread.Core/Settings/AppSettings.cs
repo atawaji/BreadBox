@@ -86,6 +86,65 @@ public sealed class HotkeyPreferences
 }
 
 /// <summary>
+/// Answers and progress of the first-run setup wizard. Fresh profiles start with
+/// <see cref="Completed"/> false and the Desktop shell opens the wizard; profiles written
+/// before this section existed are upgraded to completed by <see cref="SettingsStore"/>.
+/// </summary>
+public sealed class SetupPreferences
+{
+    public const string ScenarioKeyboardMouse = "keyboard-mouse";
+    public const string ScenarioGamepadPassthrough = "gamepad-passthrough";
+    public const string ScenarioCustom = "custom";
+
+    public const int WelcomeStep = 0;
+    public const int FinishStep = 6;
+    public const int MaxStepIndex = FinishStep;
+
+    public bool Completed { get; set; }
+
+    /// <summary>One of <c>keyboard-mouse</c>, <c>gamepad-passthrough</c> or <c>custom</c>.</summary>
+    public string Scenario { get; set; } = ScenarioKeyboardMouse;
+
+    /// <summary>Optional target process executable name used by keyboard blocking (later phase).</summary>
+    public string TargetProcess { get; set; } = string.Empty;
+
+    /// <summary>Whether the user opted into the keyboard-blocking shield (later phase).</summary>
+    public bool KeyboardBlockingEnabled { get; set; }
+
+    /// <summary>
+    /// Wizard answer for integrations, written to the <c>setup</c> section only. The live
+    /// bridge reads <see cref="IntegrationsPreferences"/> instead; on a profile that has no
+    /// <c>integrations</c> section yet, <see cref="SettingsStore"/> seeds
+    /// <c>integrations.autoStart</c> from this value on load.
+    /// </summary>
+    public bool IntegrationsEnabled { get; set; }
+
+    /// <summary>
+    /// Wizard step to resume at after an interruption such as the elevated driver helper.
+    /// Clamped to <see cref="WelcomeStep"/>..<see cref="MaxStepIndex"/> on normalize.
+    /// </summary>
+    public int ResumeStep { get; set; } = WelcomeStep;
+}
+
+/// <summary>
+/// Live integration preferences, edited on the Integrations page and read by the bridge.
+/// <see cref="AutoStart"/> enables the bridge when emulation starts while a
+/// <see cref="TargetProcess"/> is configured; <see cref="TargetProcess"/> is optional and
+/// gates contributed input so it is applied only while the named process is running.
+/// Profiles written before this section existed are seeded from the setup wizard answers
+/// by <see cref="SettingsStore"/> on load.
+/// </summary>
+public sealed class IntegrationsPreferences
+{
+    public const int MaxTargetProcessLength = 260;
+
+    public bool AutoStart { get; set; }
+
+    /// <summary>Optional target process executable name or path for integrations.</summary>
+    public string TargetProcess { get; set; } = string.Empty;
+}
+
+/// <summary>
 /// Persisted application settings document. Every field has an explicit runtime consumer:
 /// startup/window/theme fields are read by the Desktop shell, performance fields shape the
 /// host's <see cref="SplitterOptions"/> at composition, and host/diagnostics fields are
@@ -127,6 +186,10 @@ public sealed class AppSettings
     public UpdatePreferences Update { get; set; } = new();
 
     public HotkeyPreferences Hotkeys { get; set; } = new();
+
+    public SetupPreferences Setup { get; set; } = new();
+
+    public IntegrationsPreferences Integrations { get; set; } = new();
 
     /// <summary>Returns a detached copy safe to edit before validation and save.</summary>
     public AppSettings Clone() => new()
@@ -174,6 +237,20 @@ public sealed class AppSettings
             Enabled = Hotkeys.Enabled,
             Bindings = new Dictionary<string, string>(Hotkeys.Bindings, StringComparer.OrdinalIgnoreCase),
         },
+        Setup = new SetupPreferences
+        {
+            Completed = Setup.Completed,
+            Scenario = Setup.Scenario,
+            TargetProcess = Setup.TargetProcess,
+            KeyboardBlockingEnabled = Setup.KeyboardBlockingEnabled,
+            IntegrationsEnabled = Setup.IntegrationsEnabled,
+            ResumeStep = Setup.ResumeStep,
+        },
+        Integrations = new IntegrationsPreferences
+        {
+            AutoStart = Integrations.AutoStart,
+            TargetProcess = Integrations.TargetProcess,
+        },
     };
 
     /// <summary>
@@ -191,6 +268,10 @@ public sealed class AppSettings
         Update ??= new UpdatePreferences();
         Hotkeys ??= new HotkeyPreferences();
         Hotkeys.Bindings ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        Setup ??= new SetupPreferences();
+        Setup.TargetProcess ??= string.Empty;
+        Integrations ??= new IntegrationsPreferences();
+        Integrations.TargetProcess ??= string.Empty;
 
         if (SchemaVersion != CurrentSchemaVersion)
         {
@@ -253,6 +334,28 @@ public sealed class AppSettings
             errors.Add("Update channel must be Stable or Preview.");
         }
 
+        if (Setup.Scenario is not (SetupPreferences.ScenarioKeyboardMouse
+            or SetupPreferences.ScenarioGamepadPassthrough
+            or SetupPreferences.ScenarioCustom))
+        {
+            errors.Add("Setup scenario must be keyboard-mouse, gamepad-passthrough or custom.");
+        }
+
+        if (Setup.ResumeStep is < SetupPreferences.WelcomeStep or > SetupPreferences.MaxStepIndex)
+        {
+            errors.Add($"Setup resume step must be between {SetupPreferences.WelcomeStep} and {SetupPreferences.MaxStepIndex}.");
+        }
+
+        if (Setup.TargetProcess.Length > 260)
+        {
+            errors.Add("Setup target process must be 260 characters or fewer.");
+        }
+
+        if (Integrations.TargetProcess.Length > IntegrationsPreferences.MaxTargetProcessLength)
+        {
+            errors.Add($"Integrations target process must be {IntegrationsPreferences.MaxTargetProcessLength} characters or fewer.");
+        }
+
         var parsed = new Dictionary<HotkeyGesture, string>();
         foreach (var pair in Hotkeys.Bindings)
         {
@@ -292,6 +395,9 @@ public sealed class AppSettings
         General.UiMode = string.Equals(General.UiMode, UiModeSimple, StringComparison.OrdinalIgnoreCase)
             ? UiModeSimple
             : UiModeExpert;
+        Setup.TargetProcess = Setup.TargetProcess.Trim();
+        Setup.ResumeStep = Math.Clamp(Setup.ResumeStep, SetupPreferences.WelcomeStep, SetupPreferences.MaxStepIndex);
+        Integrations.TargetProcess = Integrations.TargetProcess.Trim();
         Hotkeys.Bindings = new Dictionary<string, string>(Hotkeys.Bindings, StringComparer.OrdinalIgnoreCase);
         foreach (var key in Hotkeys.Bindings.Keys.ToList())
         {
