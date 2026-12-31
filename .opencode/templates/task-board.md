@@ -10,6 +10,7 @@ _Last updated: YYYY-MM-DD HH:MM UTC by Company Director_
 - One active editor per file/component. Planners and reviewers inspect without editing.
 - Look-ahead is allowed and encouraged, but never implement against an unconfirmed contract. Mark assumptions with `ASSUMPTION:`.
 - Unavailable GUI, desktop-control, hardware or environment checks are `blocked`/`not tested`, never passes.
+- Product intelligence proposals live in `.opencode/product-intelligence/backlog.md`, not on this board. Only proposals explicitly approved by the user enter this board, and then only as `ready` work created by the Company Director after approval; the researcher never creates tasks or authorizes implementation.
 
 ## Status summary
 | Status | Count |

@@ -4,6 +4,8 @@ Small non-destructive demonstration requested by the user: one agent investigate
 
 Runtime: LarpCode `opencode-cli` v1.1.1, model `opencode/deepseek-v4.1-flash-free`. Director session: `ses_d334070deffe4t92QtgYcQ1yBM` (title "Company look-ahead demonstration (BB-101/102/103)").
 
+> Roster note: this demonstration ran with the original 50-agent roster (1 Director, 8 leads, 41 specialists). The current roster is 51 agents (1 Director, 8 leads, 42 specialists) after adding the read-only `product-intelligence-researcher` under `docs-lead`; the historical details below are preserved unchanged.
+
 > Historical note: this demonstration ran under the initial worker budget of 4. The budget was later raised to 12 after a 12-session concurrency probe; the evidence below is preserved as the original 4-worker demonstration.
 
 ## Result
