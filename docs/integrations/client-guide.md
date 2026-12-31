@@ -85,6 +85,17 @@ best-effort `state.release` before closing an approved connection (bounded by th
 timeout; none is sent while `PendingApproval`), closes the pipe, fails pending requests and
 moves the state to `Disconnected`.
 
+Under the default options (`AutoReconnect = false`) the snippet is complete. Keep calling
+`SetStateAsync` at least once per second while you are controlling: the snippet sends 60
+frames per second, which keeps the 1 s host lease alive. The keepalive `ping` is a liveness
+check only and does **not** renew the lease. If you set `AutoReconnect = true`, `SetStateAsync`
+throws `IntegrationClientException("not-approved")` while the client is `Reconnecting` (or
+`Connecting` during a reconnect attempt): catch it, skip the frame and keep the loop ticking;
+once `Reconnected` is raised the state is `Approved` again and the next tick's
+`SetStateAsync` resumes sending. Call `SetStateAsync` promptly after a reconnect because the
+lease belongs to one connection and is not carried over (the sample's `aim` mode does this;
+see [Sample console app](#sample-console-app)).
+
 ## Options
 
 `BreadIntegrationClientOptions` is validated in the `BreadIntegrationClient` constructor (and
@@ -92,15 +103,15 @@ again on `ConnectAsync`); an invalid value throws `ArgumentException`.
 
 | property | default | rules |
 |---|---|---|
-| `ClientId` (required) | — | `^[a-z0-9][a-z0-9._-]{1,47}$` (2–48 chars). Grants are stored per client id, and the host binds each grant to the executable identity (full image path, SHA-256 digest and size) that requested it: a different executable presenting the same client id must be approved again. Grants written before identity binding existed never auto-approve and require one re-approval. |
+| `ClientId` (required) | — | `^[a-z0-9][a-z0-9._-]{1,47}$` (2–48 chars). Grants are stored one per client id, not per executable, and the host binds each grant to the executable identity (full image path, SHA-256 digest and size) that requested it: a different executable presenting the same client id must be approved again, and approving it replaces the grant and supersedes the older session of that id (two executables claiming one client id cannot both be approved). Because the executable's SHA-256 is part of the identity, every rebuild of your executable changes its hash and triggers a fresh approval prompt (expected); keep a stable client id per tool and expect the prompt after each build while prototyping. Grants written before identity binding existed never auto-approve and require one re-approval. |
 | `ClientName` | `ClientId` | 1–80 characters, not blank, no control characters, no Unicode format characters (bidi overrides/isolates, zero-width characters, joiners, U+FEFF) and no line/paragraph separators (U+2028/U+2029); printable ASCII, accented text, CJK and emoji are accepted. |
 | `ClientVersion` | `null` | Optional; 1–32 characters, no control characters. |
 | `RequestedCapabilities` (required) | — | Non-empty, every entry a known v1 capability, no duplicates. |
 | `PipeName` | `BreadPipeName.ForCurrentUser()` | When set, must match `^Bread\.Integrations\.v1\.[0-9a-f]{16}$`. |
 | `ConnectTimeout` | 5 s | Positive. Time allowed for the pipe connection to open. |
 | `RequestTimeout` | 10 s | Positive. Time allowed for a `state.get`, `ping` or keepalive `ping` round trip. |
-| `KeepAliveInterval` | 15 s | Zero or positive. Interval between automatic keepalive `ping` frames while `Approved`; zero disables the keepalive loop. |
-| `AutoReconnect` | `false` | When true, unexpected (reconnectable) connection failures are retried automatically in the background with exponential backoff. Terminal outcomes are never retried. |
+| `KeepAliveInterval` | 15 s | Zero or positive. Interval between automatic keepalive `ping` frames while `Approved`; zero disables the keepalive loop. The keepalive `ping` is liveness only — the host replies `pong` but does **not** renew the state lease, so callers must keep calling `SetStateAsync` at ≥ 1 Hz while controlling and again promptly after a reconnect. |
+| `AutoReconnect` | `false` | When true, unexpected (reconnectable) connection failures are retried automatically in the background with exponential backoff. Terminal outcomes are never retried. Off by default; the sample's `aim` mode enables it by default (`--no-auto-reconnect` disables it). |
 | `ReconnectInitialDelay` | 1 s | Positive. Delay before the first automatic reconnect attempt. |
 | `ReconnectMaxDelay` | 30 s | At least `ReconnectInitialDelay`; upper bound for the exponential backoff. |
 | `ReconnectMaxAttempts` | `0` | Zero or positive. Maximum automatic reconnect attempts after one connection loss; zero retries until re-established, a permanent failure is reported, or the client is disposed. |
@@ -115,6 +126,10 @@ again on `ConnectAsync`); an invalid value throws `ArgumentException`.
 
 Unknown capabilities are rejected before connecting. `RequestCapabilitiesAsync` lets an
 approved client ask for more (see below).
+
+`pad.full` and `pad.analog.right` may both be stored on one grant. The `analog-right-busy`
+exclusivity is arbitrated only between clients; a single client holding both capabilities
+always takes the `pad.full` path, so the combination is harmless.
 
 ## Connection states
 
@@ -145,6 +160,11 @@ failed attempt and the next `Reconnecting` event the state passes through `Faile
 `Reconnected` is raised after an automatic reconnect attempt completes the handshake
 (`hello.ok`), at which point the state is `Approved`. Like `StateChanged`, they are raised
 outside the client's locks on the thread that observed the change.
+
+The state lease belongs to one connection and is not carried over to a new one: after
+`Reconnected` (or any fresh approval) call `SetStateAsync` promptly to control again. While
+`Reconnecting`, `SetStateAsync` throws `IntegrationClientException("not-approved")`; catch and
+skip the frame until the state is `Approved` again (the sample's `aim` mode does this).
 
 ## Handshake and approval flow
 
@@ -184,15 +204,29 @@ outside the client's locks on the thread that observed the change.
    identity (full image path, SHA-256 digest and size). If it cannot be resolved the host
    replies `error` with `code = "identity-unavailable"` and closes the pipe (fail closed; no
    stored grant is consulted), so `ConnectAsync` throws with that code and the state is
-   `Failed`. A stored grant auto-approves only the same executable (matching path, digest and
+   `Failed`. Resolution is fail-closed by design: Bread must be able to open the client process
+   and open, read and hash its image file. An elevated or higher-integrity client (for example
+   a client started from an administrator shell while Bread runs unelevated), or a protected
+   process, whose process handle or image cannot be opened, read or hashed from Bread's
+   integrity level therefore fails this way — run the client at the same integrity level as
+   Bread. A stored grant auto-approves only the same executable (matching path, digest and
    size); a grant bound to a different executable — or a legacy grant written before identity
    binding, which carries no identity — prompts for approval again, and approving it rebinds
-   the grant to the current executable. After the user denies a client id, the host enforces a
-   short deny cooldown (30 s by default, configurable on the host): another `hello` or
-   `capabilities.request` from the same client id during the cooldown is answered immediately
-   with `approval.result` `approved = false`, `reason = "denied"` without prompting the user
-   again. For a `hello` that denial ends the handshake as `Denied` / `denied` like any other
-   denial.
+   the grant to the current executable. Grants are stored one per client id, not per
+   executable: approving another executable that claims the same client id replaces the stored
+   grant and supersedes the older session of that id (the older session receives `superseded`,
+   its state is released and it is closed), so two executables presenting one client id cannot
+   both be approved. Because the executable's SHA-256 is part of the identity, every rebuild
+   of your executable changes its hash and triggers a fresh approval prompt — expected under
+   this design; keep a stable client id per tool and expect the prompt after each build while
+   prototyping. After the user denies a client id, the host enforces a short deny cooldown
+   (30 s by default, configurable on the host): another `hello` or `capabilities.request` from
+   the same client id during the cooldown is answered immediately with `approval.result`
+   `approved = false`, `reason = "denied"` without prompting the user again. For a `hello`
+   that denial ends the handshake as `Denied` / `denied` like any other denial. The cooldown is
+   keyed by client id only, not by executable: any same-user process claiming that client id
+   during the window receives the same immediate `denied` result and can keep the real client
+   in cooldown (low impact: same user, time-boxed).
 4. If the host closes the pipe before the handshake resolves, state becomes `Failed` with
    `LastErrorCode = "disconnected"` and `ConnectAsync` throws
    `IntegrationClientException("disconnected", …)`.
@@ -244,10 +278,16 @@ await client.SetStateAsync(new Dictionary<string, double>
 
 ### Lease and rate limit
 
-- Every accepted `state.set` refreshes the client's lease. The host lease TTL is **1000 ms**
+- Only an accepted `state.set` refreshes the client's lease. The host lease TTL is **1000 ms**
   (`leaseTtlMs` in `hello.ok`), so a client that wants continuous control must call
-  `SetStateAsync` at **≥ 1 Hz**; the sample defaults to 60 Hz. When the lease expires or the
-  client disconnects, the host stops applying that client's contributed controls.
+  `SetStateAsync` at **≥ 1 Hz** while controlling; the sample defaults to 60 Hz. A keepalive
+  `ping` does not renew the lease (see [Liveness](#liveness-pingasync-and-keepalive)). A 100 ms
+  sweep by the host releases expired leases to neutral, so a stuck contribution (for example a
+  stuck right stick) is released within at most about **1.1 s** after the last accepted frame
+  (1000 ms TTL + 100 ms sweep). When the lease expires or the client disconnects, the host
+  stops applying that client's contributed controls. The lease belongs to one connection and is
+  not carried over to a new one: refresh with `SetStateAsync` promptly after `Reconnected` or
+  any new approval.
 - The host rate limit is **250 messages per second** with a burst of 250 per client
   (`maxStateMessagesPerSecond` in `hello.ok`). Frames over the limit are **coalesced**: the host
   keeps only the newest pending frame and flushes it once tokens return, so the newest state is
@@ -323,6 +363,12 @@ with its `pong`, and the approved connection stays up. The loop stops when the c
 leaves `Approved` and runs per connection; set `KeepAliveInterval = TimeSpan.Zero` to disable
 it.
 
+The keepalive `ping` is liveness only: the host answers `pong` (or, if the host is gone, the
+ping fails and the connection is handled as lost) and does **not** refresh the state lease.
+Being `Approved` with a healthy keepalive therefore does not keep contributed controls applied:
+callers must keep calling `SetStateAsync` at ≥ 1 Hz while controlling and again promptly
+after a reconnect.
+
 ## Bridge status pushes
 
 The host may send `bridge.status` at any time. The client updates `BridgeStatus` and raises
@@ -354,7 +400,10 @@ of those messages arrives.
     record the reason and a description. While the host's post-denial cooldown is active for
     this client id (30 s by default after a denial), the host answers `capabilities.request`
     immediately with `reason = "denied"` and no pending request, so `HasPendingCapabilityRequest`
-    is cleared again by that result; wait for the cooldown to elapse before asking again.
+    is cleared again by that result; wait for the cooldown to elapse before asking again. The
+    cooldown is keyed by client id only: any same-user process claiming that client id during
+    the window receives the same immediate `denied` result and can keep the id in cooldown
+    (low impact: same user, time-boxed).
 - An `error` reply whose `requestType` is `capabilities.request` (for example
   `invalid-capability`) clears `HasPendingCapabilityRequest` and records `LastErrorCode`; state
   stays `Approved`. An unrelated `error` (for example one for a rejected `state.set`) records
@@ -374,6 +423,13 @@ Everything the client throws for protocol or connection failures is
 | `disconnected` | client | Transport could not be opened or was lost, write failed, host closed the pipe, or client disposed while waiting. |
 | `denied`, `revoked`, `timeout`, `bridge-disabled`, `superseded` | host approval reason | Handshake (or post-handshake revocation) resolved with `approved = false`. |
 | `invalid-message`, `frame-too-large`, `protocol-version`, `invalid-client-id`, `invalid-capability`, `identity-unavailable`, `hello-required`, `rate-limited`, `slot-unavailable`, `analog-right-busy`, `approval-timeout`, `too-many-connections`, `internal-error`, `unsupported-type` | host `error` message or local read-loop failure | Host-side error codes from the protocol; see `protocol-v1.md`. |
+
+`identity-unavailable` is returned when Bread cannot open the connecting process or open, read
+and hash its image file — for example an elevated or higher-integrity client, or a protected
+process. `approval-timeout` is defined in the protocol error-code set, but the host reports an
+approval timeout as `approval.result` with `approved = false` and `reason = "timeout"` (mapped
+to `Failed` / `timeout` during the handshake; see
+[Handshake and approval flow](#handshake-and-approval-flow)), not as an `error` message.
 
 Other exception types:
 
@@ -417,10 +473,12 @@ Other exception types:
   state first moves to `Failed` (raising `StateChanged`) and then back to `Reconnecting`
   (raising `StateChanged` and `Reconnecting` again) before the next backoff wait. When an
   attempt completes the handshake (`hello.ok`) the state becomes `Approved` and `Reconnected`
-  is raised. Each attempt is a full connection with the same options and sends `hello` again,
-  so the host re-checks the stored grant against the executable identity (it normally
-  auto-approves; if the grant was revoked or removed in the meantime the host prompts for
-  approval or refuses the connection, which ends the cycle when the result is terminal).
+  is raised; the host lease is per connection and starts fresh, so resume `SetStateAsync`
+  promptly (and expect `not-approved` whenever the state is not `Approved`). Each attempt is a
+  full connection with the same options and sends `hello` again, so the host re-checks the
+  stored grant against the executable identity (it normally auto-approves; if the grant was
+  revoked or removed in the meantime the host prompts for approval or refuses the connection,
+  which ends the cycle when the result is terminal).
 - Backoff: the first attempt waits `ReconnectInitialDelay`; after each failed attempt the
   delay is `ReconnectInitialDelay × 2^failedAttempts`, capped at `ReconnectMaxDelay`.
 - When `ReconnectMaxAttempts` is positive and that many consecutive attempts fail with a
@@ -521,6 +579,8 @@ dotnet run --project samples/Bread.Integrations.Sample -c Release -- [options]
 | `--mode aim\|state\|ping` | `aim` | `aim` streams right-stick motion, `state` prints one snapshot, `ping` prints the round-trip time. |
 | `--hz <1-250>` | `60` | `aim` refresh rate; values outside 1–250 are clamped. |
 | `--duration <seconds>` | `0` | `aim` run time; `0` runs until Ctrl+C. |
+| `--keepalive <seconds>` | `15` (client default) | Sets the client's `KeepAliveInterval` (non-negative integer seconds; `0` disables the keepalive ping loop). When omitted the client default of 15 s applies. A missing, negative or non-integer value is a usage error (exit 2). |
+| `--no-auto-reconnect` | — | `aim` enables automatic reconnect (`AutoReconnect = true`) by default; this flag disables it. |
 | `--pipe <name>` | per-user pipe | Override the pipe name. |
 | `--help` | — | Print usage and exit 0. |
 
@@ -530,13 +590,32 @@ Modes:
   `Pad.RightStickX = round(cos(t) * 0.35, 4)` and
   `Pad.RightStickY = round(sin(t) * 0.35, 4)` with `t` in seconds since the loop started,
   prints `applied N frames` once per second, and sends `state.release` in a `finally` block
-  before exiting.
+  before exiting. `aim` enables automatic reconnect (`AutoReconnect = true`) by default; pass
+  `--no-auto-reconnect` to disable it. While the client is not approved (for example
+  `Reconnecting`, or `Connecting` during a reconnect attempt) a tick's `SetStateAsync` throws
+  `IntegrationClientException("not-approved")`: the sample catches it, skips the frame without
+  counting it in `applied N frames`, and keeps the loop cadence. A `disconnected` write failure
+  while auto-reconnect is active is skipped the same way. After `Reconnected` the state is
+  `Approved` again and the next tick's `SetStateAsync` resumes automatically; the loop never
+  retries `ConnectAsync` itself. The sample prints `state: X` on every state change, plus
+  `reconnecting…` when `Reconnecting` is raised and `reconnected` when `Reconnected` is raised.
 - `state` — requires `state.read`. Calls `GetStateAsync` once and prints every snapshot field.
 - `ping` — calls `PingAsync` once and prints the round-trip time in milliseconds.
 
-Exit codes: `0` success (including Ctrl+C), `1` when an `IntegrationClientException` is thrown
-(prints `error {code}: {message}`), `2` for usage errors (unknown argument, bad value, a mode
-whose capability was not requested, or invalid client options).
+Exit codes: `0` success (including Ctrl+C or the `--duration` time elapsing in `aim` mode);
+`1` integration/connection failure or a terminal outcome; `2` for usage errors (unknown
+argument, bad or missing value such as a malformed or negative `--keepalive`, a mode whose
+capability was not requested, or invalid client options).
+
+In `state` and `ping` modes a failure prints `error {code}: {message}` and exits `1`. In `aim`
+mode the loop keeps running across automatic reconnects and the run ends with exit `1` on a
+terminal outcome: `Denied`, `Revoked`, a non-reconnectable `Failed`, or `Disconnected` with no
+active reconnect (for example a write failure with `--no-auto-reconnect`, or
+`ReconnectMaxAttempts` exhausted). When `LastErrorCode` is set the sample prints
+`error {code}: {message}`; otherwise it prints a clear disconnected/terminal-state line. On a
+clean end (duration elapsed or Ctrl+C) it prints the final `applied N frames` line, calls
+`ReleaseStateAsync(CancellationToken.None)` in `finally` (a no-op when not approved) and exits
+`0`.
 
 Examples:
 
@@ -545,6 +624,8 @@ dotnet run --project samples/Bread.Integrations.Sample -c Release -- --client-id
 dotnet run --project samples/Bread.Integrations.Sample -c Release -- --client-id aim-assist --capability pad.analog.right --capability state.read --mode state
 dotnet run --project samples/Bread.Integrations.Sample -c Release -- --client-id aim-assist --mode ping
 dotnet run --project samples/Bread.Integrations.Sample -c Release -- --client-id aim-assist --mode aim --hz 60 --duration 10
+dotnet run --project samples/Bread.Integrations.Sample -c Release -- --client-id aim-assist --mode aim --hz 60 --no-auto-reconnect
+dotnet run --project samples/Bread.Integrations.Sample -c Release -- --client-id aim-assist --mode aim --keepalive 5
 ```
 
 While the sample waits for approval it prints:
@@ -556,5 +637,11 @@ waiting for approval in Bread → Integrations (pad.analog.right)…
 
 Approve it in Bread → Integrations. The grant is stored for the client id and bound to that
 client executable's identity (full image path, SHA-256 digest and size): later runs of the
-same executable reconnect without prompting until the grant is revoked, while a different
-executable presenting the same client id must be approved again.
+same executable reconnect without prompting until the grant is revoked. Grants are stored one
+per client id, not per executable: approving a different executable that presents the same
+client id replaces the stored grant and supersedes the earlier session. Because the
+executable's SHA-256 is part of the identity, every rebuild of the sample changes its hash and
+triggers a fresh approval prompt — expected under this design; keep a stable `--client-id`
+per tool and expect the prompt after each build while prototyping. With the default
+`--mode aim` auto-reconnect, a lost host or bridge connection prints `reconnecting…` and later
+`reconnected`, and the send loop resumes on its own.

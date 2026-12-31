@@ -50,23 +50,32 @@ below are emitted for each type.
 | type | fields | rules |
 |---|---|---|
 | `hello` | `v`, `type`, `clientId`, `clientName`, `clientVersion`?, `protocolVersion`, `capabilities` | First message. `clientId` matches `^[a-z0-9][a-z0-9._-]{1,47}$` (2–48 chars, else `invalid-client-id`). `clientName` 1–80 chars, not blank, no control characters, no Unicode format characters (general category `Format`, such as bidi overrides/isolates, zero-width characters, joiners and U+FEFF) and no line/paragraph separators (U+2028/U+2029); printable text, accented letters, CJK and emoji are accepted. `clientVersion` optional, 1–32 chars. `protocolVersion` must equal 1 (`IntegrationProtocol.IsValidProtocolVersion`; anything else → `protocol-version`). `capabilities` lists the capabilities the client requests and must contain **at least one** entry; every name must be known and no name may repeat. Empty array, unknown capability, or duplicate → `invalid-capability` and the host closes the connection. |
-| `state.set` | `v`, `type`, `seq`, `controls` | Requires a granted write capability and a successful handshake. `seq` is a per-client monotonic counter starting at **1**. Missing `seq` → `invalid-message`; `seq` < 1 → `invalid-state` (seq echoed). The host coalesces state so only the newest frame is applied and the lease (`leaseTtlMs`, 1000 ms) is refreshed by each accepted frame. `controls` is a map of control id → number (at most 24 entries). Accepted frames are silent; errors come back as `error`. |
+| `state.set` | `v`, `type`, `seq`, `controls` | Requires a granted write capability and a successful handshake. `seq` is a per-client monotonic counter starting at **1**. Missing `seq` → `invalid-message`; `seq` < 1 → `invalid-state` (seq echoed). The host coalesces state so only the newest frame is applied. Only an **accepted** frame refreshes the state lease (`leaseTtlMs`, 1000 ms, per connection); a rejected frame does not renew it. The host sweeps leases every 100 ms and an expired lease releases the client's contribution to neutral, so a stuck contribution lasts at most about **1.1 s** after the last accepted frame (1000 ms TTL + 100 ms sweep). `controls` is a map of control id → number (at most 24 entries). Accepted frames are silent; errors come back as `error`. |
 | `state.release` | `v`, `type` | Releases every control this client contributes, clears its lease and discards any coalesced frame. Silent on success; stale staged frames from before the release are dropped. |
 | `state.get` | `v`, `type`, `id` | Requires `state.read`. Reply is `state.result` with `id` and the bridge snapshot fields. |
 | `capabilities.request` | `v`, `type`, `capabilities` | Requests additional capabilities after `hello.ok`. Host answers `approval.pending` then `approval.result`, or `error` (`invalid-capability`, `bridge-disabled`, `too-many-connections`, …). |
-| `ping` | `v`, `type`, `id` | Host replies `pong` with the same `id`. |
+| `ping` | `v`, `type`, `id` | Host replies `pong` with the same `id`. Liveness only: a `ping` does **not** refresh the state lease. Keep sending accepted `state.set` frames at **≥ 1 Hz** while controlling and promptly after a reconnect. |
 
 ### Host → client
 
 | type | fields | rules |
 |---|---|---|
-| `hello.ok` | `v`, `type`, `clientId`, `sessionId`, `capabilities`, `seq`?, `bridgeEnabled`, `emulationRunning`, `translationPaused`, `latchedSlot`, `selectedSlot`, `slotCount`, `targetProcessGateOpen`, `limits` | Handshake accepted. `capabilities` is the **full granted capability set** — the same field name as in `hello`, where it lists what the client *requested*; in `hello.ok` it is what the client now *holds*. `limits` is `{ "leaseTtlMs", "maxLineBytes", "maxStateMessagesPerSecond" }`. `latchedSlot` is `null` (and omitted on the wire) when no slot is latched. |
+| `hello.ok` | `v`, `type`, `clientId`, `sessionId`, `capabilities`, `seq`?, `bridgeEnabled`, `emulationRunning`, `translationPaused`, `latchedSlot`, `selectedSlot`, `slotCount`, `targetProcessGateOpen`, `limits` | Handshake accepted. `capabilities` is the **full granted capability set** — the same field name as in `hello`, where it lists what the client *requested*; in `hello.ok` it is what the client now *holds*. `limits` is `{ "leaseTtlMs", "maxLineBytes", "maxStateMessagesPerSecond" }`. `latchedSlot` is `null` (and omitted on the wire) when no slot is latched (see the omission note under this table). |
 | `approval.pending` | `v`, `type`, `clientId`, `requestId`, `requestedCapabilities`, `alreadyGranted` | A capability request from `clientId` is waiting for the user. The host holds at most 16 pending requests. |
 | `approval.result` | `v`, `type`, `requestId`, `approved`, `grantedCapabilities`?, `reason`? | `approved=true` carries the complete effective granted set in `grantedCapabilities`. `approved=false` carries `reason` (see approval reasons). A revoked or superseded session **always** receives `approval.result` with `approved=false` before the connection closes, including sessions that were auto-approved from a stored grant and never had a pending request; such a message carries a host-generated `requestId` because no client request id exists. |
-| `state.result` | `v`, `type`, `id`, `applied`, `seq`?, `grantedCapabilities`?, bridge snapshot fields? | Reply to `state.get` only (`id`, `applied`, plus `grantedCapabilities`, `bridgeEnabled`, `emulationRunning`, `translationPaused`, `latchedSlot`, `selectedSlot`, `slotCount`, `targetProcessGateOpen`). `state.set` and `state.release` are silent on success — they do not send `state.result`; failures are reported with `error`. `latchedSlot` is `null` (and omitted on the wire) when no slot is latched. |
+| `state.result` | `v`, `type`, `id`, `applied`, `seq`?, `grantedCapabilities`?, bridge snapshot fields? | Reply to `state.get` only (`id`, `applied`, plus `grantedCapabilities`, `bridgeEnabled`, `emulationRunning`, `translationPaused`, `latchedSlot`, `selectedSlot`, `slotCount`, `targetProcessGateOpen`). `state.set` and `state.release` are silent on success — they do not send `state.result`; failures are reported with `error`. `latchedSlot` is `null` (and omitted on the wire) when no slot is latched (see the omission note under this table). |
 | `pong` | `v`, `type`, `id` | Reply to `ping`. |
-| `bridge.status` | `v`, `type`, `seq`?, `bridgeEnabled`, `emulationRunning`, `translationPaused`, `latchedSlot`, `selectedSlot`, `slotCount`, `targetProcessGateOpen` | Unsolicited bridge state update. `latchedSlot` is `null` (and omitted on the wire) when no slot is latched. |
+| `bridge.status` | `v`, `type`, `seq`?, `bridgeEnabled`, `emulationRunning`, `translationPaused`, `latchedSlot`, `selectedSlot`, `slotCount`, `targetProcessGateOpen` | Unsolicited bridge state update. `latchedSlot` is `null` (and omitted on the wire) when no slot is latched (see the omission note under this table). |
 | `error` | `v`, `type`, `code`, `message`, `seq`?, `requestType`? | `message` is capped at 200 characters. `requestType` echoes the `type` of the offending message when known. |
+
+**Omitted fields (`latchedSlot` and the other bridge fields).** When no slot is latched the host
+writes `latchedSlot` as `null`, which is omitted on the wire because null fields are not written.
+Omission therefore does not mean "no slot": the reference client (`Bread.Integrations.Client`)
+treats an omitted bridge field as unchanged and reuses the last known `BridgeStatus` value,
+falling back to the type default (`false`, `null`, `0`) only when nothing was known yet. In
+particular an omitted `latchedSlot` does not clear a previously reported non-null value; a host
+unlatch that omits the field is not visible as a change in the reference client's `LatchedSlot`
+until another non-null slot is reported.
 
 ### Handshake flow
 
@@ -74,9 +83,11 @@ below are emitted for each type.
 2. Host resolves the **executable identity** of the connecting process before it validates
    or consults any stored grant: the normalized full image path, the lowercase hex SHA-256
    digest of the image file and the image size in bytes. When the identity cannot be
-   resolved the host fails closed: it replies `error` with
-   `code = "identity-unavailable"`, `requestType = "hello"` and closes the connection.
-   No stored grant is consulted for an unidentified process.
+   resolved — for example an elevated or protected client whose process handle or image cannot be
+   opened, read or hashed from Bread's integrity level — the host fails closed: it replies
+   `error` with `code = "identity-unavailable"`, `requestType = "hello"` and closes the
+   connection. No stored grant is consulted for an unidentified process. See
+   [Executable identity and trust boundaries](#executable-identity-and-trust-boundaries).
 3. Host validates `clientId`, `clientName`, `clientVersion`, `protocolVersion`, and every
    requested capability, then replies `hello.ok` (no approval needed) **or**
    `approval.pending` (user approval needed) **or** `error`.
@@ -98,6 +109,17 @@ below are emitted for each type.
 8. `state.set` and `state.release` succeed silently; only `state.get` produces
    `state.result`. Errors are always reported with `error`.
 
+**Lease and keepalive.** The state lease belongs to one connection and is refreshed only by an
+accepted `state.set` frame from that connection; a rejected frame does not renew it.
+`state.release`, a disconnect and a new connection all clear it — the lease is not carried across
+connections and nothing is restored automatically after a new `hello`. The host sweeps leases
+every 100 ms (`LeaseSweepInterval`): an expired lease (1000 ms after the last accepted frame)
+releases the client's contributed controls to neutral on the next sweep, so a stuck contribution
+is removed at most about **1.1 s** after the last accepted frame (1000 ms TTL + 100 ms sweep). A
+`ping` is a liveness check only: the host answers `pong` and does **not** renew the lease. Clients
+must keep sending accepted `state.set` frames at **≥ 1 Hz** while they need control (the reference
+sample defaults to 60 Hz) and resume promptly after a reconnect.
+
 ### Identity binding and stored grants
 
 - Every connection carries the resolved executable identity (step 2 above) for its whole
@@ -108,12 +130,20 @@ below are emitted for each type.
   equal full image path (case-insensitive), equal SHA-256 digest and equal image size. A
   different executable that presents the same `clientId` is treated as a new client and
   requires user approval.
+- Grants are stored **one per `clientId`**, not per executable: the grant store is keyed by
+  `clientId`, and a grants document with a duplicate `clientId` is invalid. Because a grant is
+  bound to one executable identity, two executables that present the same `clientId` cannot both
+  hold a grant — approving the second replaces the grant for that `clientId`, rebinds it to the
+  second executable and supersedes the first session (see below). Because the executable SHA-256
+  is part of the identity, every rebuild of an executable changes its hash and triggers a fresh
+  approval prompt; keep a stable `clientId` per tool and expect the prompt after each build while
+  prototyping.
 - Legacy grants written before identity binding existed (no identity fields) still load and
   are listed for the user, but they **never** auto-approve. The client is prompted again and
   approving it rebinds the grant to the current executable identity.
 - Approval overwrites the stored grant for the `clientId` with the effective capability set
   and the newly approved executable identity; if the grant cannot be written the approval
-  fails closed and nothing is granted or changed.
+  fails closed and nothing is granted or changed (the pending request stays pending for retry).
 - The grants file stays schema version **1**; the identity is stored as additive optional
   fields on each grant (`executablePath`, `executableSha256` and
   `executableSizeBytes`). Entries that omit all three fields are legacy grants. An entry
@@ -149,15 +179,30 @@ below are emitted for each type.
   user's profile. The identity check defends against other programs that run as the same
   user; it does not protect against the user themself, an administrator, malware already
   running as that user, or another machine.
+- Resolution chain: `GetNamedPipeClientProcessId` → `OpenProcess(ProcessQueryLimitedInformation)`
+  → `QueryFullProcessImageNameW` → open the image for read with `FileShare.ReadWrite |
+  FileShare.Delete` and read/hash it. The image must be 1 byte to
+  `IntegrationClientIdentity.MaxExecutableSizeBytes` (512 MB), and its length must not change
+  while it is being hashed. Any failure in that chain yields no identity: the host fails closed
+  with `error` `identity-unavailable` (`requestType = "hello"`), closes the connection and
+  consults no stored grant.
 - Resolving an identity reads and hashes the peer's executable image up to
   `IntegrationClientIdentity.MaxExecutableSizeBytes` (512 MB) on **every accepted
   connection**, before its `hello` is processed (accepted connection attempts that hash a
   large image pay that I/O and latency cost before any handshake reply). An image that is
   larger than 512 MB, unreadable, or changes length while it is being hashed fails closed
   with `identity-unavailable`.
-- The approval prompt and the connected-clients card show the executable path, SHA-256 and
-  size; the user is approving those values. The image is hashed again on each new
-  connection, and a stored grant auto-approves only when path, digest and size all match.
+- Fail-closed also covers an elevated or higher-integrity client (or a protected process): if
+  Bread's integrity level cannot open the process handle or open, read or hash the image, the
+  connection is refused with `identity-unavailable` even when the client presents a valid
+  `clientId` or a matching stored grant. Run clients at the same integrity level as Bread — avoid
+  testing from an administrator shell unless Bread is elevated the same way. This fail-closed
+  behaviour is the intended default.
+- The approval prompt, the connected-clients card and the grants list show the executable
+  **path and SHA-256** only (no size; a legacy grant or a connection without a recorded identity
+  shows an explanatory line instead). The image size is part of the bound identity and is
+  compared on auto-approve, but it is not displayed in the UI. The image is hashed again on each
+  new connection, and a stored grant auto-approves only when path, digest and size all match.
   Remaining time-of-check/time-of-use windows are inherent to identifying a file under a
   same-user attacker: a user-level writer that can replace the image at an approved path
   (or race the read, which is opened with read/write/delete sharing) between the hash and a
@@ -179,6 +224,12 @@ below are emitted for each type.
   and no pending request is created.
 - The cooldown is cleared when the client is approved, when its grant is revoked, when it
   is auto-approved from a matching stored grant, and when the bridge is disabled or stops.
+- The cooldown is keyed by `clientId` only — not by executable — and lives in memory in the
+  bridge (it is not stored in the grants file). Any process running as the same user that claims
+  a cooled-down `clientId` receives the same immediate `denied` result, and a denial provoked by
+  one executable (a new prompt the user declines) applies to every client using that `clientId`,
+  so such a process can trigger or extend the real client's cooldown. The impact is low:
+  same-user only and time-boxed by the 30 s default (`denyCooldown`; zero disables).
 
 ## Capabilities
 
@@ -190,6 +241,10 @@ below are emitted for each type.
 
 Unknown capability strings are rejected at `hello` / `capabilities.request` with
 `invalid-capability` and grant nothing.
+
+`pad.full` and `pad.analog.right` may both be stored on one grant (for example when a client that
+already holds `pad.analog.right` requests `pad.full`). Runtime exclusivity (`analog-right-busy`)
+arbitrates only between clients: a single client holding both always takes the `pad.full` path.
 
 ## Controls
 
@@ -230,13 +285,13 @@ Validation rules (`IntegrationControls.Validate`):
 | `invalid-capability` | Capability name is unknown or not allowed in this context. |
 | `invalid-state` | `state.set` failed control validation, or its `seq` is less than 1. |
 | `hello-required` | Non-`hello` message before a successful handshake. |
-| `identity-unavailable` | Host could not resolve the connecting process's executable identity; the connection is refused (fail closed). |
+| `identity-unavailable` | Host could not resolve the connecting process's executable identity (for example the process cannot be opened, or its image cannot be read or hashed, from Bread's integrity level — an elevated or protected client); the connection is refused (fail closed) and no stored grant is consulted. |
 | `capability-required` | Client lacks the capability the operation needs. |
 | `bridge-disabled` | Host integrations bridge is disabled. |
 | `rate-limited` | Client exceeded the state message rate limit. |
 | `slot-unavailable` | No virtual controller slot is available. |
 | `analog-right-busy` | Another client currently owns the right stick contribution. |
-| `approval-timeout` | Approval request timed out. |
+| `approval-timeout` | Defined protocol error code constant, but the host does not emit an `error` with this code. An approval timeout is reported as `approval.result` with `approved=false` and `reason="timeout"`; do not expect an `error` with this code from the host. |
 | `too-many-connections` | Host already has 8 connected clients. |
 | `internal-error` | Unexpected host-side failure. |
 
@@ -268,6 +323,11 @@ Validation rules (`IntegrationControls.Validate`):
 | `maxClientNameLength` | 80 |
 | `maxClientVersionLength` | 32 |
 | `maxErrorMessageLength` | 200 |
+
+Lease note: `leaseTtlMs` is 1000 ms and the host sweeps leases every 100 ms
+(`LeaseSweepInterval`), so a stuck contribution is released to neutral at most about **1.1 s**
+after the last accepted `state.set` (1000 ms TTL + 100 ms sweep). Only accepted `state.set`
+frames renew the lease; a keepalive `ping` does not renew it.
 
 ## Examples
 

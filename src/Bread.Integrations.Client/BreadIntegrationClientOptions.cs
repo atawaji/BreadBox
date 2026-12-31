@@ -45,11 +45,15 @@ public sealed class BreadIntegrationClientOptions
 
     /// <summary>
     /// Interval between automatic keepalive <c>ping</c> frames while the connection is
-    /// <see cref="IntegrationClientState.Approved"/>. When the host does not answer a keepalive
-    /// ping with <c>pong</c> within <see cref="RequestTimeout"/>, the connection is treated as
-    /// lost: the state leaves <c>Approved</c>, pending requests fail and, when
-    /// <see cref="AutoReconnect"/> is enabled, the client reconnects. Zero disables the keepalive
-    /// loop. Default 15 seconds.
+    /// <see cref="IntegrationClientState.Approved"/>. A keepalive <c>ping</c> is a liveness check
+    /// only: the host answers <c>pong</c>, but the ping does <b>not</b> renew the host's state
+    /// lease. While the caller needs control it must keep calling
+    /// <see cref="BreadIntegrationClient.SetStateAsync"/> at least once per second (the host lease
+    /// TTL is 1000 ms, see <see cref="Bread.Integrations.Protocol.IntegrationProtocol.LeaseTtlMs"/>)
+    /// and again promptly after a reconnect. When the host does not answer a keepalive ping with
+    /// <c>pong</c> within <see cref="RequestTimeout"/>, the connection is treated as lost: the
+    /// state leaves <c>Approved</c>, pending requests fail and, when <see cref="AutoReconnect"/> is
+    /// enabled, the client reconnects. Zero disables the keepalive loop. Default 15 seconds.
     /// </summary>
     public TimeSpan KeepAliveInterval { get; set; } = TimeSpan.FromSeconds(15);
 
@@ -60,6 +64,19 @@ public sealed class BreadIntegrationClientOptions
     /// client stays in <c>Disconnected</c>/<c>Failed</c> and the caller decides whether to call
     /// <see cref="BreadIntegrationClient.ConnectAsync"/> again.
     /// </summary>
+    /// <remarks>
+    /// An automatic reconnect only re-establishes and re-approves the connection. The host state
+    /// lease is not carried across connections, so once the state is
+    /// <see cref="IntegrationClientState.Approved"/> again the caller must resume calling
+    /// <see cref="BreadIntegrationClient.SetStateAsync"/> (at least once per second while it needs
+    /// control) so the state is re-sent promptly. While the client is
+    /// <see cref="IntegrationClientState.Reconnecting"/> or otherwise not approved,
+    /// <see cref="BreadIntegrationClient.SetStateAsync"/> throws
+    /// <see cref="IntegrationClientException"/> with error code <c>not-approved</c>; callers should
+    /// skip that frame and keep trying rather than treat it as fatal. The
+    /// <see cref="BreadIntegrationClient.Reconnecting"/> and
+    /// <see cref="BreadIntegrationClient.Reconnected"/> events report the cycle.
+    /// </remarks>
     public bool AutoReconnect { get; set; }
 
     /// <summary>Delay before the first automatic reconnect attempt. Default 1 second. Must be positive.</summary>

@@ -14,6 +14,11 @@ using Bread.Integrations.Protocol;
 /// approved and <see cref="BreadIntegrationClientOptions.KeepAliveInterval"/> is positive, a
 /// keepalive <c>ping</c> is sent periodically so a dead host is detected; disposing the client
 /// sends a best-effort <c>state.release</c> before closing an approved connection.
+/// The keepalive <c>ping</c> is a liveness check only: the host answers <c>pong</c>, but it does
+/// not renew the host state lease (TTL 1000 ms, <see cref="IntegrationProtocol.LeaseTtlMs"/>).
+/// While the caller needs control it must keep calling <see cref="SetStateAsync"/> at least once
+/// per second, and again promptly after a reconnect; the state lease is not carried across
+/// connections.
 /// </summary>
 /// <remarks>
 /// All awaits use <c>ConfigureAwait(false)</c>, so no <see cref="SynchronizationContext"/> is
@@ -370,9 +375,19 @@ public sealed class BreadIntegrationClient : IAsyncDisposable
     /// capabilities before anything is written. Success has no reply; host-side rejections
     /// arrive later as <c>error</c> and are exposed through <see cref="LastErrorCode"/>.
     /// </summary>
+    /// <remarks>
+    /// An accepted <c>state.set</c> is what renews the host state lease (TTL 1000 ms,
+    /// <see cref="IntegrationProtocol.LeaseTtlMs"/>); the keepalive <c>ping</c> does not. Callers
+    /// that need control must therefore call this method at least once per second, and again
+    /// promptly after a reconnect because the lease is not carried across connections. While the
+    /// client is not approved (for example <see cref="IntegrationClientState.Reconnecting"/> or
+    /// <see cref="IntegrationClientState.Connecting"/>) this method throws <c>not-approved</c>;
+    /// skip that frame and retry once the client is approved again.
+    /// </remarks>
     /// <exception cref="IntegrationClientException">
-    /// <c>not-approved</c> before approval, <c>invalid-state</c> for a control the granted
-    /// capabilities do not allow or a value out of range, <c>disconnected</c> when the write fails.
+    /// <c>not-approved</c> before approval (including while reconnecting),
+    /// <c>invalid-state</c> for a control the granted capabilities do not allow or a value out of
+    /// range, <c>disconnected</c> when the write fails.
     /// </exception>
     public async Task SetStateAsync(IReadOnlyDictionary<string, double> controls, CancellationToken ct = default)
     {
@@ -1046,6 +1061,10 @@ public sealed class BreadIntegrationClient : IAsyncDisposable
     /// Sends a <c>ping</c> after each <see cref="BreadIntegrationClientOptions.KeepAliveInterval"/>
     /// while the connection is approved and waits up to
     /// <see cref="BreadIntegrationClientOptions.RequestTimeout"/> for the matching <c>pong</c>.
+    /// This is a liveness check only: the host answers <c>pong</c> but the ping does not renew the
+    /// host state lease, so callers must keep calling <see cref="SetStateAsync"/> at least once per
+    /// second while they need control (lease TTL 1000 ms,
+    /// <see cref="IntegrationProtocol.LeaseTtlMs"/>).
     /// A timeout, a host <c>error</c> answering the ping (<c>requestType = "ping"</c>) or a write
     /// failure ends the connection as a non-deliberate failure, so <c>AutoReconnect</c> can
     /// replace a connection that died silently. An unrelated host error (for example a rejected

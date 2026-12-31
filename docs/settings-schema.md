@@ -200,13 +200,26 @@ re-grant access, and revoking a grant does not touch user preferences.
   (`BreadHostOptions.IntegrationGrantsFilePath`).
 - **Format:** JSON schema version `1`, camelCase, indented, comments/trailing commas
   accepted on read. Top-level `schemaVersion` and `grants`; each entry has `clientId`,
-  `clientName`, `capabilities`, `approvedAtUtc` and `lastSeenUtc`. Capabilities are
-  canonicalized to the known v1 set; timestamps are UTC.
+  `clientName`, `capabilities`, `approvedAtUtc`, `lastSeenUtc` and, for identity-bound grants,
+  the optional `executablePath`, `executableSha256` and `executableSizeBytes` (null fields are
+  omitted on write). Capabilities are canonicalized to the known v1 set; timestamps are UTC.
+  The schema version stays `1`; the identity fields are additive.
+- **Executable identity:** `executablePath` is the normalized full image path (≤ 1024
+  characters, no control characters), `executableSha256` is 64 hex characters stored lowercase,
+  and `executableSizeBytes` is the image size (1 byte to 512 MB). A grant is written with all
+  three fields or with none of them.
+- **One grant per `clientId`:** the store is keyed by `clientId`, not by executable. Approving
+  a client replaces the entry for that `clientId` (including a grant previously bound to another
+  executable) and rebinds it to the newly approved executable; revoking removes the entry by
+  `clientId`.
 - **Validation on load:** a missing file means zero grants and no error. A wrong
   `schemaVersion` or a duplicate `clientId` makes the document invalid. Entries with an
   invalid `clientId` or an empty capability set after canonicalization are skipped; an
   invalid `clientName` falls back to the `clientId`. Entries are ordered by ordinal
-  `clientId`.
+  `clientId`. An entry that omits all three identity fields is a legacy grant: it still loads
+  and is listed, but never auto-approves. An entry with partial or invalid identity fields
+  loads the same way — as a grant without identity, never as a load failure — and never
+  auto-approves. Re-approving the client rebinds the grant to its current executable identity.
 - **Atomic save and recovery:** writes go to a unique temp file (`integration-grants.json.tmp-<guid>`),
   flushed to disk, then the valid existing main file is copied to
   `integration-grants.json.bak` and the temp file moves over the main path. An invalid main
@@ -214,8 +227,26 @@ re-grant access, and revoking a grant does not touch user preferences.
   recovers from a valid `.bak` (`LastLoadRecoveredFromBackup`/`LastLoadError`), otherwise it
   loads with no grants and records `LastLoadError`. Load runs once; a missing directory is
   created only on save.
-- **Last seen:** `lastSeenUtc` is refreshed in memory as the client contributes; the
-  refreshed value is written on the next successful grant save (approve/revoke).
-- **Operations:** **Approve** upserts the client's grant (capabilities plus timestamps) and
-  saves; **Revoke** removes it and saves. A save failure is surfaced as the bridge's
-  `LastError` while the in-memory change is kept.
+- **Last seen:** `lastSeenUtc` is updated **in memory only** (`TouchLastSeen` never writes the
+  file). The bridge touches it while handling valid `state.set` frames for that client (including
+  coalesced/rate-limited frames; frames rejected before that point — missing or bad `seq`,
+  missing write capability, invalid controls — do not update it) and persists pending updates
+  with `TrySave` at most once per `LastSeenPersistInterval` (default 30 s). Pending updates are
+  flushed when the bridge is disabled or stops (`FlushLastSeen`). A failed write stays dirty for
+  a later retry and records the error.
+- **Operations and save failures:** **Approve** upserts the client's grant (capabilities,
+  timestamps and executable identity) for that `clientId` and saves. If the save fails the
+  in-memory change is rolled back (the previous entry is restored, or a new entry is removed),
+  `LastSaveError` is set and the bridge records the failure in its `LastError`: nothing is
+  granted (fail closed) and the pending request stays pending for retry. **Revoke** removes the
+  grant by `clientId` and saves; when the save fails the in-memory removal is **kept**
+  (`LastSaveError` and the bridge's `LastError` are set) and the session is still revoked, so
+  the on-disk grant can reappear after a host restart until a later save succeeds. **`TrySave`**
+  (used for the throttled `lastSeenUtc` flush) writes the current in-memory entries unchanged;
+  a failure leaves the updates pending for a later retry and records the error.
+- **Deny cooldown:** the post-denial cooldown is held in memory by the bridge, not in the grants
+  file. It is keyed by `clientId` only (`IntegrationBridgeOptions.DenyCooldown`, default 30 s,
+  zero disables) and is cleared on approve, revoke, auto-approve and bridge disable/stop. A
+  same-user process that claims a cooled-down `clientId` receives the same immediate `denied`
+  result and can trigger or extend the real client's cooldown; the impact is low (same user,
+  time-boxed).

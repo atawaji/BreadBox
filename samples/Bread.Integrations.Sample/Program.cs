@@ -49,7 +49,13 @@ static async Task<int> RunAsync(string[] args)
             ClientVersion = typeof(BreadIntegrationClient).Assembly.GetName().Version?.ToString(),
             RequestedCapabilities = parsed.Capabilities,
             PipeName = parsed.PipeName,
+            AutoReconnect = mode == "aim" && !parsed.NoAutoReconnect,
         };
+
+        if (parsed.KeepAliveSeconds is { } keepAliveSeconds)
+        {
+            options.KeepAliveInterval = TimeSpan.FromSeconds(keepAliveSeconds);
+        }
 
         // Validate before any console output so bad options fail as a usage error.
         _ = new BreadIntegrationClient(options);
@@ -58,6 +64,9 @@ static async Task<int> RunAsync(string[] args)
     {
         return PrintUsage(ex.Message);
     }
+
+    using var cts = new CancellationTokenSource();
+    using var monitor = new AimTerminalMonitor(cts.Token);
 
     await using var client = new BreadIntegrationClient(options);
     client.StateChanged += state =>
@@ -74,9 +83,12 @@ static async Task<int> RunAsync(string[] args)
             Console.WriteLine(
                 "waiting for approval in Bread → Integrations (" + string.Join(", ", pending.RequestedCapabilities) + ")…");
         }
-    };
 
-    using var cts = new CancellationTokenSource();
+        monitor.Observe(state.State, state.LastErrorCode, state.LastError, options.AutoReconnect);
+    };
+    client.Reconnecting += _ => Console.WriteLine("reconnecting…");
+    client.Reconnected += _ => Console.WriteLine("reconnected");
+
     Console.CancelKeyPress += (_, eventArgs) =>
     {
         eventArgs.Cancel = true;
@@ -92,7 +104,7 @@ static async Task<int> RunAsync(string[] args)
 
         return mode switch
         {
-            "aim" => await RunAimAsync(client, parsed.Hz, parsed.DurationSeconds, cts.Token).ConfigureAwait(false),
+            "aim" => await RunAimAsync(client, parsed.Hz, parsed.DurationSeconds, options.AutoReconnect, monitor, cts.Token).ConfigureAwait(false),
             "state" => await RunStateAsync(client, cts.Token).ConfigureAwait(false),
             _ => await RunPingAsync(client, cts.Token).ConfigureAwait(false),
         };
@@ -113,8 +125,15 @@ static async Task<int> RunAimAsync(
     BreadIntegrationClient client,
     int hz,
     int durationSeconds,
+    bool autoReconnect,
+    AimTerminalMonitor monitor,
     CancellationToken ct)
 {
+    const string NotApprovedErrorCode = "not-approved";
+    const string DisconnectedErrorCode = "disconnected";
+
+    monitor.Activate(client, autoReconnect);
+
     var controls = new Dictionary<string, double>(StringComparer.Ordinal)
     {
         [Pad.RightStickX] = 0,
@@ -122,12 +141,18 @@ static async Task<int> RunAimAsync(
     };
 
     using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1.0 / hz));
+    using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, monitor.Signal);
     var startedAt = Stopwatch.GetTimestamp();
     long frames = 0;
     try
     {
-        while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+        while (await timer.WaitForNextTickAsync(linkedCts.Token).ConfigureAwait(false))
         {
+            if (monitor.IsTerminal)
+            {
+                break;
+            }
+
             var seconds = Stopwatch.GetElapsedTime(startedAt).TotalSeconds;
             if (durationSeconds > 0 && seconds >= durationSeconds)
             {
@@ -136,7 +161,28 @@ static async Task<int> RunAimAsync(
 
             controls[Pad.RightStickX] = Math.Round(Math.Cos(seconds) * 0.35, 4);
             controls[Pad.RightStickY] = Math.Round(Math.Sin(seconds) * 0.35, 4);
-            await client.SetStateAsync(controls, ct).ConfigureAwait(false);
+            try
+            {
+                await client.SetStateAsync(controls, ct).ConfigureAwait(false);
+            }
+            catch (IntegrationClientException ex) when (ex.ErrorCode == NotApprovedErrorCode)
+            {
+                // Not approved (for example reconnecting): skip this frame and keep ticking.
+                continue;
+            }
+            catch (IntegrationClientException ex) when (ex.ErrorCode == DisconnectedErrorCode && autoReconnect)
+            {
+                // The write failed while auto-reconnect is active: skip this frame; the client's
+                // reconnect loop re-establishes the connection and later ticks resume sending.
+                continue;
+            }
+            catch (IntegrationClientException ex) when (ex.ErrorCode == DisconnectedErrorCode)
+            {
+                // Auto-reconnect is disabled, so a lost connection is terminal.
+                monitor.Record(ex.ErrorCode, ex.Message);
+                break;
+            }
+
             frames++;
 
             if (frames % hz == 0)
@@ -147,10 +193,12 @@ static async Task<int> RunAimAsync(
     }
     catch (OperationCanceledException)
     {
-        // Ctrl+C or duration elapsed: fall through to release.
+        // Ctrl+C, duration elapsed or a terminal outcome recorded by the state handler:
+        // handled below after the release.
     }
     finally
     {
+        monitor.Deactivate();
         try
         {
             await client.ReleaseStateAsync(CancellationToken.None).ConfigureAwait(false);
@@ -159,6 +207,24 @@ static async Task<int> RunAimAsync(
         {
             // The connection is already gone; nothing to release.
         }
+    }
+
+    if (monitor.TryGetTerminal(out var errorCode, out var errorMessage))
+    {
+        if (string.IsNullOrEmpty(errorCode))
+        {
+            Console.WriteLine("disconnected: the client is no longer connected.");
+        }
+        else if (string.IsNullOrEmpty(errorMessage))
+        {
+            Console.WriteLine("error " + errorCode);
+        }
+        else
+        {
+            Console.WriteLine("error " + errorCode + ": " + errorMessage);
+        }
+
+        return 1;
     }
 
     Console.WriteLine("applied " + frames + " frames");
@@ -213,6 +279,8 @@ static bool TryParseArguments(string[] args, out SampleArguments? parsed, out st
     var hz = 60;
     var durationSeconds = 0;
     string? pipeName = null;
+    int? keepAliveSeconds = null;
+    var noAutoReconnect = false;
 
     for (var index = 0; index < args.Length; index++)
     {
@@ -289,6 +357,22 @@ static bool TryParseArguments(string[] args, out SampleArguments? parsed, out st
 
                 break;
 
+            case "--keepalive":
+                if (!TryTakeValue(args, ref index, out var keepAliveValue)
+                    || !int.TryParse(keepAliveValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out var keepAliveSecondsValue)
+                    || keepAliveSecondsValue < 0)
+                {
+                    error = "--keepalive needs a non-negative integer number of seconds (0 = disabled).";
+                    return false;
+                }
+
+                keepAliveSeconds = keepAliveSecondsValue;
+                break;
+
+            case "--no-auto-reconnect":
+                noAutoReconnect = true;
+                break;
+
             case "--pipe":
                 if (!TryTakeValue(args, ref index, out pipeName))
                 {
@@ -309,7 +393,16 @@ static bool TryParseArguments(string[] args, out SampleArguments? parsed, out st
         capabilities.Add(Capabilities.PadAnalogRight);
     }
 
-    parsed = new SampleArguments(clientId, clientName, capabilities, mode, hz, durationSeconds, pipeName);
+    parsed = new SampleArguments(
+        clientId,
+        clientName,
+        capabilities,
+        mode,
+        hz,
+        durationSeconds,
+        pipeName,
+        keepAliveSeconds,
+        noAutoReconnect);
     return true;
 }
 
@@ -340,6 +433,8 @@ static int PrintUsage(string? error)
     Console.Error.WriteLine("  --mode aim|state|ping   Run mode (default aim)");
     Console.Error.WriteLine("  --hz <1-250>            State refresh rate for aim mode (default 60)");
     Console.Error.WriteLine("  --duration <seconds>    Run time; 0 = until Ctrl+C (default 0)");
+    Console.Error.WriteLine("  --keepalive <seconds>   Keepalive ping interval; 0 disables (default 15)");
+    Console.Error.WriteLine("  --no-auto-reconnect     Disable automatic reconnect in aim mode");
     Console.Error.WriteLine("  --pipe <name>           Override the per-user pipe name");
     Console.Error.WriteLine("  --help                  Show this help");
     return error is null ? 0 : 2;
@@ -352,4 +447,147 @@ internal sealed record SampleArguments(
     string Mode,
     int Hz,
     int DurationSeconds,
-    string? PipeName);
+    string? PipeName,
+    int? KeepAliveSeconds,
+    bool NoAutoReconnect);
+
+/// <summary>
+/// Tracks the terminal outcome of an aim run so the send loop can stop with exit code 1 once the
+/// client can no longer recover (denial, revocation, non-reconnectable failure, or a lost
+/// connection that is not being retried). The client does not expose its terminal-state
+/// classification, so <see cref="IsTerminalOutcome"/> and <see cref="IsReconnectableFailureCode"/>
+/// mirror the client's own rules.
+/// </summary>
+internal sealed class AimTerminalMonitor : IDisposable
+{
+    private readonly object _sync = new();
+    private readonly CancellationTokenSource _signal = new();
+    private readonly CancellationToken _runToken;
+    private bool _active;
+    private bool _terminal;
+    private string? _errorCode;
+    private string? _errorMessage;
+
+    public AimTerminalMonitor(CancellationToken runToken) => _runToken = runToken;
+
+    /// <summary>Gets a token cancelled as soon as a terminal outcome is recorded.</summary>
+    public CancellationToken Signal => _signal.Token;
+
+    public bool IsTerminal
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _terminal;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Starts watching for terminal outcomes once the initial <c>ConnectAsync</c> has succeeded
+    /// (so its own failure is reported by the outer catch, not here). The current state is checked
+    /// too, so a terminal transition that raced the activation is not missed.
+    /// </summary>
+    public void Activate(BreadIntegrationClient client, bool autoReconnect)
+    {
+        lock (_sync)
+        {
+            _active = true;
+        }
+
+        Observe(client.State, client.LastErrorCode, client.LastError, autoReconnect);
+    }
+
+    public void Deactivate()
+    {
+        lock (_sync)
+        {
+            _active = false;
+        }
+    }
+
+    /// <summary>
+    /// Records a terminal outcome observed through <see cref="BreadIntegrationClient.StateChanged"/>.
+    /// Ignored before <see cref="Activate"/>, after <see cref="Deactivate"/>, once cancelled
+    /// (Ctrl+C) and for transient states (a reconnectable <c>Failed</c> during a reconnect attempt).
+    /// </summary>
+    public void Observe(IntegrationClientState state, string? lastErrorCode, string? lastError, bool autoReconnect)
+    {
+        if (_runToken.IsCancellationRequested || !IsTerminalOutcome(state, lastErrorCode, autoReconnect))
+        {
+            return;
+        }
+
+        lock (_sync)
+        {
+            if (!_active || _terminal)
+            {
+                return;
+            }
+
+            _active = false;
+            _terminal = true;
+            _errorCode = lastErrorCode;
+            _errorMessage = lastError;
+        }
+
+        _signal.Cancel();
+    }
+
+    /// <summary>Records a terminal outcome reported directly by a failed write.</summary>
+    public void Record(string? errorCode, string? errorMessage)
+    {
+        lock (_sync)
+        {
+            if (_terminal)
+            {
+                return;
+            }
+
+            _active = false;
+            _terminal = true;
+            _errorCode = errorCode;
+            _errorMessage = errorMessage;
+        }
+
+        _signal.Cancel();
+    }
+
+    public bool TryGetTerminal(out string? errorCode, out string? errorMessage)
+    {
+        lock (_sync)
+        {
+            errorCode = _errorCode;
+            errorMessage = _errorMessage;
+            return _terminal;
+        }
+    }
+
+    public void Dispose() => _signal.Dispose();
+
+    private static bool IsTerminalOutcome(IntegrationClientState state, string? lastErrorCode, bool autoReconnect) => state switch
+    {
+        IntegrationClientState.Denied or IntegrationClientState.Revoked => true,
+        IntegrationClientState.Failed => !(autoReconnect && IsReconnectableFailureCode(lastErrorCode)),
+        IntegrationClientState.Disconnected => true,
+        _ => false,
+    };
+
+    // Mirrors BreadIntegrationClient.IsReconnectableFailure (not exposed by the client): explicit
+    // user/host decisions and malformed-protocol failures are permanent; transport failures,
+    // timeouts, capacity and internal errors are retried.
+    private static bool IsReconnectableFailureCode(string? failureCode) => failureCode is not (
+        ApprovalReasons.Denied
+        or ApprovalReasons.Revoked
+        or ApprovalReasons.Superseded
+        or ApprovalReasons.BridgeDisabled
+        or ErrorCodes.InvalidClientId
+        or ErrorCodes.InvalidCapability
+        or ErrorCodes.ProtocolVersion
+        or ErrorCodes.InvalidMessage
+        or ErrorCodes.FrameTooLarge
+        or ErrorCodes.UnsupportedType
+        or ErrorCodes.IdentityUnavailable
+        or ErrorCodes.HelloRequired);
+}
