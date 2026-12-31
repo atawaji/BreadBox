@@ -4,6 +4,7 @@ using System.Text;
 using Bread.Application;
 using Bread.Application.Tests;
 using Bread.Core.Domain;
+using Bread.Core.Input;
 using Bread.Core.Preset;
 using Bread.Desktop.ViewModels;
 
@@ -11,7 +12,9 @@ public class PresetsViewModelTests
 {
     private static PresetsViewModel CreateViewModel(
         BreadHost host,
-        StatusRecorder status) => new(host, status.Report);
+        StatusRecorder status,
+        Func<bool>? pointerOverAppUi = null) =>
+        new(host, status.Report, isPointerOverAppUi: pointerOverAppUi);
 
     [Fact]
     public void Constructor_LoadsBuiltInPresetAndDisablesEditing()
@@ -242,6 +245,324 @@ public class PresetsViewModelTests
         Assert.Contains(vm.OtherBindings, entry => entry.Category == "Toggle" && entry.Description == "RightThumb  on  M");
         Assert.Contains(vm.OtherBindings, entry => entry.Category == "Macro" && entry.Description == "N  \u2192  Button A 40ms, Left Trigger 25ms (toggle)");
         Assert.Equal(7, vm.OtherBindings.Count);
+    }
+
+    [Fact]
+    public void RowRemoveCommands_RemoveCustomButtonAndOtherMappings_ButStayUnavailableOnBuiltIn()
+    {
+        using var fixture = new HostFixture();
+        using var host = fixture.CreateHost();
+        var status = new StatusRecorder();
+        var vm = CreateViewModel(host, status);
+
+        // Built-in preset rows expose no remove command.
+        Assert.All(vm.ButtonBindings, binding => Assert.Null(binding.RemoveCommand));
+        Assert.All(vm.OtherBindings, binding => Assert.Null(binding.RemoveCommand));
+        Assert.False(vm.ToggleKeyCaptureCommand.CanExecute(null));
+
+        vm.NewPresetName = "custom";
+        vm.AddPresetCommand.Execute(null);
+        Assert.True(vm.ToggleKeyCaptureCommand.CanExecute(null));
+        var item = vm.SelectedPresetItem!;
+        vm.NewButton = XboxButton.B;
+        vm.NewKey = InputKey.K;
+        vm.AddButtonBindingCommand.Execute(null);
+        item.Model.Triggers.Add(new PresetTrigger((uint)XboxTrigger.Left, InputKey.Q));
+        item.Model.Axes.Add(new PresetAxis((uint)XboxAxis.X, 32767, InputKey.D));
+        item.Model.Dpads.Add(new PresetDpad((int)XboxDpadDirection.Up, InputKey.W));
+        item.Model.CustomFunctions.Add(new PresetCustom((uint)XboxCustomFunction.Button_A, InputKey.M));
+        item.Model.Chords.Add(new PresetChord((uint)XboxButton.X, InputKey.A, InputKey.S));
+        item.Model.Toggles.Add(new PresetToggle((uint)XboxButton.Y, InputKey.T));
+        item.Model.Macros.Add(new PresetMacro(InputKey.N, false, new PresetMacroStep(XboxCustomFunction.Button_A, 40)));
+        vm.SelectedPresetItem = null;
+        vm.SelectedPresetItem = item;
+
+        var buttonRow = Assert.Single(vm.ButtonBindings);
+        Assert.NotNull(buttonRow.RemoveCommand);
+        Assert.True(buttonRow.CanRemove);
+        buttonRow.RemoveCommand!.Execute(null);
+        Assert.Empty(item.Model.Buttons);
+        Assert.Empty(vm.ButtonBindings);
+        Assert.Contains("Removed B", status.Last.Message, StringComparison.Ordinal);
+        Assert.False(status.Last.IsError);
+
+        Assert.Equal(7, vm.OtherBindings.Count);
+        Assert.All(vm.OtherBindings, row => Assert.True(row.CanRemove));
+        foreach (var category in new[] { "Trigger", "Axis", "D-pad", "Custom", "Chord", "Toggle", "Macro" })
+        {
+            Assert.Contains(vm.OtherBindings, row => row.Category == category);
+        }
+
+        var triggerRow = vm.OtherBindings.Single(row => row.Category == "Trigger");
+        triggerRow.RemoveCommand!.Execute(null);
+        Assert.Empty(item.Model.Triggers);
+        Assert.Equal(6, vm.OtherBindings.Count);
+        Assert.DoesNotContain(vm.OtherBindings, row => row.Category == "Trigger");
+        Assert.True(vm.HasUnsavedChanges);
+        Assert.False(status.Last.IsError);
+
+        vm.OtherBindings.Single(row => row.Category == "Axis").RemoveCommand!.Execute(null);
+        Assert.Empty(item.Model.Axes);
+        vm.OtherBindings.Single(row => row.Category == "Custom").RemoveCommand!.Execute(null);
+        Assert.Empty(item.Model.CustomFunctions);
+        vm.OtherBindings.Single(row => row.Category == "Chord").RemoveCommand!.Execute(null);
+        Assert.Empty(item.Model.Chords);
+        vm.OtherBindings.Single(row => row.Category == "Toggle").RemoveCommand!.Execute(null);
+        Assert.Empty(item.Model.Toggles);
+        Assert.Equal(2, vm.OtherBindings.Count);
+
+        var dpadRow = vm.OtherBindings.Single(row => row.Category == "D-pad");
+        dpadRow.RemoveCommand!.Execute(null);
+        var macroRow = vm.OtherBindings.Single(row => row.Category == "Macro");
+        macroRow.RemoveCommand!.Execute(null);
+        Assert.Empty(item.Model.Dpads);
+        Assert.Empty(item.Model.Macros);
+        Assert.Empty(vm.OtherBindings);
+        Assert.False(vm.HasOtherBindings);
+        Assert.False(status.Last.IsError);
+    }
+
+    [Fact]
+    public void CaptureKey_AcceptsPressedKeyboardAndMouseButtons_AndIgnoresNonBindingEvents()
+    {
+        using var fixture = new HostFixture();
+        fixture.Monitor.KeyboardsList.Add(TestDevices.CreateKeyboard(1));
+        fixture.Monitor.MiceList.Add(TestDevices.CreateMouse(11));
+        using var host = fixture.CreateHost();
+        var keyboard = fixture.Monitor.KeyboardsList[0];
+        var mouse = fixture.Monitor.MiceList[0];
+        var status = new StatusRecorder();
+        // Pointer outside Bread: mouse buttons are captured as binding keys.
+        var vm = CreateViewModel(host, status, pointerOverAppUi: () => false);
+        vm.NewPresetName = "capture";
+        vm.AddPresetCommand.Execute(null);
+        Assert.Equal(
+            "Select a key from the list, or capture it by pressing a key (click outside Bread for mouse buttons).",
+            vm.CaptureHint);
+
+        vm.ToggleKeyCaptureCommand.Execute(null);
+        Assert.True(vm.IsCapturingKey);
+        Assert.Equal("Press any keyboard key now, or click outside Bread with a mouse button...", vm.CaptureHint);
+        Assert.Equal("Cancel key capture", vm.CaptureButtonText);
+
+        // Releases, movement pseudo keys and unset keys are ignored while capture is active.
+        fixture.Monitor.RaiseInput(keyboard, InputKey.F, false);
+        fixture.Monitor.RaiseInput(keyboard, InputKey.MouseMoveLeft, true);
+        fixture.Monitor.RaiseInput(keyboard, InputKey.None, true);
+        Assert.True(vm.IsCapturingKey);
+        Assert.Equal(InputKey.Space, vm.NewKey);
+
+        fixture.Monitor.RaiseInput(keyboard, InputKey.MediaPlayPause, true);
+        Assert.False(vm.IsCapturingKey);
+        Assert.Equal(InputKey.MediaPlayPause, vm.NewKey);
+        Assert.Equal("Press a key to capture", vm.CaptureButtonText);
+        Assert.Contains("Captured MediaPlayPause", status.Last.Message, StringComparison.Ordinal);
+        Assert.False(status.Last.IsError);
+
+        // Mouse buttons are captured too, and toggling during capture cancels it.
+        vm.ToggleKeyCaptureCommand.Execute(null);
+        vm.ToggleKeyCaptureCommand.Execute(null);
+        Assert.False(vm.IsCapturingKey);
+        Assert.Equal("Key capture cancelled.", status.Last.Message);
+
+        vm.ToggleKeyCaptureCommand.Execute(null);
+        fixture.Monitor.RaiseInput(mouse, InputKey.MouseRightButton, true);
+        Assert.False(vm.IsCapturingKey);
+        Assert.Equal(InputKey.MouseRightButton, vm.NewKey);
+
+        // Switching presets stops an active capture.
+        vm.ToggleKeyCaptureCommand.Execute(null);
+        Assert.True(vm.IsCapturingKey);
+        vm.SelectedPresetItem = vm.PresetItems.Single(entry => entry.IsProtected);
+        Assert.False(vm.IsCapturingKey);
+        Assert.False(vm.ToggleKeyCaptureCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public void CaptureKey_IgnoresMouseInputOverAppUi_SoCancelClickDoesNotReCaptureOrOverwriteKey()
+    {
+        using var fixture = new HostFixture();
+        fixture.Monitor.KeyboardsList.Add(TestDevices.CreateKeyboard(1));
+        fixture.Monitor.MiceList.Add(TestDevices.CreateMouse(11));
+        using var host = fixture.CreateHost();
+        var keyboard = fixture.Monitor.KeyboardsList[0];
+        var mouse = fixture.Monitor.MiceList[0];
+        var status = new StatusRecorder();
+        var pointerOverBread = true;
+        var vm = CreateViewModel(host, status, pointerOverAppUi: () => pointerOverBread);
+        vm.NewPresetName = "capture-ui";
+        vm.AddPresetCommand.Execute(null);
+
+        vm.ToggleKeyCaptureCommand.Execute(null);
+        Assert.True(vm.IsCapturingKey);
+
+        // The physical mouse press that lands on Bread's own buttons, selectors and lists is
+        // UI input, not a binding key: it must neither change NewKey nor end capture.
+        fixture.Monitor.RaiseInput(mouse, InputKey.MouseLeftButton, true);
+        fixture.Monitor.RaiseInput(mouse, InputKey.MouseLeftButton, false);
+        fixture.Monitor.RaiseInput(mouse, InputKey.MouseRightButton, true);
+        fixture.Monitor.RaiseInput(mouse, InputKey.MouseWheelDown, true);
+        Assert.True(vm.IsCapturingKey);
+        Assert.Equal(InputKey.Space, vm.NewKey);
+
+        // The click's button handler then sees capture still armed, so it cancels rather than
+        // starting a fresh capture.
+        vm.ToggleKeyCaptureCommand.Execute(null);
+        Assert.False(vm.IsCapturingKey);
+        Assert.Equal("Key capture cancelled.", status.Last.Message);
+        Assert.Equal(InputKey.Space, vm.NewKey);
+
+        // Keyboard keys still capture while the pointer sits over Bread.
+        vm.ToggleKeyCaptureCommand.Execute(null);
+        fixture.Monitor.RaiseInput(keyboard, InputKey.K, true);
+        Assert.False(vm.IsCapturingKey);
+        Assert.Equal(InputKey.K, vm.NewKey);
+
+        // Once the pointer leaves Bread, a mouse button press is captured as the binding key.
+        vm.ToggleKeyCaptureCommand.Execute(null);
+        pointerOverBread = false;
+        fixture.Monitor.RaiseInput(mouse, InputKey.MouseMiddleButton, true);
+        Assert.False(vm.IsCapturingKey);
+        Assert.Equal(InputKey.MouseMiddleButton, vm.NewKey);
+    }
+
+    [Fact]
+    public void CaptureKey_SwitchingSlot_CancelsEvenWhenBothSlotsShareTheSamePreset()
+    {
+        using var fixture = new HostFixture();
+        using var host = fixture.CreateHost(new BreadHostOptions
+        {
+            PresetsFilePath = fixture.Options.PresetsFilePath,
+            GameProfilesFilePath = fixture.Options.GameProfilesFilePath,
+            MappingProfilesFilePath = fixture.Options.MappingProfilesFilePath,
+            TrajectoriesFilePath = fixture.Options.TrajectoriesFilePath,
+            MacrosFilePath = fixture.Options.MacrosFilePath,
+            GameProfilePollInterval = fixture.Options.GameProfilePollInterval,
+            IntegrationGrantsFilePath = fixture.Options.IntegrationGrantsFilePath,
+            IntegrationPipeName = fixture.Options.IntegrationPipeName,
+            InitialSlotCount = 2,
+            EmulationManagerOptions = fixture.Options.EmulationManagerOptions,
+        });
+        var status = new StatusRecorder();
+        var vm = CreateViewModel(host, status);
+        vm.NewPresetName = "slot-capture";
+        vm.AddPresetCommand.Execute(null);
+        var samePreset = Assert.IsType<PresetItemViewModel>(vm.SelectedPresetItem);
+        var presetModel = samePreset.Model;
+        Assert.True(host.SelectPresetForSlot(1, presetModel));
+        Assert.True(host.SelectPresetForSlot(2, presetModel));
+        vm.RefreshTargetsFromHost();
+        Assert.Equal(2, vm.SlotOptions.Count);
+        Assert.Same(samePreset, vm.SelectedPresetItem);
+
+        // Both slots resolve to the same custom preset item.
+        vm.ToggleKeyCaptureCommand.Execute(null);
+        Assert.True(vm.IsCapturingKey);
+
+        vm.SelectedSlotOption = vm.SlotOptions.Single(option => option.SlotNumber == 2);
+
+        Assert.Equal(2u, host.SelectedSlot);
+        Assert.Same(samePreset, vm.SelectedPresetItem);
+        Assert.False(vm.IsCapturingKey);
+        Assert.Equal(InputKey.Space, vm.NewKey);
+
+        // A slot change made on the host (not through this view-model's picker) also cancels
+        // capture when the view-model reconciles its targets.
+        vm.ToggleKeyCaptureCommand.Execute(null);
+        Assert.True(vm.IsCapturingKey);
+        Assert.True(host.SetSelectedSlot(1));
+        vm.RefreshTargetsFromHost();
+        Assert.Equal(1u, host.SelectedSlot);
+        Assert.Same(samePreset, vm.SelectedPresetItem);
+        Assert.False(vm.IsCapturingKey);
+        Assert.Equal(InputKey.Space, vm.NewKey);
+    }
+
+    [Fact]
+    public void CaptureKey_AssigningMappingProfile_CancelsCapture()
+    {
+        using var fixture = new HostFixture();
+        using var host = fixture.CreateHost();
+        var status = new StatusRecorder();
+        var vm = CreateViewModel(host, status);
+        vm.NewPresetName = "profile-capture";
+        vm.AddPresetCommand.Execute(null);
+
+        host.SaveMappingProfile(new MappingProfile(
+            "alt",
+            "Alternate",
+            AnsiKeyboardLayout.LayoutId,
+            XboxControllerLayout.LayoutId));
+        vm.RefreshTargetOptions();
+        var alt = vm.MappingProfileOptions.Single(option => option.ProfileId == "alt");
+        Assert.NotEqual("alt", host.GetMappingProfileForSlot(host.SelectedSlot).ProfileId);
+
+        vm.ToggleKeyCaptureCommand.Execute(null);
+        Assert.True(vm.IsCapturingKey);
+
+        vm.SelectedMappingProfileOption = alt;
+
+        Assert.False(vm.IsCapturingKey);
+        Assert.Equal("alt", host.GetMappingProfileForSlot(host.SelectedSlot).ProfileId);
+        Assert.Equal(InputKey.Space, vm.NewKey);
+    }
+
+    [Fact]
+    public void CancelKeyCapture_PublicMethod_DisarmsWithoutChangingKey_AndIsIdempotent()
+    {
+        using var fixture = new HostFixture();
+        fixture.Monitor.KeyboardsList.Add(TestDevices.CreateKeyboard(1));
+        using var host = fixture.CreateHost();
+        var keyboard = fixture.Monitor.KeyboardsList[0];
+        var status = new StatusRecorder();
+        var vm = CreateViewModel(host, status, pointerOverAppUi: () => false);
+        vm.NewPresetName = "cancel";
+        vm.AddPresetCommand.Execute(null);
+        vm.ToggleKeyCaptureCommand.Execute(null);
+        Assert.True(vm.IsCapturingKey);
+
+        vm.CancelKeyCapture();
+
+        Assert.False(vm.IsCapturingKey);
+        Assert.Equal("Key capture cancelled.", status.Last.Message);
+        Assert.Equal(InputKey.Space, vm.NewKey);
+
+        // A later key press no longer changes the key, and cancelling again is a no-op.
+        fixture.Monitor.RaiseInput(keyboard, InputKey.K, true);
+        Assert.Equal(InputKey.Space, vm.NewKey);
+        var statusCount = status.Entries.Count;
+        vm.CancelKeyCapture();
+        Assert.Equal(statusCount, status.Entries.Count);
+    }
+
+    [Fact]
+    public void Dispose_DetachesFromInputAndCircularEvents_ClearsCapture_AndIsIdempotent()
+    {
+        using var fixture = new HostFixture();
+        fixture.Monitor.KeyboardsList.Add(TestDevices.CreateKeyboard(1));
+        using var host = fixture.CreateHost();
+        var keyboard = fixture.Monitor.KeyboardsList[0];
+        var status = new StatusRecorder();
+        var vm = CreateViewModel(host, status, pointerOverAppUi: () => false);
+        vm.NewPresetName = "dispose";
+        vm.AddPresetCommand.Execute(null);
+
+        vm.ToggleKeyCaptureCommand.Execute(null);
+        Assert.True(vm.IsCapturingKey);
+
+        vm.Dispose();
+        vm.Dispose();
+
+        Assert.False(vm.IsCapturingKey);
+        fixture.Monitor.RaiseInput(keyboard, InputKey.K, true);
+        Assert.Equal(InputKey.Space, vm.NewKey);
+        Assert.DoesNotContain(status.Entries, entry => entry.Message.StartsWith("Captured", StringComparison.Ordinal));
+
+        // A disposed view-model refuses to re-arm capture again.
+        vm.ToggleKeyCaptureCommand.Execute(null);
+        Assert.False(vm.IsCapturingKey);
+        fixture.Monitor.RaiseInput(keyboard, InputKey.K, true);
+        Assert.Equal(InputKey.Space, vm.NewKey);
     }
 
     [Fact]

@@ -10,7 +10,7 @@
              TextElement.Foreground="{DynamicResource TextFillColorPrimaryBrush}"
              mc:Ignorable="d">
     <UserControl.Resources>
-        <Style x:Key="TrajectoryNumberBox" TargetType="TextBox">
+        <Style x:Key="TrajectoryNumberBox" TargetType="TextBox" BasedOn="{StaticResource DefaultTextBoxStyle}">
             <Setter Property="Width" Value="78" />
             <Setter Property="Margin" Value="0,2,10,0" />
             <Setter Property="HorizontalAlignment" Value="Left" />

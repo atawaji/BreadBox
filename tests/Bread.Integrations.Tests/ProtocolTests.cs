@@ -856,6 +856,27 @@ public sealed class ProtocolTests
         Assert.False(IntegrationProtocol.IsValidClientVersion("1.0\n"));
     }
 
+    [Theory]
+    // Unicode format characters (bidi overrides/isolates, zero-width, joiners) and line/
+    // paragraph separators are rejected because they can disguise or split the displayed name.
+    [InlineData("Aim\u202E Assist", false)]
+    [InlineData("Aim\u202A Assist", false)]
+    [InlineData("Aim\u2066 Assist", false)]
+    [InlineData("Aim\u200B Assist", false)]
+    [InlineData("Aim\u200D Assist", false)]
+    [InlineData("Aim\uFEFF Assist", false)]
+    [InlineData("Aim\u2028Assist", false)]
+    [InlineData("Aim\u2029Assist", false)]
+    // Ordinary ASCII, accented text, CJK and emoji remain valid display names.
+    [InlineData("Aim Assist", true)]
+    [InlineData("Aim Assist 2.0 (beta)", true)]
+    [InlineData("\u00DCn\u00EFcode Client \u65E5\u672C", true)]
+    [InlineData("Aim Assist \U0001F3AF", true)]
+    public void ClientName_RejectsFormatCharactersAndSeparators_AllowsVisibleText(string name, bool expected)
+    {
+        Assert.Equal(expected, IntegrationProtocol.IsValidClientName(name));
+    }
+
     [Fact]
     public void ProtocolConstants_HaveDocumentedValues()
     {
@@ -924,6 +945,7 @@ public sealed class ProtocolTests
         Assert.Equal("invalid-capability", ErrorCodes.InvalidCapability);
         Assert.Equal("invalid-state", ErrorCodes.InvalidState);
         Assert.Equal("hello-required", ErrorCodes.HelloRequired);
+        Assert.Equal("identity-unavailable", ErrorCodes.IdentityUnavailable);
         Assert.Equal("capability-required", ErrorCodes.CapabilityRequired);
         Assert.Equal("bridge-disabled", ErrorCodes.BridgeDisabled);
         Assert.Equal("rate-limited", ErrorCodes.RateLimited);
@@ -932,7 +954,7 @@ public sealed class ProtocolTests
         Assert.Equal("approval-timeout", ErrorCodes.ApprovalTimeout);
         Assert.Equal("too-many-connections", ErrorCodes.TooManyConnections);
         Assert.Equal("internal-error", ErrorCodes.InternalError);
-        Assert.Equal(16, ErrorCodes.All.Count);
+        Assert.Equal(17, ErrorCodes.All.Count);
 
         Assert.Equal("denied", ApprovalReasons.Denied);
         Assert.Equal("revoked", ApprovalReasons.Revoked);

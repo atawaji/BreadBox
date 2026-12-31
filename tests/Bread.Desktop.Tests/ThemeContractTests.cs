@@ -70,7 +70,7 @@ public sealed class ThemeContractTests
     [InlineData("CardMargin", "0,0,0,16")]
     [InlineData("ActionRowMargin", "0,20,0,0")]
     [InlineData("ControlMinHeight", "36")]
-    [InlineData("PageContentMaxWidth", "1040")]
+    [InlineData("PageContentMaxWidth", "1680")]
     public void SpacingTokens_HoldLockedValues(string key, string expected)
     {
         Assert.Equal(expected, TokenValue(key));
@@ -140,6 +140,18 @@ public sealed class ThemeContractTests
         AssertStyleTarget(danger, "ui:Button");
         Assert.Equal("{StaticResource PageActionButton}", (string?)danger.Attribute("BasedOn"));
         Assert.Equal("Danger", SetterValue(danger, "Appearance"));
+    }
+
+    [Fact]
+    public void ImplicitUiButtonStyle_KeepsUnstyledButtonsOnTheSameRhythm()
+    {
+        var style = Theme.Value.Root!.Elements(Wpf + "Style")
+            .Single(element => element.Attribute("TargetType")?.Value == "{x:Type ui:Button}"
+                && element.Attribute(Xaml + "Key") is null);
+
+        Assert.Equal("{StaticResource DefaultUiButtonStyle}", (string?)style.Attribute("BasedOn"));
+        Assert.Equal("{StaticResource ControlMinHeight}", SetterValue(style, "MinHeight"));
+        Assert.Equal("16,0", SetterValue(style, "Padding"));
     }
 
     [Theory]

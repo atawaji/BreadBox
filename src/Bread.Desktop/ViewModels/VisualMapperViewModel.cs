@@ -3154,7 +3154,39 @@ public sealed class VisualMapperViewModel : ObservableObject, IControllerVisualS
                     CompleteDetectFromInput(physicalId, new TargetAction(TargetActionType.KeyboardKey, (uint)e.Key));
                 }
             }
+            else if (_isDetecting && e.IsDown && IsMappableSourceKey(e.Key))
+            {
+                // Keys that are not drawn on the selected visual layout (media keys,
+                // navigation keys, numpad operators, OEM keys...) must still be detectable.
+                // Use the same identity the host stores for keyboard input: the native
+                // InputKey code with a Key.<InputKey> semantic id.
+                var physicalId = new PhysicalInputId("keyboard", InputKind.Key, (int)e.Key, $"Key.{e.Key}");
+                CompleteDetectFromInput(physicalId, new TargetAction(TargetActionType.KeyboardKey, (uint)e.Key));
+            }
         });
+    }
+
+    /// <summary>
+    /// Keys that can be detected as mapping sources even when they are not drawn on the layout:
+    /// excludes the None/Unknown sentinels, undefined enum values and mouse-move pseudo keys.
+    /// Matches the filter used by the Presets page key capture.
+    /// </summary>
+    private static bool IsMappableSourceKey(InputKey key) =>
+        key != InputKey.None
+        && key != InputKey.Unknown
+        && Enum.IsDefined(key)
+        && !KeysHelper.IsMouseMoveKey(key);
+
+    private static bool TryGetMappableKey(int nativeCode, out InputKey key)
+    {
+        if (nativeCode < 0 || nativeCode > ushort.MaxValue)
+        {
+            key = InputKey.None;
+            return false;
+        }
+
+        key = (InputKey)(ushort)nativeCode;
+        return IsMappableSourceKey(key);
     }
 
     private void OnInputStateChanged(object? sender, InputSnapshot snapshot)
@@ -3209,12 +3241,18 @@ public sealed class VisualMapperViewModel : ObservableObject, IControllerVisualS
             // Handle detect mode
             if (_isDetecting)
             {
-                // Check for any newly pressed input
+                // Check for any newly pressed input. Snapshot state recorded by the host still
+                // contains sentinel/undefined keys and mouse-move pseudo keys, so apply the same
+                // filter as the raw InputActivity path before accepting a source key.
                 foreach (var (id, value) in snapshot.KeyboardState)
                 {
-                    if (value.IsPressed)
+                    if (value.IsPressed
+                        && id.InputKind == InputKind.Key
+                        && TryGetMappableKey(id.NativeCode, out var detectedKey))
                     {
-                        CompleteDetectFromInput(id, new TargetAction(TargetActionType.KeyboardKey, (uint)value.InputId.NativeCode));
+                        CompleteDetectFromInput(
+                            id,
+                            new TargetAction(TargetActionType.KeyboardKey, (uint)detectedKey));
                         return;
                     }
                 }

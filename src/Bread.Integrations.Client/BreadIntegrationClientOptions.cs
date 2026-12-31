@@ -15,7 +15,11 @@ public sealed class BreadIntegrationClientOptions
     /// </summary>
     public required string ClientId { get; set; }
 
-    /// <summary>Display name shown in the approval prompt. Defaults to <see cref="ClientId"/>.</summary>
+    /// <summary>
+    /// Display name shown in the approval prompt. Defaults to <see cref="ClientId"/>. 1-80
+    /// characters, not blank, with no control, Unicode format (bidi/zero-width) or line/paragraph
+    /// separator characters.
+    /// </summary>
     public string? ClientName { get; set; }
 
     /// <summary>Optional version string (1-32 characters).</summary>
@@ -38,6 +42,38 @@ public sealed class BreadIntegrationClientOptions
 
     /// <summary>Time allowed for a request/reply round trip (<c>state.get</c>, <c>ping</c>). Default 10 seconds.</summary>
     public TimeSpan RequestTimeout { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// Interval between automatic keepalive <c>ping</c> frames while the connection is
+    /// <see cref="IntegrationClientState.Approved"/>. When the host does not answer a keepalive
+    /// ping with <c>pong</c> within <see cref="RequestTimeout"/>, the connection is treated as
+    /// lost: the state leaves <c>Approved</c>, pending requests fail and, when
+    /// <see cref="AutoReconnect"/> is enabled, the client reconnects. Zero disables the keepalive
+    /// loop. Default 15 seconds.
+    /// </summary>
+    public TimeSpan KeepAliveInterval { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// When true the client automatically reconnects after an unexpected transport failure (host
+    /// close, I/O error, connect timeout or keepalive timeout) using exponential backoff. Terminal
+    /// outcomes (denial, revocation, permanent host errors) are not retried. Default false: the
+    /// client stays in <c>Disconnected</c>/<c>Failed</c> and the caller decides whether to call
+    /// <see cref="BreadIntegrationClient.ConnectAsync"/> again.
+    /// </summary>
+    public bool AutoReconnect { get; set; }
+
+    /// <summary>Delay before the first automatic reconnect attempt. Default 1 second. Must be positive.</summary>
+    public TimeSpan ReconnectInitialDelay { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>Upper bound for the exponential reconnect backoff. Default 30 seconds; must be at least <see cref="ReconnectInitialDelay"/>.</summary>
+    public TimeSpan ReconnectMaxDelay { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Maximum number of automatic reconnect attempts after one connection loss. Zero (the
+    /// default) keeps retrying until the connection is re-established, a permanent failure is
+    /// reported, or the client is disposed.
+    /// </summary>
+    public int ReconnectMaxAttempts { get; set; }
 
     /// <summary>
     /// Test hook: when set, the client opens its transport with this factory instead of a
@@ -64,7 +100,7 @@ public sealed class BreadIntegrationClientOptions
         if (!IntegrationProtocol.IsValidClientName(EffectiveClientName))
         {
             throw new ArgumentException(
-                "ClientName must be 1-80 characters, not blank and contain no control characters.",
+                "ClientName must be 1-80 characters, not blank and contain no control, format or separator characters.",
                 nameof(ClientName));
         }
 
@@ -115,6 +151,32 @@ public sealed class BreadIntegrationClientOptions
         if (RequestTimeout <= TimeSpan.Zero)
         {
             throw new ArgumentOutOfRangeException(nameof(RequestTimeout), "RequestTimeout must be positive.");
+        }
+
+        if (KeepAliveInterval < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(KeepAliveInterval),
+                "KeepAliveInterval must be zero (disabled) or positive.");
+        }
+
+        if (ReconnectInitialDelay <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(ReconnectInitialDelay), "ReconnectInitialDelay must be positive.");
+        }
+
+        if (ReconnectMaxDelay < ReconnectInitialDelay)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(ReconnectMaxDelay),
+                "ReconnectMaxDelay must be at least ReconnectInitialDelay.");
+        }
+
+        if (ReconnectMaxAttempts < 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(ReconnectMaxAttempts),
+                "ReconnectMaxAttempts must be zero (unlimited) or positive.");
         }
     }
 }

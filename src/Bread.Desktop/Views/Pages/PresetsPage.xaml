@@ -412,10 +412,11 @@
                                                                    ToolTip="{Binding Description}" />
                                                         <ui:Button Grid.Column="1"
                                                                    Content="Remove"
-                                                                   Command="{Binding DataContext.Presets.RemoveButtonBindingCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
-                                                                   CommandParameter="{Binding}"
+                                                                   Command="{Binding RemoveCommand}"
+                                                                   Visibility="{Binding CanRemove, Converter={StaticResource BoolToVisibility}}"
                                                                    Style="{StaticResource PageActionButton}"
-                                                                   Margin="8,0,0,0" />
+                                                                   Margin="8,0,0,0"
+                                                                   ToolTip="Remove this button binding from the selected custom preset." />
                                                     </Grid>
                                                 </DataTemplate>
                                             </ListBox.ItemTemplate>
@@ -456,6 +457,17 @@
                                                 </ComboBox.ItemTemplate>
                                             </ComboBox>
                                         </Grid>
+                                        <ui:Button Content="{Binding Presets.CaptureButtonText}"
+                                                   Command="{Binding Presets.ToggleKeyCaptureCommand}"
+                                                   Icon="{ui:SymbolIcon Keyboard24}"
+                                                   Style="{StaticResource PageActionButton}"
+                                                   HorizontalAlignment="Stretch"
+                                                   Margin="0,12,0,0"
+                                                   ToolTip="Listen for the next physical keyboard key, or a mouse button clicked outside Bread, and use it as the binding key." />
+                                        <ui:TextBlock Margin="0,6,0,0"
+                                                      Style="{StaticResource CaptionText}"
+                                                      TextWrapping="Wrap"
+                                                      Text="{Binding Presets.CaptureHint}" />
                                         <ui:Button Content="Add binding"
                                                    Command="{Binding Presets.AddButtonBindingCommand}"
                                                    Icon="{ui:SymbolIcon Add24}"
@@ -466,13 +478,13 @@
                                     </StackPanel>
                                 </StackPanel>
 
-                                <!-- Read-only other mappings -->
+                                <!-- Other mappings stored in the preset file -->
                                 <StackPanel Grid.Column="2">
                                     <StackPanel Margin="0,0,0,8">
                                         <ui:TextBlock FontWeight="SemiBold" Text="Other mappings" />
                                         <ui:TextBlock Margin="0,4,0,0"
                                                       Style="{StaticResource CaptionText}"
-                                                      Text="Triggers, axes, D-pad, custom functions, chords, toggles and macros (read-only)." />
+                                                      Text="Triggers, axes, D-pad, custom functions, chords, toggles and macros stored in the preset file. Custom presets can remove individual entries; built-in presets are read-only." />
                                     </StackPanel>
 
                                     <Grid>
@@ -482,13 +494,14 @@
                                             <ItemsControl ItemsSource="{Binding Presets.OtherBindings}">
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate>
-                                                        <Border Padding="0,10"
+                                                        <Border Padding="0,8"
                                                                 BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
                                                                 BorderThickness="0,1,0,0">
                                                             <Grid>
                                                                 <Grid.ColumnDefinitions>
                                                                     <ColumnDefinition Width="Auto" />
                                                                     <ColumnDefinition Width="*" />
+                                                                    <ColumnDefinition Width="Auto" />
                                                                 </Grid.ColumnDefinitions>
                                                                 <Border Padding="6,1"
                                                                         CornerRadius="4"
@@ -504,6 +517,14 @@
                                                                               FontSize="12"
                                                                               TextWrapping="Wrap"
                                                                               Text="{Binding Description}" />
+                                                                <ui:Button Grid.Column="2"
+                                                                           Content="Remove"
+                                                                           Command="{Binding RemoveCommand}"
+                                                                           Visibility="{Binding CanRemove, Converter={StaticResource BoolToVisibility}}"
+                                                                           Style="{StaticResource PageActionButton}"
+                                                                           VerticalAlignment="Center"
+                                                                           Margin="8,0,0,0"
+                                                                           ToolTip="Remove this mapping from the selected custom preset." />
                                                             </Grid>
                                                         </Border>
                                                     </DataTemplate>

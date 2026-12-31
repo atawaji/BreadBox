@@ -1,4 +1,6 @@
+using System.Windows;
 using System.Windows.Controls;
+using Bread.Desktop.ViewModels;
 
 namespace Bread.Desktop.Views.Pages;
 
@@ -10,5 +12,18 @@ public partial class PresetsPage : UserControl
     public PresetsPage()
     {
         InitializeComponent();
+        Unloaded += OnUnloaded;
+    }
+
+    /// <summary>
+    /// Leaving the page disarms a pending key capture so the next physical key press elsewhere in
+    /// Windows does not silently change the binding editor's key.
+    /// </summary>
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainViewModel viewModel)
+        {
+            viewModel.Presets.CancelKeyCapture();
+        }
     }
 }

@@ -219,7 +219,7 @@ public sealed class IntegrationGrantStoreTests
     }
 
     [Fact]
-    public void TryUpsert_SaveFailure_ReturnsFalseKeepsMemoryMutation()
+    public void TryUpsert_SaveFailure_RollsBackMemoryMutation()
     {
         using var temp = new TempDirectory();
         // Point the store at an existing directory so the final move fails with IOException.
@@ -230,7 +230,144 @@ public sealed class IntegrationGrantStoreTests
         Assert.False(saved);
         Assert.NotNull(error);
         Assert.NotNull(store.LastSaveError);
-        Assert.Single(store.Grants);
+        Assert.Empty(store.Grants);
+    }
+
+    [Fact]
+    public void TryUpsert_SaveFailureOnExistingGrant_RestoresPreviousEntry()
+    {
+        using var temp = new TempDirectory();
+        var path = temp.File(IntegrationGrantStore.FileName);
+        var store = new IntegrationGrantStore(path);
+        Assert.True(store.TryUpsert(Entry("client-one", "One", Capabilities.StateRead), out _));
+
+        bool saved;
+        string? error;
+        // Holding the grants file open without delete sharing makes the atomic replace fail.
+        using (var hold = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            saved = store.TryUpsert(Entry("client-one", "Changed", Capabilities.PadFull), out error);
+        }
+
+        Assert.False(saved);
+        Assert.NotNull(error);
+        Assert.NotNull(store.LastSaveError);
+        var kept = Assert.Single(store.Grants);
+        Assert.Equal("One", kept.ClientName);
+        Assert.Equal(new[] { Capabilities.StateRead }, kept.Capabilities);
+        Assert.Null(kept.ClientIdentity);
+    }
+
+    [Fact]
+    public void TryUpsert_Identity_RoundTripsFlatSchemaOneFields()
+    {
+        using var temp = new TempDirectory();
+        var path = temp.File(IntegrationGrantStore.FileName);
+        var store = new IntegrationGrantStore(path);
+        var identity = IntegrationClientIdentity.TryCreate(
+            @"C:\Program Files\Aim Assist\aim-assist.exe",
+            new string('B', IntegrationClientIdentity.Sha256HexLength),
+            81920)!;
+
+        Assert.True(
+            store.TryUpsert(
+                new IntegrationGrantEntry(
+                    "aim-assist",
+                    "Aim Assist",
+                    new[] { Capabilities.PadAnalogRight },
+                    new DateTimeOffset(2025, 5, 1, 12, 0, 0, TimeSpan.Zero),
+                    new DateTimeOffset(2025, 5, 1, 12, 0, 0, TimeSpan.Zero),
+                    identity),
+                out var error),
+            error);
+
+        var json = File.ReadAllText(path);
+        Assert.Contains("\"schemaVersion\": 1", json, StringComparison.Ordinal);
+        Assert.Contains("\"executablePath\": \"C:\\\\Program Files\\\\Aim Assist\\\\aim-assist.exe\"", json, StringComparison.Ordinal);
+        Assert.Contains("\"executableSha256\": \"" + new string('b', 64) + "\"", json, StringComparison.Ordinal);
+        Assert.Contains("\"executableSizeBytes\": 81920", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("clientIdentity", json, StringComparison.OrdinalIgnoreCase);
+
+        var reloaded = new IntegrationGrantStore(path);
+        var grant = Assert.Single(reloaded.Load());
+        Assert.NotNull(grant.ClientIdentity);
+        Assert.Equal(@"C:\Program Files\Aim Assist\aim-assist.exe", grant.ClientIdentity!.ExecutablePath);
+        Assert.Equal(new string('b', 64), grant.ClientIdentity.ExecutableSha256);
+        Assert.Equal(81920, grant.ClientIdentity.ExecutableSizeBytes);
+        Assert.True(identity.Matches(grant.ClientIdentity));
+    }
+
+    [Fact]
+    public void Load_LegacyGrantWithoutIdentityFields_LoadsWithNullIdentity()
+    {
+        using var temp = new TempDirectory();
+        var path = temp.File(IntegrationGrantStore.FileName);
+        File.WriteAllText(
+            path,
+            "{\"schemaVersion\": 1, \"grants\": [{\"clientId\": \"legacy-client\", \"clientName\": \"Legacy\", "
+            + "\"capabilities\": [\"pad.full\"], \"approvedAtUtc\": \"2025-01-01T00:00:00+00:00\", "
+            + "\"lastSeenUtc\": \"2025-01-02T00:00:00+00:00\"}]}");
+
+        var store = new IntegrationGrantStore(path);
+        var grant = Assert.Single(store.Load());
+
+        Assert.Equal("legacy-client", grant.ClientId);
+        Assert.Equal(new[] { Capabilities.PadFull }, grant.Capabilities);
+        Assert.Null(grant.ClientIdentity);
+    }
+
+    [Theory]
+    [InlineData("\"executablePath\": \"C:\\\\apps\\\\client.exe\"")]
+    [InlineData("\"executableSha256\": \"" + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" + "\"")]
+    [InlineData("\"executablePath\": \"C:\\\\apps\\\\client.exe\", \"executableSha256\": \"not-hex\", \"executableSizeBytes\": 10")]
+    [InlineData("\"executablePath\": \"C:\\\\apps\\\\client.exe\", \"executableSha256\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"executableSizeBytes\": -5")]
+    [InlineData("\"executablePath\": \"C:\\\\apps\\\\client.exe\", \"executableSha256\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"executableSizeBytes\": 0")]
+    public void Load_PartialOrInvalidIdentityFields_LoadsGrantWithNullIdentity(string identityFields)
+    {
+        using var temp = new TempDirectory();
+        var path = temp.File(IntegrationGrantStore.FileName);
+        File.WriteAllText(
+            path,
+            "{\"schemaVersion\": 1, \"grants\": [{\"clientId\": \"partial-client\", \"clientName\": \"Partial\", "
+            + "\"capabilities\": [\"pad.full\"], \"approvedAtUtc\": \"2025-01-01T00:00:00+00:00\", "
+            + "\"lastSeenUtc\": \"2025-01-02T00:00:00+00:00\", " + identityFields + "}]}");
+
+        var store = new IntegrationGrantStore(path);
+        var grant = Assert.Single(store.Load());
+
+        Assert.Equal("partial-client", grant.ClientId);
+        Assert.Null(grant.ClientIdentity);
+        Assert.Null(store.LastLoadError);
+    }
+
+    [Fact]
+    public void TrySave_BeforeLoad_ReturnsFalseWithoutWriting()
+    {
+        using var temp = new TempDirectory();
+        var path = temp.File(IntegrationGrantStore.FileName);
+        var store = new IntegrationGrantStore(path);
+
+        Assert.False(store.TrySave(out var error));
+        Assert.NotNull(error);
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
+    public void TrySave_PersistsTouchedLastSeen()
+    {
+        using var temp = new TempDirectory();
+        var path = temp.File(IntegrationGrantStore.FileName);
+        var store = new IntegrationGrantStore(path);
+        store.Load();
+        Assert.True(store.TryUpsert(Entry("client-one", "One", Capabilities.StateRead), out _));
+        var later = new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        Assert.True(store.TouchLastSeen("client-one", later));
+
+        Assert.True(store.TrySave(out var error), error ?? store.LastSaveError);
+        Assert.Null(error);
+
+        var reloaded = new IntegrationGrantStore(path);
+        Assert.Equal(later, Assert.Single(reloaded.Load()).LastSeenUtc);
     }
 
     [Fact]

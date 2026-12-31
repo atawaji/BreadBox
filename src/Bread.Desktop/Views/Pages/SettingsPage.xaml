@@ -10,7 +10,7 @@
              TextElement.Foreground="{DynamicResource TextFillColorPrimaryBrush}"
              mc:Ignorable="d">
     <UserControl.Resources>
-        <Style x:Key="SettingsNumberBox" TargetType="TextBox">
+        <Style x:Key="SettingsNumberBox" TargetType="TextBox" BasedOn="{StaticResource DefaultTextBoxStyle}">
             <Setter Property="Width" Value="110" />
             <Setter Property="HorizontalAlignment" Value="Left" />
             <Setter Property="VerticalAlignment" Value="Center" />
@@ -84,7 +84,7 @@
                     </StackPanel>
                     <ui:TextBlock Margin="0,8,0,16"
                                   Style="{StaticResource CaptionText}"
-                                  Text="Window and tray behavior applies immediately. Theme applies when saved. Start minimized applies at the next launch." />
+                                  Text="Window and tray behavior applies immediately. Theme previews immediately and applies when saved. Start minimized applies at the next launch." />
                     <CheckBox Content="Start with Windows (current user)"
                               IsChecked="{Binding Settings.StartWithWindows, Mode=TwoWay}"
                               ToolTip="Adds or removes Bread in the current user's Run registry key when settings are saved." />

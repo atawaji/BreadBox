@@ -8,10 +8,15 @@ public sealed class IntegrationBridgeServiceTests
 {
     private const string PipeName = "Bread.Integrations.v1.0123456789abcdef";
 
-    private static IntegrationGrantEntry GrantEntry(string clientId, string clientName, params string[] capabilities)
+    private static IntegrationGrantEntry GrantEntry(
+        string clientId,
+        string clientName,
+        string[] capabilities,
+        IntegrationClientIdentity? identity,
+        DateTimeOffset? at = null)
     {
-        var at = new DateTimeOffset(2025, 5, 1, 12, 0, 0, TimeSpan.Zero);
-        return new IntegrationGrantEntry(clientId, clientName, capabilities, at, at);
+        var timestamp = at ?? new DateTimeOffset(2025, 5, 1, 12, 0, 0, TimeSpan.Zero);
+        return new IntegrationGrantEntry(clientId, clientName, capabilities, timestamp, timestamp, identity);
     }
 
     private sealed class Harness : IAsyncDisposable
@@ -26,7 +31,9 @@ public sealed class IntegrationBridgeServiceTests
             string targetProcess = "",
             int sweepMs = 100,
             int pollMs = 500,
-            int helloTimeoutMs = 5000)
+            int helloTimeoutMs = 5000,
+            int denyCooldownMs = 30000,
+            int lastSeenPersistIntervalMs = 30000)
         {
             Temp = new TempDirectory();
             Options = new IntegrationBridgeOptions
@@ -43,6 +50,8 @@ public sealed class IntegrationBridgeServiceTests
                 TargetProcessPollInterval = TimeSpan.FromMilliseconds(pollMs),
                 LeaseSweepInterval = TimeSpan.FromMilliseconds(sweepMs),
                 HelloTimeout = TimeSpan.FromMilliseconds(helloTimeoutMs),
+                DenyCooldown = TimeSpan.FromMilliseconds(denyCooldownMs),
+                LastSeenPersistInterval = TimeSpan.FromMilliseconds(lastSeenPersistIntervalMs),
             };
             Service = new IntegrationBridgeService(Options, Host, Transport, Processes, Time);
             Service.Changed += (_, _) =>
@@ -74,9 +83,35 @@ public sealed class IntegrationBridgeServiceTests
 
         public void SeedGrant(string clientId, params string[] capabilities)
         {
+            SeedGrantWithIdentity(clientId, FakeExternalInputConnection.DefaultIdentity, capabilities);
+        }
+
+        /// <summary>Seeds a legacy grant without executable identity (never auto-approves).</summary>
+        public void SeedLegacyGrant(string clientId, params string[] capabilities)
+        {
+            SeedGrantWithIdentity(clientId, null, capabilities);
+        }
+
+        public void SeedGrantWithIdentity(
+            string clientId,
+            IntegrationClientIdentity? identity,
+            params string[] capabilities) =>
+            SeedGrantWithIdentityAt(clientId, identity, null, capabilities);
+
+        public void SeedGrantAt(string clientId, DateTimeOffset at, params string[] capabilities) =>
+            SeedGrantWithIdentityAt(clientId, FakeExternalInputConnection.DefaultIdentity, at, capabilities);
+
+        private void SeedGrantWithIdentityAt(
+            string clientId,
+            IntegrationClientIdentity? identity,
+            DateTimeOffset? at,
+            string[] capabilities)
+        {
             var store = new IntegrationGrantStore(Options.GrantsFilePath);
             store.Load();
-            Assert.True(store.TryUpsert(GrantEntry(clientId, "Seeded Client", capabilities), out var error), error);
+            Assert.True(
+                store.TryUpsert(GrantEntry(clientId, "Seeded Client", capabilities, identity, at), out var error),
+                error);
         }
 
         public string ReadGrantsFile() => File.ReadAllText(Options.GrantsFilePath);
@@ -301,6 +336,47 @@ public sealed class IntegrationBridgeServiceTests
         Assert.Equal(1, status.GrantCount);
         Assert.Equal(0, status.PendingCount);
         Assert.True(harness.Changes > 0);
+    }
+
+    [Fact]
+    public async Task Hello_PadFullGrant_DoesNotAutoApprovePadAnalogRightRequest()
+    {
+        await using var harness = new Harness();
+        harness.SeedGrant("aim-assist", Capabilities.PadFull);
+        await EnableAsync(harness);
+        var connection = harness.Transport.Connect();
+
+        connection.Enqueue(IntegrationWireMessage.Hello(
+            "aim-assist",
+            "Aim Assist",
+            "1.0",
+            new[] { Capabilities.PadAnalogRight }));
+        var pending = await connection.WaitForOutboundAsync(message => message.Type == MessageTypes.ApprovalPending);
+
+        Assert.Equal(new[] { Capabilities.PadAnalogRight }, pending.RequestedCapabilities);
+        Assert.Equal(new[] { Capabilities.PadFull }, pending.AlreadyGranted);
+        Assert.DoesNotContain(
+            connection.DecodedOutbound(),
+            message => message.Type == MessageTypes.HelloOk);
+
+        var request = Assert.Single(harness.Service.GetPendingRequests());
+        Assert.Equal(new[] { Capabilities.PadAnalogRight }, request.RequestedCapabilities);
+        Assert.Equal(new[] { Capabilities.PadFull }, request.AlreadyGranted);
+
+        Assert.True(await harness.Service.ApproveAsync(pending.RequestId!));
+        var result = await connection.WaitForOutboundAsync(message => message.Type == MessageTypes.ApprovalResult);
+        Assert.True(result.Approved);
+        Assert.Equal(
+            new[] { Capabilities.PadAnalogRight, Capabilities.PadFull },
+            result.GrantedCapabilities);
+        var helloOk = await connection.WaitForOutboundAsync(message => message.Type == MessageTypes.HelloOk);
+        Assert.Equal(
+            new[] { Capabilities.PadAnalogRight, Capabilities.PadFull },
+            helloOk.Capabilities);
+        var grant = Assert.Single(harness.Service.GetGrants());
+        Assert.Equal(
+            new[] { Capabilities.PadAnalogRight, Capabilities.PadFull },
+            grant.Capabilities);
     }
 
     [Fact]
@@ -567,6 +643,8 @@ public sealed class IntegrationBridgeServiceTests
     [Theory]
     [InlineData("Bad-Id", "Valid Name", "1.0", new[] { "pad.full" }, 1, ErrorCodes.InvalidClientId)]
     [InlineData("good-id", "", "1.0", new[] { "pad.full" }, 1, ErrorCodes.InvalidMessage)]
+    [InlineData("good-id", "Aim\u202E Assist", "1.0", new[] { "pad.full" }, 1, ErrorCodes.InvalidMessage)]
+    [InlineData("good-id", "Aim\u200B Assist", "1.0", new[] { "pad.full" }, 1, ErrorCodes.InvalidMessage)]
     [InlineData("good-id", "Valid Name", "1234567890123456789012345678901234567890", new[] { "pad.full" }, 1, ErrorCodes.InvalidMessage)]
     [InlineData("good-id", "Valid Name", "1.0", new[] { "pad.full", "unknown.cap" }, 1, ErrorCodes.InvalidCapability)]
     [InlineData("good-id", "Valid Name", "1.0", new string[0], 1, ErrorCodes.InvalidCapability)]
@@ -2766,5 +2844,478 @@ public sealed class IntegrationBridgeServiceTests
         await WaitUntilAsync(() => harness.Changes == changesBefore + 1);
         Assert.Equal(changesBefore + 1, harness.Changes);
         Assert.False(harness.Service.IsEnabled);
+    }
+
+    // ---- identity binding ----------------------------------------------------------------
+
+    [Fact]
+    public async Task Hello_IdentityUnavailable_SendsErrorAndCloses()
+    {
+        await using var harness = new Harness();
+        harness.SeedLegacyGrant("ghost-client", Capabilities.PadFull);
+        await EnableAsync(harness);
+        var connection = harness.Transport.Connect(null);
+
+        connection.Enqueue(IntegrationWireMessage.Hello("ghost-client", "Ghost", "1.0", new[] { Capabilities.PadFull }));
+
+        var error = await connection.WaitForOutboundAsync(message => message.Type == MessageTypes.Error);
+        Assert.Equal(ErrorCodes.IdentityUnavailable, error.Code);
+        Assert.Equal(MessageTypes.Hello, error.RequestType);
+        Assert.DoesNotContain(connection.DecodedOutbound(), message => message.Type == MessageTypes.HelloOk);
+        await connection.WaitForDisposedAsync();
+        await connection.WaitForHandlerAsync();
+        Assert.Empty(harness.Service.GetPendingRequests());
+        Assert.Empty(harness.Service.GetConnections());
+        Assert.Equal(0, harness.Service.GetStatus().ConnectedClients);
+    }
+
+    [Fact]
+    public async Task Hello_LegacyGrantWithoutIdentity_RequiresReapprovalAndRebindsGrantToRequestedCapabilities()
+    {
+        await using var harness = new Harness();
+        harness.SeedLegacyGrant("legacy-client", Capabilities.PadFull, Capabilities.StateRead);
+        await EnableAsync(harness);
+        var identity = IntegrationClientIdentity.TryCreate(
+            @"C:\Tools\legacy-client.exe",
+            new string('c', IntegrationClientIdentity.Sha256HexLength),
+            4096)!;
+        var connection = harness.Transport.Connect(identity);
+
+        connection.Enqueue(IntegrationWireMessage.Hello(
+            "legacy-client",
+            "Legacy",
+            "1.0",
+            new[] { Capabilities.PadFull }));
+
+        var pending = await connection.WaitForOutboundAsync(message => message.Type == MessageTypes.ApprovalPending);
+        Assert.Equal(new[] { Capabilities.PadFull }, pending.RequestedCapabilities);
+        Assert.Empty(pending.AlreadyGranted!);
+        Assert.DoesNotContain(connection.DecodedOutbound(), message => message.Type == MessageTypes.HelloOk);
+
+        var request = Assert.Single(harness.Service.GetPendingRequests());
+        Assert.Equal(pending.RequestId, request.RequestId);
+        Assert.NotNull(request.ClientIdentity);
+        Assert.True(identity.Matches(request.ClientIdentity));
+
+        Assert.True(await harness.Service.ApproveAsync(pending.RequestId!));
+        var result = await connection.WaitForOutboundAsync(message => message.Type == MessageTypes.ApprovalResult);
+        Assert.True(result.Approved);
+        Assert.Equal(new[] { Capabilities.PadFull }, result.GrantedCapabilities);
+        var helloOk = await connection.WaitForOutboundAsync(message => message.Type == MessageTypes.HelloOk);
+        Assert.Equal(new[] { Capabilities.PadFull }, helloOk.Capabilities);
+
+        // The legacy grant is replaced by one bound to the approved executable and containing
+        // only what was requested and approved now (StateRead was not requested).
+        var grant = Assert.Single(harness.Service.GetGrants());
+        Assert.Equal(new[] { Capabilities.PadFull }, grant.Capabilities);
+        Assert.NotNull(grant.ClientIdentity);
+        Assert.True(identity.Matches(grant.ClientIdentity));
+        var reloaded = new IntegrationGrantStore(harness.Options.GrantsFilePath);
+        var persisted = Assert.Single(reloaded.Load());
+        Assert.NotNull(persisted.ClientIdentity);
+        Assert.True(identity.Matches(persisted.ClientIdentity));
+        Assert.Contains(identity.ExecutablePath, harness.ReadGrantsFile().Replace("\\\\", "\\", StringComparison.Ordinal), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Hello_GrantWithDifferentIdentity_RequiresReapproval()
+    {
+        await using var harness = new Harness();
+        var original = IntegrationClientIdentity.TryCreate(
+            @"C:\Tools\aim-assist.exe",
+            new string('d', IntegrationClientIdentity.Sha256HexLength),
+            1000)!;
+        harness.SeedGrantWithIdentity("aim-assist", original, Capabilities.PadFull);
+        await EnableAsync(harness);
+
+        // The genuine executable keeps auto-approving with the stored grant.
+        var genuine = harness.Transport.Connect(original);
+        genuine.Enqueue(IntegrationWireMessage.Hello("aim-assist", "Aim Assist", "1.0", new[] { Capabilities.PadFull }));
+        var genuineHello = await genuine.WaitForOutboundAsync(message => message.Type == MessageTypes.HelloOk);
+        Assert.Equal(new[] { Capabilities.PadFull }, genuineHello.Capabilities);
+
+        // Same path and size but a different image hash: the grant must not be inherited.
+        var impostor = IntegrationClientIdentity.TryCreate(
+            @"C:\Tools\aim-assist.exe",
+            new string('e', IntegrationClientIdentity.Sha256HexLength),
+            1000)!;
+        var connection = harness.Transport.Connect(impostor);
+        connection.Enqueue(IntegrationWireMessage.Hello("aim-assist", "Aim Assist", "1.0", new[] { Capabilities.PadFull }));
+
+        var pending = await connection.WaitForOutboundAsync(message => message.Type == MessageTypes.ApprovalPending);
+        Assert.Empty(pending.AlreadyGranted!);
+        Assert.Equal(new[] { Capabilities.PadFull }, pending.RequestedCapabilities);
+        Assert.DoesNotContain(connection.DecodedOutbound(), message => message.Type == MessageTypes.HelloOk);
+        var request = Assert.Single(harness.Service.GetPendingRequests());
+        Assert.True(impostor.Matches(request.ClientIdentity));
+        Assert.False(genuine.Disposed);
+
+        // Denying the newcomer leaves the original grant bound to the original executable.
+        Assert.True(await harness.Service.DenyAsync(pending.RequestId!));
+        var denied = await connection.WaitForOutboundAsync(message => message.Type == MessageTypes.ApprovalResult);
+        Assert.False(denied.Approved);
+        Assert.Equal(ApprovalReasons.Denied, denied.Reason);
+        var stillOriginal = Assert.Single(harness.Service.GetGrants());
+        Assert.True(original.Matches(stillOriginal.ClientIdentity));
+        Assert.Equal(new[] { Capabilities.PadFull }, stillOriginal.Capabilities);
+    }
+
+    // ---- fail-closed approval ------------------------------------------------------------
+
+    [Fact]
+    public async Task Approve_SaveFailure_DoesNotGrantAndKeepsPending_ThenRetrySucceeds()
+    {
+        await using var harness = new Harness();
+        await EnableAsync(harness);
+        var connection = harness.Transport.Connect();
+        connection.Enqueue(IntegrationWireMessage.Hello("new-client", "New Client", "1.0", new[] { Capabilities.PadFull }));
+        var pending = await connection.WaitForOutboundAsync(message => message.Type == MessageTypes.ApprovalPending);
+
+        // A directory at the grants path makes the atomic save fail.
+        Directory.CreateDirectory(harness.Options.GrantsFilePath);
+        try
+        {
+            Assert.False(await harness.Service.ApproveAsync(pending.RequestId!));
+
+            Assert.DoesNotContain(connection.DecodedOutbound(), message => message.Type == MessageTypes.ApprovalResult);
+            Assert.DoesNotContain(connection.DecodedOutbound(), message => message.Type == MessageTypes.HelloOk);
+            Assert.False(connection.Disposed);
+            var restored = Assert.Single(harness.Service.GetPendingRequests());
+            Assert.Equal(pending.RequestId, restored.RequestId);
+            Assert.Empty(harness.Service.GetGrants());
+            var status = harness.Service.GetStatus();
+            Assert.Equal(1, status.PendingCount);
+            Assert.Contains("grant save failed", status.LastError, StringComparison.Ordinal);
+            Assert.Equal(0, status.ApprovalsGranted);
+        }
+        finally
+        {
+            Directory.Delete(harness.Options.GrantsFilePath);
+        }
+
+        Assert.True(await harness.Service.ApproveAsync(pending.RequestId!));
+
+        var result = await connection.WaitForOutboundAsync(message => message.Type == MessageTypes.ApprovalResult);
+        Assert.True(result.Approved);
+        Assert.Equal(pending.RequestId, result.RequestId);
+        Assert.Equal(new[] { Capabilities.PadFull }, result.GrantedCapabilities);
+        var helloOk = await connection.WaitForOutboundAsync(message => message.Type == MessageTypes.HelloOk);
+        Assert.Equal(new[] { Capabilities.PadFull }, helloOk.Capabilities);
+        Assert.Single(harness.Service.GetGrants());
+        Assert.Empty(harness.Service.GetPendingRequests());
+        Assert.Equal(1, harness.Service.GetStatus().ApprovalsGranted);
+        Assert.Null(harness.Service.GetStatus().LastError);
+    }
+
+    // ---- approve supersede / deny cooldown -----------------------------------------------
+
+    [Fact]
+    public async Task Supersede_PendingWhileApprovedOwner_KeepsOwnerUntilApproval()
+    {
+        await using var harness = new Harness();
+        await EnableAsync(harness);
+        var first = harness.Transport.Connect();
+        await ApproveClientAsync(harness, first, "owner-client", "Owner", new[] { Capabilities.PadAnalogRight });
+        first.Enqueue(IntegrationWireMessage.StateSet(1, new Dictionary<string, double> { [Pad.RightStickX] = 0.5 }));
+        await PingAsync(first, 1);
+        Assert.Equal(0.5, Assert.Single(harness.Host.ApplyCalls).Controls[Pad.RightStickX]);
+
+        // Same executable and client id, but asks for a capability the grant does not hold:
+        // the newcomer waits for the user while the approved owner keeps running.
+        var second = harness.Transport.Connect();
+        second.Enqueue(IntegrationWireMessage.Hello("owner-client", "Owner Newcomer", "2.0", new[] { Capabilities.PadFull }));
+        var pending = await second.WaitForOutboundAsync(message => message.Type == MessageTypes.ApprovalPending);
+        Assert.Equal(new[] { Capabilities.PadFull }, pending.RequestedCapabilities);
+        Assert.Equal(new[] { Capabilities.PadAnalogRight }, pending.AlreadyGranted);
+
+        Assert.False(first.Disposed);
+        await PingAsync(first, 2);
+        Assert.DoesNotContain(
+            first.DecodedOutbound(),
+            message => message.Type == MessageTypes.ApprovalResult && message.Approved == false);
+
+        var connections = harness.Service.GetConnections();
+        Assert.Equal(2, connections.Count);
+        Assert.True(connections[0].Approved);
+        Assert.Equal(new[] { Capabilities.PadAnalogRight }, connections[0].GrantedCapabilities);
+        Assert.False(connections[1].Approved);
+        Assert.Equal("Owner Newcomer", connections[1].ClientName);
+        Assert.Equal(2, harness.Service.GetStatus().ConnectedClients);
+        Assert.Equal(1, harness.Service.GetStatus().PendingCount);
+
+        first.Enqueue(IntegrationWireMessage.StateSet(2, new Dictionary<string, double> { [Pad.RightStickY] = -0.25 }));
+        await PingAsync(first, 3);
+        Assert.Equal(2, harness.Host.ApplyCalls.Count);
+
+        // Approving the newcomer only now supersedes and closes the old owner.
+        Assert.True(await harness.Service.ApproveAsync(pending.RequestId!));
+        var approved = await second.WaitForOutboundAsync(message => message.Type == MessageTypes.ApprovalResult);
+        Assert.True(approved.Approved);
+        Assert.Equal(new[] { Capabilities.PadAnalogRight, Capabilities.PadFull }, approved.GrantedCapabilities);
+        var helloOk = await second.WaitForOutboundAsync(message => message.Type == MessageTypes.HelloOk);
+        Assert.Equal(new[] { Capabilities.PadAnalogRight, Capabilities.PadFull }, helloOk.Capabilities);
+
+        var superseded = await first.WaitForOutboundAsync(
+            message => message.Type == MessageTypes.ApprovalResult && message.Approved == false);
+        Assert.Equal(ApprovalReasons.Superseded, superseded.Reason);
+        await first.WaitForDisposedAsync();
+        await first.WaitForHandlerAsync();
+        Assert.Contains("owner-client", harness.Host.ReleaseCalls);
+
+        var remaining = Assert.Single(harness.Service.GetConnections());
+        Assert.True(remaining.Approved);
+        Assert.Equal("Owner Newcomer", remaining.ClientName);
+        Assert.Equal(new[] { Capabilities.PadAnalogRight, Capabilities.PadFull }, remaining.GrantedCapabilities);
+        Assert.Equal(1, harness.Service.GetStatus().ConnectedClients);
+        Assert.Equal(0, harness.Service.GetStatus().PendingCount);
+
+        var grant = Assert.Single(harness.Service.GetGrants());
+        Assert.Equal(new[] { Capabilities.PadAnalogRight, Capabilities.PadFull }, grant.Capabilities);
+    }
+
+    [Fact]
+    public async Task Deny_Cooldown_AutoDeniesRepeatedHelloWithoutPending()
+    {
+        await using var harness = new Harness(denyCooldownMs: 30000);
+        await EnableAsync(harness);
+        var first = harness.Transport.Connect();
+        first.Enqueue(IntegrationWireMessage.Hello("spam-client", "Spam", "1.0", new[] { Capabilities.PadFull }));
+        var pending = await first.WaitForOutboundAsync(message => message.Type == MessageTypes.ApprovalPending);
+        Assert.True(await harness.Service.DenyAsync(pending.RequestId!));
+        var denied = await first.WaitForOutboundAsync(message => message.Type == MessageTypes.ApprovalResult);
+        Assert.False(denied.Approved);
+        Assert.Equal(ApprovalReasons.Denied, denied.Reason);
+        await first.WaitForDisposedAsync();
+        await first.WaitForHandlerAsync();
+
+        harness.Time.Advance(TimeSpan.FromSeconds(10));
+        var second = harness.Transport.Connect();
+        second.Enqueue(IntegrationWireMessage.Hello("spam-client", "Spam", "1.0", new[] { Capabilities.PadFull }));
+
+        var autoDenied = await second.WaitForOutboundAsync(message => message.Type == MessageTypes.ApprovalResult);
+        Assert.False(autoDenied.Approved);
+        Assert.Equal(ApprovalReasons.Denied, autoDenied.Reason);
+        Assert.False(string.IsNullOrEmpty(autoDenied.RequestId));
+        Assert.DoesNotContain(second.DecodedOutbound(), message => message.Type == MessageTypes.ApprovalPending);
+        await second.WaitForDisposedAsync();
+        await second.WaitForHandlerAsync();
+        Assert.Empty(harness.Service.GetPendingRequests());
+        Assert.Equal(2, harness.Service.GetStatus().ApprovalsDenied);
+
+        harness.Time.Advance(TimeSpan.FromSeconds(21));
+        var third = harness.Transport.Connect();
+        third.Enqueue(IntegrationWireMessage.Hello("spam-client", "Spam", "1.0", new[] { Capabilities.PadFull }));
+        var pendingAgain = await third.WaitForOutboundAsync(message => message.Type == MessageTypes.ApprovalPending);
+        Assert.Equal(new[] { Capabilities.PadFull }, pendingAgain.RequestedCapabilities);
+        Assert.Empty(pendingAgain.AlreadyGranted!);
+    }
+
+    [Fact]
+    public async Task DenyCooldown_Zero_AllowsImmediateReRequest()
+    {
+        await using var harness = new Harness(denyCooldownMs: 0);
+        await EnableAsync(harness);
+        var first = harness.Transport.Connect();
+        first.Enqueue(IntegrationWireMessage.Hello("spam-client", "Spam", "1.0", new[] { Capabilities.PadFull }));
+        var pending = await first.WaitForOutboundAsync(message => message.Type == MessageTypes.ApprovalPending);
+        Assert.True(await harness.Service.DenyAsync(pending.RequestId!));
+        await first.WaitForDisposedAsync();
+
+        var second = harness.Transport.Connect();
+        second.Enqueue(IntegrationWireMessage.Hello("spam-client", "Spam", "1.0", new[] { Capabilities.PadFull }));
+        var pendingAgain = await second.WaitForOutboundAsync(message => message.Type == MessageTypes.ApprovalPending);
+        Assert.NotEqual(pending.RequestId, pendingAgain.RequestId);
+        Assert.Single(harness.Service.GetPendingRequests());
+    }
+
+    [Fact]
+    public async Task DenyCooldown_CapabilitiesRequest_AutoDeniesAndKeepsSessionOpen()
+    {
+        await using var harness = new Harness(denyCooldownMs: 30000);
+        await EnableAsync(harness);
+        var connection = harness.Transport.Connect();
+        await ApproveClientAsync(harness, connection, "upgrader", "Upgrader", new[] { Capabilities.PadAnalogRight });
+
+        connection.Enqueue(IntegrationWireMessage.CapabilitiesRequest(new[] { Capabilities.PadFull }));
+        var pending = await connection.WaitForOutboundAsync(message =>
+            message.Type == MessageTypes.ApprovalPending
+            && message.RequestedCapabilities is not null
+            && message.RequestedCapabilities.Contains(Capabilities.PadFull));
+        var request = Assert.Single(harness.Service.GetPendingRequests());
+        Assert.NotNull(request.ClientIdentity);
+        Assert.True(FakeExternalInputConnection.DefaultIdentity.Matches(request.ClientIdentity));
+
+        Assert.True(await harness.Service.DenyAsync(pending.RequestId!));
+        await connection.WaitForOutboundAsync(
+            message => message.Type == MessageTypes.ApprovalResult && message.RequestId == pending.RequestId);
+
+        connection.Enqueue(IntegrationWireMessage.CapabilitiesRequest(new[] { Capabilities.PadFull }));
+        var autoDenied = await connection.WaitForOutboundAsync(message =>
+            message.Type == MessageTypes.ApprovalResult
+            && message.Approved == false
+            && message.RequestId != pending.RequestId);
+        Assert.Equal(ApprovalReasons.Denied, autoDenied.Reason);
+        Assert.Single(
+            connection.DecodedOutbound(),
+            message => message.Type == MessageTypes.ApprovalResult
+                && message.Approved == false
+                && message.RequestId == autoDenied.RequestId);
+        Assert.Empty(harness.Service.GetPendingRequests());
+        Assert.False(connection.Disposed);
+        Assert.Equal(2, harness.Service.GetStatus().ApprovalsDenied);
+
+        // The approved session keeps its existing capability while in cooldown.
+        connection.Enqueue(IntegrationWireMessage.StateSet(1, new Dictionary<string, double> { [Pad.RightStickX] = 0.25 }));
+        await PingAsync(connection, 1);
+        Assert.Equal(0.25, Assert.Single(harness.Host.ApplyCalls).Controls[Pad.RightStickX]);
+
+        harness.Time.Advance(TimeSpan.FromSeconds(31));
+        connection.Enqueue(IntegrationWireMessage.CapabilitiesRequest(new[] { Capabilities.PadFull }));
+        var pendingAgain = await connection.WaitForOutboundAsync(message =>
+            message.Type == MessageTypes.ApprovalPending
+            && message.RequestId != pending.RequestId
+            && message.RequestedCapabilities is not null
+            && message.RequestedCapabilities.Contains(Capabilities.PadFull));
+        Assert.Equal(new[] { Capabilities.PadFull }, pendingAgain.RequestedCapabilities);
+        Assert.Equal(new[] { Capabilities.PadAnalogRight }, pendingAgain.AlreadyGranted);
+    }
+
+    // ---- connected clients + last-seen persistence ---------------------------------------
+
+    [Fact]
+    public async Task GetConnections_ListsIdentifiedHelloSessionsOldestFirst()
+    {
+        await using var harness = new Harness();
+        harness.SeedGrant("beta-client", Capabilities.StateRead);
+        await EnableAsync(harness);
+
+        // A connection that has not completed hello is not listed.
+        var silent = harness.Transport.Connect();
+        await WaitUntilAsync(() => harness.Service.GetStatus().ConnectedClients == 1);
+        Assert.Empty(harness.Service.GetConnections());
+
+        var first = harness.Transport.Connect();
+        first.Enqueue(IntegrationWireMessage.Hello("alpha-client", "Alpha", "1.0", new[] { Capabilities.PadFull }));
+        var alphaPending = await first.WaitForOutboundAsync(message => message.Type == MessageTypes.ApprovalPending);
+
+        var second = harness.Transport.Connect();
+        second.Enqueue(IntegrationWireMessage.Hello("beta-client", "Beta", "1.0", new[] { Capabilities.StateRead }));
+        await second.WaitForOutboundAsync(message => message.Type == MessageTypes.HelloOk);
+
+        var listed = harness.Service.GetConnections();
+        Assert.Equal(2, listed.Count);
+        Assert.Equal("alpha-client", listed[0].ClientId);
+        Assert.Equal("Alpha", listed[0].ClientName);
+        Assert.False(listed[0].Approved);
+        Assert.Empty(listed[0].GrantedCapabilities);
+        Assert.Equal(harness.Time.GetUtcNow(), listed[0].ConnectedAtUtc);
+        Assert.NotNull(listed[0].ClientIdentity);
+        Assert.True(FakeExternalInputConnection.DefaultIdentity.Matches(listed[0].ClientIdentity));
+        Assert.Equal("beta-client", listed[1].ClientId);
+        Assert.True(listed[1].Approved);
+        Assert.Equal(new[] { Capabilities.StateRead }, listed[1].GrantedCapabilities);
+
+        Assert.True(await harness.Service.ApproveAsync(alphaPending.RequestId!));
+        listed = harness.Service.GetConnections();
+        Assert.Equal(2, listed.Count);
+        Assert.True(listed[0].Approved);
+        Assert.Equal(new[] { Capabilities.PadFull }, listed[0].GrantedCapabilities);
+
+        await silent.DisposeAsync();
+        await second.DisposeAsync();
+        await second.WaitForHandlerAsync();
+        listed = harness.Service.GetConnections();
+        Assert.Equal("alpha-client", Assert.Single(listed).ClientId);
+    }
+
+    [Fact]
+    public async Task TouchLastSeen_PersistsOnInterval_AndFlushesOnDisable()
+    {
+        await using var harness = new Harness(lastSeenPersistIntervalMs: 30000);
+        var seededAt = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        harness.SeedGrantAt("seen-client", seededAt, Capabilities.PadFull);
+        await EnableAsync(harness);
+        var connection = harness.Transport.Connect();
+        connection.Enqueue(IntegrationWireMessage.Hello("seen-client", "Seen", "1.0", new[] { Capabilities.PadFull }));
+        await connection.WaitForOutboundAsync(message => message.Type == MessageTypes.HelloOk);
+
+        DateTimeOffset PersistedLastSeen()
+        {
+            var store = new IntegrationGrantStore(harness.Options.GrantsFilePath);
+            return Assert.Single(store.Load()).LastSeenUtc;
+        }
+
+        var t0 = harness.Time.GetUtcNow();
+        connection.Enqueue(IntegrationWireMessage.StateSet(1, new Dictionary<string, double> { [Pad.FaceSouth] = 1 }));
+        await PingAsync(connection, 1);
+        Assert.Equal(t0, harness.Service.GetGrants().Single().LastSeenUtc);
+        Assert.Equal(seededAt, PersistedLastSeen());
+
+        harness.Time.Advance(TimeSpan.FromSeconds(10));
+        connection.Enqueue(IntegrationWireMessage.StateSet(2, new Dictionary<string, double> { [Pad.FaceSouth] = 0 }));
+        await PingAsync(connection, 2);
+        Assert.Equal(t0 + TimeSpan.FromSeconds(10), harness.Service.GetGrants().Single().LastSeenUtc);
+        Assert.Equal(seededAt, PersistedLastSeen());
+
+        harness.Time.Advance(TimeSpan.FromSeconds(25));
+        connection.Enqueue(IntegrationWireMessage.StateSet(3, new Dictionary<string, double> { [Pad.FaceSouth] = 1 }));
+        await PingAsync(connection, 3);
+        Assert.Equal(t0 + TimeSpan.FromSeconds(35), harness.Service.GetGrants().Single().LastSeenUtc);
+        Assert.Equal(t0 + TimeSpan.FromSeconds(35), PersistedLastSeen());
+
+        harness.Time.Advance(TimeSpan.FromSeconds(5));
+        connection.Enqueue(IntegrationWireMessage.StateSet(4, new Dictionary<string, double> { [Pad.FaceSouth] = 0 }));
+        await PingAsync(connection, 4);
+        Assert.Equal(t0 + TimeSpan.FromSeconds(40), harness.Service.GetGrants().Single().LastSeenUtc);
+        Assert.Equal(t0 + TimeSpan.FromSeconds(35), PersistedLastSeen());
+
+        await harness.Service.DisableAsync();
+        Assert.Equal(t0 + TimeSpan.FromSeconds(40), PersistedLastSeen());
+        Assert.Null(harness.Service.GetStatus().LastError);
+    }
+
+    [Fact]
+    public async Task TouchLastSeen_PersistFailure_RecordsTransientError_ThenClearsOnNextSuccessfulSave()
+    {
+        await using var harness = new Harness(lastSeenPersistIntervalMs: 30000);
+        var seededAt = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        harness.SeedGrantAt("seen-client", seededAt, Capabilities.PadFull);
+        await EnableAsync(harness);
+        var connection = harness.Transport.Connect();
+        connection.Enqueue(IntegrationWireMessage.Hello("seen-client", "Seen", "1.0", new[] { Capabilities.PadFull }));
+        await connection.WaitForOutboundAsync(message => message.Type == MessageTypes.HelloOk);
+
+        var t0 = harness.Time.GetUtcNow();
+        connection.Enqueue(IntegrationWireMessage.StateSet(1, new Dictionary<string, double> { [Pad.FaceSouth] = 1 }));
+        await PingAsync(connection, 1);
+
+        // A directory at the grants path makes the interval save fail.
+        File.Delete(harness.Options.GrantsFilePath);
+        Directory.CreateDirectory(harness.Options.GrantsFilePath);
+        try
+        {
+            harness.Time.Advance(TimeSpan.FromSeconds(30));
+            connection.Enqueue(IntegrationWireMessage.StateSet(2, new Dictionary<string, double> { [Pad.FaceSouth] = 0 }));
+            await PingAsync(connection, 2);
+
+            var failedStatus = harness.Service.GetStatus();
+            Assert.Contains("grant save failed", failedStatus.LastError, StringComparison.Ordinal);
+            Assert.True(failedStatus.Enabled);
+        }
+        finally
+        {
+            Directory.Delete(harness.Options.GrantsFilePath);
+        }
+
+        // The failed update stays dirty, so the next interval save persists it and clears
+        // the stale transient error.
+        harness.Time.Advance(TimeSpan.FromSeconds(30));
+        connection.Enqueue(IntegrationWireMessage.StateSet(3, new Dictionary<string, double> { [Pad.FaceSouth] = 1 }));
+        await PingAsync(connection, 3);
+
+        Assert.Null(harness.Service.GetStatus().LastError);
+        var store = new IntegrationGrantStore(harness.Options.GrantsFilePath);
+        var entry = Assert.Single(store.Load());
+        Assert.Equal(t0 + TimeSpan.FromSeconds(60), entry.LastSeenUtc);
     }
 }

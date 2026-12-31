@@ -207,6 +207,7 @@ internal sealed class FakeVirtualGamepad : IVirtualGamepad
     private readonly Dictionary<uint, byte> _triggers = new();
     private readonly Dictionary<uint, short> _axes = new();
     private int _dpad;
+    private readonly List<(uint Button, bool Value)> _buttonWrites = new();
 
     public FakeVirtualGamepad(uint userIndex)
     {
@@ -253,9 +254,13 @@ internal sealed class FakeVirtualGamepad : IVirtualGamepad
         return true;
     }
 
+    /// <summary>Every button write pushed to the virtual controller, in order (tests only).</summary>
+    public IReadOnlyList<(uint Button, bool Value)> ButtonWrites => _buttonWrites;
+
     public bool SetButtonState(uint button, bool value)
     {
         _buttons[button] = value;
+        _buttonWrites.Add((button, value));
         return true;
     }
 

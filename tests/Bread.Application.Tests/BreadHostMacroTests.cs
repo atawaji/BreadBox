@@ -751,6 +751,28 @@ public class BreadHostMacroTests
     }
 
     [Fact]
+    public void Recording_IgnoresZeroDeltaMouseMovement()
+    {
+        using var fixture = new HostFixture();
+        AddDefaultDevices(fixture);
+        using var host = fixture.CreateHost();
+        var mouse = fixture.Monitor.MiceList[0];
+        Assert.True(host.TryStartMacroRecording(out var error), error);
+
+        fixture.Monitor.RaiseMouseMovement(mouse, 0, 0, fixture.Time.Timestamp + Ms(5));
+        fixture.Monitor.RaiseMouseMovement(mouse, 6, -3, fixture.Time.Timestamp + Ms(10));
+        fixture.Monitor.RaiseMouseMovement(mouse, 0, 0, fixture.Time.Timestamp + Ms(15));
+        fixture.Time.Advance(TimeSpan.FromMilliseconds(20));
+
+        var draft = host.StopMacroRecording();
+        Assert.NotNull(draft);
+        var move = Assert.Single(draft!.Steps, step => step.Kind == MacroStepKind.MouseMove);
+        Assert.Equal(6, move.DeltaX);
+        Assert.Equal(-3, move.DeltaY);
+        Assert.DoesNotContain(draft.Steps, step => step.Kind == MacroStepKind.MouseMove && step.DeltaX == 0 && step.DeltaY == 0);
+    }
+
+    [Fact]
     public void Recording_IsCancelledWhenEmulationStartsAndCannotStartWhileRunning()
     {
         using var fixture = new HostFixture();

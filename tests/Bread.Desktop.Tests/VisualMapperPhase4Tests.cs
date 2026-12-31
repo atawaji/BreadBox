@@ -359,6 +359,107 @@ public class VisualMapperPhase4Tests
     }
 
     [Fact]
+    public void Detect_KeyboardKeyMissingFromVisualLayout_IsDetectedAndMapped()
+    {
+        using var context = new Phase4Context();
+        var vm = context.Vm;
+        var keyboard = context.Fixture.Monitor.KeyboardsList[0];
+
+        // Media keys are valid InputKey values that the ANSI visual layout does not draw.
+        Assert.DoesNotContain(vm.KeyStates, state => state.InputKey == InputKey.MediaPlayPause);
+
+        vm.DetectInputCommand.Execute(null);
+        Assert.True(vm.IsCapturing);
+
+        context.Fixture.Monitor.RaiseInput(keyboard, InputKey.MediaPlayPause, true);
+
+        Assert.False(vm.IsCapturing);
+        Assert.Equal("Detected: MediaPlayPause. Choose a controller control as target.", vm.StatusMessage);
+        Assert.Equal(MappingEditorMode.SelectingTarget, vm.EditorMode);
+        context.Fixture.Monitor.RaiseInput(keyboard, InputKey.MediaPlayPause, false);
+
+        vm.SelectControl("face_a");
+
+        var mapping = Assert.Single(vm.Mappings);
+        Assert.Equal(InputKind.Key, mapping.SourceInputId.InputKind);
+        Assert.Equal("Key.MediaPlayPause", mapping.SourceInputId.SemanticId);
+        Assert.Equal((int)InputKey.MediaPlayPause, mapping.SourceInputId.NativeCode);
+        Assert.Equal(MappingDirection.KeyboardToGamepad, mapping.Direction);
+        Assert.Equal(TargetActionType.VirtualGamepadButton, mapping.TargetAction.Type);
+        Assert.Equal("Pad.FaceSouth", mapping.TargetAction.SemanticId);
+        Assert.False(vm.HasConflicts);
+    }
+
+    [Fact]
+    public void Detect_IgnoresUnknownMouseMoveAndNoneFallbackKeys_ThenAcceptsValidKey()
+    {
+        using var context = new Phase4Context();
+        var vm = context.Vm;
+        var keyboard = context.Fixture.Monitor.KeyboardsList[0];
+
+        vm.DetectInputCommand.Execute(null);
+        Assert.True(vm.IsCapturing);
+
+        context.Fixture.Monitor.RaiseInput(keyboard, InputKey.Unknown, true);
+        context.Fixture.Monitor.RaiseInput(keyboard, InputKey.None, true);
+        context.Fixture.Monitor.RaiseInput(keyboard, InputKey.MouseMoveUp, true);
+
+        Assert.True(vm.IsCapturing);
+        Assert.Empty(vm.Mappings);
+        Assert.DoesNotContain(
+            "Unknown",
+            vm.StatusMessage ?? string.Empty,
+            StringComparison.OrdinalIgnoreCase);
+
+        // A real key that is off the visual layout is still detected afterwards.
+        context.Fixture.Monitor.RaiseInput(keyboard, InputKey.MediaPlayPause, true);
+        Assert.False(vm.IsCapturing);
+        Assert.Equal("Detected: MediaPlayPause. Choose a controller control as target.", vm.StatusMessage);
+    }
+
+    [Fact]
+    public void Detect_SnapshotPath_IgnoresSentinelAndPseudoKeys_ThenAcceptsValidKey()
+    {
+        using var context = new Phase4Context();
+        var vm = context.Vm;
+        var store = context.Host.InputStateStore;
+
+        vm.DetectInputCommand.Execute(null);
+        Assert.True(vm.IsCapturing);
+
+        // The host records every key it sees in the state store; sentinel, undefined and
+        // mouse-move pseudo keys must not be detected from the snapshot path either.
+        foreach (var key in new[] { InputKey.Unknown, InputKey.None, InputKey.MouseMoveUp })
+        {
+            store.UpdateKeyboard(
+                new PhysicalInputId(
+                    "keyboard:snapshot-test",
+                    InputKind.Key,
+                    (int)key,
+                    semanticId: $"Key.{key}"),
+                true);
+        }
+
+        Assert.True(vm.IsCapturing);
+        Assert.Empty(vm.Mappings);
+        Assert.DoesNotContain(
+            "Unknown",
+            vm.StatusMessage ?? string.Empty,
+            StringComparison.OrdinalIgnoreCase);
+
+        store.UpdateKeyboard(
+            new PhysicalInputId(
+                "keyboard:snapshot-test",
+                InputKind.Key,
+                (int)InputKey.MediaPlayPause,
+                semanticId: "Key.MediaPlayPause"),
+            true);
+
+        Assert.False(vm.IsCapturing);
+        Assert.Equal("Detected: MediaPlayPause. Choose a controller control as target.", vm.StatusMessage);
+    }
+
+    [Fact]
     public void SaveProfile_PersistsMappingsAndMouseLayoutInSchemaV4_AndReloads()
     {
         using var context = new Phase4Context();

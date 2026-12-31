@@ -31,6 +31,11 @@ public partial class App : Application
 
     public App()
     {
+        // Wheel over a closed ComboBox scrolls the page instead of changing the selection, and
+        // the wheel chains from inner scroll areas to the page when they reach their end.
+        ComboBoxWheelRouter.Register();
+        ScrollViewerWheelChaining.Register();
+
         // Capture unhandled UI thread exceptions so we can see the real error.
         DispatcherUnhandledException += (s, e) =>
         {
@@ -136,9 +141,11 @@ public partial class App : Application
         _window.SourceInitialized += OnWindowSourceInitialized;
 
         _viewModel.SettingsApplied += OnSettingsApplied;
+        _viewModel.Settings.PropertyChanged += OnSettingsPropertyChanged;
         _viewModel.ToggleWindowRequested += OnToggleWindowRequested;
         _viewModel.CriticalErrorRaised += OnCriticalErrorRaised;
         _viewModel.UpdateAvailableRaised += OnUpdateAvailableRaised;
+        _viewModel.PendingApprovalRaised += OnPendingApprovalRaised;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
 
         _window.Show();
@@ -162,9 +169,11 @@ public partial class App : Application
         if (_viewModel is not null)
         {
             _viewModel.SettingsApplied -= OnSettingsApplied;
+            _viewModel.Settings.PropertyChanged -= OnSettingsPropertyChanged;
             _viewModel.ToggleWindowRequested -= OnToggleWindowRequested;
             _viewModel.CriticalErrorRaised -= OnCriticalErrorRaised;
             _viewModel.UpdateAvailableRaised -= OnUpdateAvailableRaised;
+            _viewModel.PendingApprovalRaised -= OnPendingApprovalRaised;
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         }
 
@@ -322,6 +331,21 @@ public partial class App : Application
         RunOnUi(Apply);
     }
 
+    /// <summary>
+    /// Previews the theme as soon as the Settings selection changes (or is reverted), before Save.
+    /// Saving still applies the persisted theme through <see cref="OnSettingsApplied"/>.
+    /// </summary>
+    private void OnSettingsPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(SettingsViewModel.Theme) || sender is not SettingsViewModel settings)
+        {
+            return;
+        }
+
+        var theme = settings.Theme;
+        RunOnUi(() => ApplyTheme(theme));
+    }
+
     private void ApplyTheme(string theme)
     {
         try
@@ -341,6 +365,9 @@ public partial class App : Application
 
     private void OnUpdateAvailableRaised(object? sender, string message) =>
         _tray?.ShowUpdateAvailable("Bread update available", message);
+
+    private void OnPendingApprovalRaised(object? sender, string message) =>
+        _tray?.ShowPendingApproval("Bread integration approval requested", message);
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {

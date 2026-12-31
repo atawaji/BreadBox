@@ -242,6 +242,7 @@ public sealed class IntegrationsPageContractTests
             var source = TryGetBindingPath(Attr(itemsControl, "ItemsSource"));
             Type? itemType = source switch
             {
+                "Integrations.ConnectedClients" => typeof(IntegrationConnectionItemViewModel),
                 "Integrations.PendingRequests" => typeof(IntegrationPendingItemViewModel),
                 "Integrations.Grants" => typeof(IntegrationGrantItemViewModel),
                 _ => null,
@@ -302,11 +303,15 @@ public sealed class IntegrationsPageContractTests
     [InlineData("Integrations.ToggleBridgeText")]
     [InlineData("Integrations.ToggleBridgeCommand")]
     [InlineData("Integrations.CopyPipeNameCommand")]
+    [InlineData("Integrations.OpenIntegrationsDocsCommand")]
     [InlineData("Integrations.TargetProcess")]
     [InlineData("Integrations.CanEditTargetProcess")]
     [InlineData("Integrations.SaveTargetProcessCommand")]
     [InlineData("Integrations.AutoStart")]
     [InlineData("Integrations.CanEditAutoStart")]
+    [InlineData("Integrations.ConnectedClients")]
+    [InlineData("Integrations.ConnectionsEmptyText")]
+    [InlineData("Integrations.HasConnections")]
     [InlineData("Integrations.PendingRequests")]
     [InlineData("Integrations.PendingEmptyText")]
     [InlineData("Integrations.HasPendingRequests")]

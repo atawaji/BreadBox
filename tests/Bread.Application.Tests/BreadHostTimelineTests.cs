@@ -59,6 +59,8 @@ public class BreadHostTimelineTests
     private static ManualTimer AnalogTimer(HostFixture fixture) =>
         Assert.Single(fixture.Time.ActiveTimers, timer => timer.Period == TimeSpan.FromMilliseconds(8));
 
+    private static long Ms(double milliseconds) => (long)(milliseconds * Stopwatch.Frequency / 1000.0);
+
     [Fact]
     public void Host_Timeline_RecordsOnlyWhileExplicitlyStartedAndKeepsCapturedEvents()
     {
@@ -86,6 +88,29 @@ public class BreadHostTimelineTests
         host.ClearTimeline();
         Assert.Equal(0, host.Timeline.Count);
         Assert.False(host.Timeline.IsRecording);
+    }
+
+    [Fact]
+    public void Host_Timeline_IgnoresZeroDeltaMouseMovement_ButStillObservesItForLiveUi()
+    {
+        using var fixture = new HostFixture();
+        AddDefaultDevices(fixture);
+        using var host = fixture.CreateHost();
+        var mouse = fixture.Monitor.MiceList[0];
+        var observed = new List<(int X, int Y)>();
+        host.MouseMovementObserved += (_, e) => observed.Add((e.DeltaX, e.DeltaY));
+        host.StartTimelineRecording();
+
+        fixture.Monitor.RaiseMouseMovement(mouse, 0, 0, fixture.Time.Timestamp + Ms(5));
+        fixture.Monitor.RaiseMouseMovement(mouse, 9, -4, fixture.Time.Timestamp + Ms(10));
+        fixture.Monitor.RaiseMouseMovement(mouse, 0, 0, fixture.Time.Timestamp + Ms(15));
+
+        var snapshot = host.Timeline.GetSnapshot();
+        var movement = Assert.Single(snapshot.Events, item => item.Category == TimelineCategory.MouseMovement);
+        Assert.Contains("dx=9", movement.Detail);
+        Assert.Contains("dy=-4", movement.Detail);
+        Assert.DoesNotContain(snapshot.Events, item => item.Category == TimelineCategory.MouseMovement && item.Detail.Contains("dx=0 dy=0", StringComparison.Ordinal));
+        Assert.Equal(new[] { (0, 0), (9, -4), (0, 0) }, observed);
     }
 
     [Fact]

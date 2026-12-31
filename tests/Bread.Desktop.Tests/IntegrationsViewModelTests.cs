@@ -7,6 +7,7 @@ using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
 using Bread.Application;
+using Bread.Application.Integrations;
 using Bread.Application.Logging;
 using Bread.Application.Settings;
 using Bread.Application.Tests;
@@ -164,12 +165,16 @@ public class IntegrationsViewModelTests
         Assert.True(vm.CanEditTargetProcess);
         Assert.True(vm.CanEditAutoStart);
         Assert.Equal("Enable bridge", vm.ToggleBridgeText);
+        Assert.Empty(vm.ConnectedClients);
+        Assert.False(vm.HasConnections);
+        Assert.NotEmpty(vm.ConnectionsEmptyText);
         Assert.Empty(vm.PendingRequests);
         Assert.False(vm.HasPendingRequests);
         Assert.Empty(vm.Grants);
         Assert.False(vm.HasGrants);
         Assert.NotEmpty(vm.PendingEmptyText);
         Assert.NotEmpty(vm.GrantsEmptyText);
+        Assert.True(vm.OpenIntegrationsDocsCommand.CanExecute(null));
         Assert.Equal("0 connected", vm.ConnectedClientsText);
         Assert.Equal("0 contributing", vm.AppliedClientsText);
         Assert.Equal("0 pending", vm.PendingCountText);
@@ -1038,5 +1043,263 @@ public class IntegrationsViewModelTests
 
         // The host raising Changed after the view model's dispose must not throw.
         Assert.Null(Record.Exception(() => host.SetIntegrationsTargetProcess("other.exe")));
+    }
+
+    [Fact]
+    public async Task ConnectedClients_ShowsWaitingThenApprovedIdentity_AndClearsOnRevoke()
+    {
+        using var fixture = new HostFixture();
+        ViewModelTestHelpers.AddDefaultDevices(fixture);
+        using var host = fixture.CreateHost();
+        var settings = CreateSettings(fixture);
+        var status = new StatusRecorder();
+        using var queue = new DispatchQueue();
+        using var vm = new IntegrationsViewModel(host, status.Report, queue.Dispatch, settings);
+        try
+        {
+            host.StartEmulation();
+            Assert.True(await host.SetIntegrationBridgeEnabledAsync(true));
+            Assert.True(Pump(queue, () => vm.IsBridgeEnabled && vm.StateText == "Listening"));
+            Assert.Empty(vm.ConnectedClients);
+            Assert.False(vm.HasConnections);
+
+            using var client = await RawClient.ConnectAsync(vm.PipeName);
+            client.Send(Hello("conn-client", "Conn Client", "\"pad.analog.right\""));
+            Assert.NotNull(await client.ReadLineAsync());
+            Assert.True(Pump(queue, () => vm.PendingRequests.Count == 1 && vm.ConnectedClients.Count == 1));
+
+            var waiting = Assert.Single(vm.ConnectedClients);
+            Assert.Equal("conn-client", waiting.ClientId);
+            Assert.Equal("Conn Client", waiting.ClientName);
+            Assert.Equal("Conn Client (conn-client)", waiting.ClientLabel);
+            Assert.Equal("Waiting for approval", waiting.ApprovalStateText);
+            Assert.Equal("No capabilities granted yet.", waiting.CapabilitiesText);
+            Assert.StartsWith("Connected ", waiting.ConnectedAtText);
+            Assert.True(waiting.HasIdentity);
+            Assert.True(Path.IsPathFullyQualified(waiting.ExecutablePathText));
+            Assert.EndsWith(".exe", waiting.ExecutablePathText, StringComparison.OrdinalIgnoreCase);
+            Assert.Matches(@"^SHA-256: [0-9a-f]{64}$", waiting.ExecutableSha256Text);
+            Assert.True(vm.HasConnections);
+
+            var pending = Assert.Single(vm.PendingRequests);
+            Assert.True(pending.HasIdentity);
+            Assert.Equal(waiting.ExecutablePathText, pending.ExecutablePathText);
+            Assert.Equal(waiting.ExecutableSha256Text, pending.ExecutableSha256Text);
+
+            vm.ApproveCommand.Execute(pending);
+            Assert.True(Pump(
+                queue,
+                () => !vm.IsBusy
+                    && vm.Grants.Count == 1
+                    && vm.ConnectedClients.Count == 1
+                    && vm.ConnectedClients[0].ApprovalStateText == "Approved"));
+
+            var approved = Assert.Single(vm.ConnectedClients);
+            Assert.Equal("Approved", approved.ApprovalStateText);
+            Assert.Equal("Capabilities: pad.analog.right", approved.CapabilitiesText);
+            Assert.False(status.Last.IsError);
+            Assert.Contains("Approved Conn Client", status.Last.Message);
+
+            var grant = Assert.Single(vm.Grants);
+            Assert.True(grant.HasIdentity);
+            Assert.Equal("Executable: " + waiting.ExecutablePathText, grant.ExecutablePathText);
+            Assert.Equal(waiting.ExecutableSha256Text, grant.ExecutableSha256Text);
+
+            vm.RevokeCommand.Execute(grant);
+            Assert.True(Pump(queue, () => !vm.IsBusy && vm.Grants.Count == 0 && vm.ConnectedClients.Count == 0));
+            Assert.False(vm.HasConnections);
+            Assert.Equal("0 connected", vm.ConnectedClientsText);
+        }
+        finally
+        {
+            if (host.IsEmulationStarted)
+            {
+                host.StopEmulation();
+            }
+        }
+    }
+
+    [Fact]
+    public void GrantItem_ShowsLegacyIdentityAndUpdatesInPlaceWhenBoundToExecutable()
+    {
+        var now = new DateTimeOffset(2026, 12, 31, 10, 0, 0, TimeSpan.Zero);
+        var legacy = new IntegrationGrantView(
+            "legacy-client",
+            "Legacy Client",
+            new[] { "pad.full" },
+            now,
+            now,
+            ClientIdentity: null);
+        var item = new IntegrationGrantItemViewModel(legacy);
+
+        Assert.Equal("Legacy Client (legacy-client)", item.ClientLabel);
+        Assert.False(item.HasIdentity);
+        Assert.Contains("Legacy grant", item.ExecutablePathText);
+        Assert.Contains("re-approval", item.ExecutablePathText);
+        Assert.Equal(string.Empty, item.ExecutableSha256Text);
+
+        var identity = IntegrationClientIdentity.TryCreate(
+            @"C:\Fake\bread-client.exe",
+            new string('a', 64),
+            123456);
+        Assert.NotNull(identity);
+        var bound = legacy with
+        {
+            ApprovedAtUtc = now.AddMinutes(5),
+            ClientIdentity = identity,
+        };
+        var changes = new List<string?>();
+        item.PropertyChanged += (_, args) => changes.Add(args.PropertyName);
+
+        item.UpdateFrom(bound);
+
+        Assert.True(item.HasIdentity);
+        Assert.Equal(@"Executable: C:\Fake\bread-client.exe", item.ExecutablePathText);
+        Assert.Equal("SHA-256: " + new string('a', 64), item.ExecutableSha256Text);
+        Assert.Equal(bound.ApprovedAtUtc, item.ApprovedAtUtc);
+        Assert.Contains(nameof(IntegrationGrantItemViewModel.HasIdentity), changes);
+        Assert.Contains(nameof(IntegrationGrantItemViewModel.ExecutablePathText), changes);
+        Assert.Contains(nameof(IntegrationGrantItemViewModel.ExecutableSha256Text), changes);
+
+        // Re-applying the same identity raises nothing for the identity fields.
+        changes.Clear();
+        item.UpdateFrom(bound);
+        Assert.DoesNotContain(nameof(IntegrationGrantItemViewModel.HasIdentity), changes);
+        Assert.DoesNotContain(nameof(IntegrationGrantItemViewModel.ExecutablePathText), changes);
+        Assert.DoesNotContain(nameof(IntegrationGrantItemViewModel.ExecutableSha256Text), changes);
+    }
+
+    [Fact]
+    public void OpenIntegrationsDocsCommand_InvokesInjectedOpenerAndReportsSuccess()
+    {
+        using var fixture = new HostFixture();
+        using var host = fixture.CreateHost();
+        var settings = CreateSettings(fixture);
+        var status = new StatusRecorder();
+        using var queue = new DispatchQueue();
+        string? opened = null;
+        using var vm = new IntegrationsViewModel(
+            host,
+            status.Report,
+            queue.Dispatch,
+            settings,
+            docsOpener: target => opened = target);
+
+        var exception = Record.Exception(() => vm.OpenIntegrationsDocsCommand.Execute(null));
+
+        Assert.Null(exception);
+        Assert.NotNull(opened);
+        Assert.True(
+            opened!.EndsWith(Path.Combine("docs", "integrations", "client-guide.md"), StringComparison.OrdinalIgnoreCase)
+                || opened.StartsWith(AboutViewModel.RepositoryUrlValue + "/blob/main/", StringComparison.Ordinal),
+            $"Unexpected docs target '{opened}'.");
+        var entry = Assert.Single(status.Entries);
+        Assert.Equal(IntegrationsViewModel.DocsOpenedMessage, entry.Message);
+        Assert.False(entry.IsError);
+    }
+
+    [Fact]
+    public void OpenIntegrationsDocsCommand_WhenOpenerThrows_ReportsFailureWithoutThrowing()
+    {
+        using var fixture = new HostFixture();
+        using var host = fixture.CreateHost();
+        var settings = CreateSettings(fixture);
+        var status = new StatusRecorder();
+        using var queue = new DispatchQueue();
+        using var vm = new IntegrationsViewModel(
+            host,
+            status.Report,
+            queue.Dispatch,
+            settings,
+            docsOpener: _ => throw new InvalidOperationException("no handler"));
+
+        var exception = Record.Exception(() => vm.OpenIntegrationsDocsCommand.Execute(null));
+
+        Assert.Null(exception);
+        var entry = Assert.Single(status.Entries);
+        Assert.Equal(IntegrationsViewModel.DocsOpenFailedPrefix + "no handler", entry.Message);
+        Assert.True(entry.IsError);
+    }
+
+    [Fact]
+    public void PendingRequest_ApproveUnknownRequest_ReportsFailureAndNothingGranted()
+    {
+        using var fixture = new HostFixture();
+        using var host = fixture.CreateHost();
+        var settings = CreateSettings(fixture);
+        var status = new StatusRecorder();
+        using var queue = new DispatchQueue();
+        using var vm = new IntegrationsViewModel(host, status.Report, queue.Dispatch, settings);
+        var stale = new IntegrationPendingItemViewModel(new IntegrationPendingRequest(
+            "missing-request",
+            "ghost-client",
+            "Ghost Client",
+            new[] { "pad.full" },
+            Array.Empty<string>(),
+            DateTimeOffset.UtcNow));
+
+        vm.ApproveCommand.Execute(stale);
+
+        Assert.True(Pump(queue, () => !vm.IsBusy));
+        Assert.True(status.Last.IsError);
+        Assert.Contains("Approval failed for Ghost Client", status.Last.Message);
+        Assert.Contains("Nothing was granted", status.Last.Message);
+        Assert.Empty(vm.Grants);
+
+        vm.DenyCommand.Execute(stale);
+
+        Assert.True(Pump(queue, () => !vm.IsBusy));
+        Assert.True(status.Last.IsError);
+        Assert.Contains("no longer pending", status.Last.Message);
+        Assert.Contains("nothing was granted", status.Last.Message);
+    }
+
+    [Fact]
+    public async Task MainViewModel_TrayStatusAndEventSurfacePendingIntegrationApprovals()
+    {
+        using var fixture = new HostFixture();
+        ViewModelTestHelpers.AddDefaultDevices(fixture);
+        using var host = fixture.CreateHost();
+        var settings = CreateSettings(fixture);
+        var candidate = settings.Current.Clone();
+        candidate.Input.StartCaptureOnStartup = false;
+        Assert.True(settings.Save(candidate, host).Success);
+        var logHub = new LogHub(capacity: 50);
+        using var queue = new DispatchQueue();
+        var messages = new List<string>();
+        var vm = new MainViewModel(host, logHub, dispatch: queue.Dispatch, settingsService: settings);
+        vm.PendingApprovalRaised += (_, message) => messages.Add(message);
+        try
+        {
+            Assert.DoesNotContain("Approvals:", vm.TrayStatusText);
+            host.StartEmulation();
+            Assert.True(await host.SetIntegrationBridgeEnabledAsync(true));
+            Assert.True(Pump(queue, () => vm.Integrations.IsBridgeEnabled));
+
+            using var client = await RawClient.ConnectAsync(vm.Integrations.PipeName);
+            client.Send(Hello("wait-client", "Wait Client", "\"pad.full\""));
+            Assert.NotNull(await client.ReadLineAsync());
+            Assert.True(Pump(queue, () => vm.Integrations.PendingRequests.Count == 1));
+
+            var message = Assert.Single(messages);
+            Assert.Contains("Wait Client (wait-client)", message);
+            Assert.Contains("waiting for approval", message);
+            Assert.Contains("Approvals: 1", vm.TrayStatusText);
+
+            vm.Integrations.DenyCommand.Execute(vm.Integrations.PendingRequests[0]);
+            Assert.True(Pump(queue, () => !vm.Integrations.IsBusy && vm.Integrations.PendingRequests.Count == 0));
+
+            Assert.DoesNotContain("Approvals:", vm.TrayStatusText);
+            Assert.Single(messages);
+        }
+        finally
+        {
+            var exception = Record.Exception(vm.Dispose);
+            Assert.Null(exception);
+            if (host.IsEmulationStarted)
+            {
+                host.StopEmulation();
+            }
+        }
     }
 }

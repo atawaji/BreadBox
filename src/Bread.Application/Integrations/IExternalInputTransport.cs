@@ -52,6 +52,14 @@ public interface IExternalInputConnection : IAsyncDisposable
 
     /// <summary>Non-PII diagnostic label for logs, for example <c>pipe</c>.</summary>
     string RemoteLabel { get; }
+
+    /// <summary>
+    /// Identity of the executable on the client end of the connection, captured by the
+    /// transport before the connection is handed to the bridge, or null when it could not be
+    /// resolved. The bridge fails closed on <c>hello</c> with <c>identity-unavailable</c> when
+    /// this is null, and binds grants to this identity. Must be stable for the connection.
+    /// </summary>
+    IntegrationClientIdentity? ClientIdentity { get; }
 }
 
 /// <summary>

@@ -10,7 +10,7 @@
              TextElement.Foreground="{DynamicResource TextFillColorPrimaryBrush}"
              mc:Ignorable="d">
     <UserControl.Resources>
-        <Style x:Key="LabNumberBox" TargetType="TextBox">
+        <Style x:Key="LabNumberBox" TargetType="TextBox" BasedOn="{StaticResource DefaultTextBoxStyle}">
             <Setter Property="Width" Value="92" />
             <Setter Property="Margin" Value="0,2,0,0" />
             <Setter Property="HorizontalAlignment" Value="Left" />

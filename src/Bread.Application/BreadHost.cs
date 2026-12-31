@@ -4801,7 +4801,11 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink, 
         var observedTimestamp = e.TimestampTicks > 0
             ? e.TimestampTicks
             : _timeProvider.GetTimestamp();
-        if (_timeline.IsRecording)
+        // Raw input devices can report zero-delta movement packets (for example when a mouse
+        // is polled without moving). Live observers still see them, but timelines and macro
+        // recordings should not be polluted with "dx=0 dy=0" entries.
+        var hasMovementDelta = e.DeltaX != 0 || e.DeltaY != 0;
+        if (_timeline.IsRecording && hasMovementDelta)
         {
             _timeline.TryRecord(new TimelineEvent(
                 0,
@@ -4823,7 +4827,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink, 
                 e.DeltaY,
                 observedTimestamp));
 
-        if (_macroRecorder.IsRecording && IsMouseInRecordingScope(e.InputDevice))
+        if (hasMovementDelta && _macroRecorder.IsRecording && IsMouseInRecordingScope(e.InputDevice))
         {
             _macroRecorder.RecordMouseMovement(e.DeltaX, e.DeltaY, observedTimestamp);
         }
@@ -5521,13 +5525,34 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink, 
                 value));
         }
 
+        // Full-pad and analog-right ownership are mutually exclusive across clients. The check
+        // runs before any mutation so a refused apply leaves the caller's and the other
+        // client's state intact. A client switching from its own analog-right state to
+        // full-pad is allowed and releases its own analog contribution below.
+        if (_integrationAnalogRightOwner is { } analogOwner
+            && !string.Equals(analogOwner, clientId, StringComparison.Ordinal))
+        {
+            return IntegrationApplyResult.Fail(
+                ErrorCodes.AnalogRightBusy,
+                "the right stick is currently owned by another integration client.");
+        }
+
         // The frame is validated before the previous contribution is released so a refused
         // frame leaves the state the host already holds intact. Release and apply happen
         // under the mapping lock so a concurrent slot replacement cannot detach the output
-        // between the two.
+        // between the two. A client that already holds FullPad replaces its own contributor
+        // in place: releasing it first would push one neutral frame to the virtual controller
+        // on every state.set. Only a mode switch (analog-right to full-pad) releases first.
+        var wasFullPad = _integrationApplied.TryGetValue(clientId, out var previous)
+            && previous.Mode == IntegrationApplyMode.FullPad
+            && !string.Equals(_integrationAnalogRightOwner, clientId, StringComparison.Ordinal);
         lock (_mappingSync)
         {
-            ReleaseClientStateLocked(clientId, publishAnalog: true);
+            if (!wasFullPad)
+            {
+                ReleaseClientStateLocked(clientId, publishAnalog: true);
+            }
+
             GamepadPassthrough.Apply(slot.Output, IntegrationContributor(clientId), readings);
         }
 
@@ -5546,6 +5571,20 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink, 
             return IntegrationApplyResult.Fail(
                 ErrorCodes.AnalogRightBusy,
                 "the right stick is currently owned by another integration client.");
+        }
+
+        // A full-pad contributor owns the right stick as part of the whole pad, so analog-right
+        // cannot be applied while another client holds FullPad. The check runs before any
+        // mutation; the same client switching from FullPad to analog-right is allowed below.
+        foreach (var pair in _integrationApplied)
+        {
+            if (!string.Equals(pair.Key, clientId, StringComparison.Ordinal)
+                && pair.Value.Mode == IntegrationApplyMode.FullPad)
+            {
+                return IntegrationApplyResult.Fail(
+                    ErrorCodes.AnalogRightBusy,
+                    "a full-pad integration client is active; the right stick is unavailable.");
+            }
         }
 
         var x = controls.TryGetValue(Pad.RightStickX, out var rawX) ? rawX : 0.0;

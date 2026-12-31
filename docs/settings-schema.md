@@ -86,7 +86,7 @@ clamps `setup.resumeStep`, and canonicalizes hotkey gestures/keys.
 | `general.startMinimized` | `false` | boolean | Next launch (tray start). |
 | `general.minimizeToTray` | `true` | boolean | Shell window behavior. |
 | `general.closeToTray` | `true` | boolean | Shell window close behavior. |
-| `general.theme` | `"System"` | `System`, `Light`, `Dark` | Shell theme, applied on save. |
+| `general.theme` | `"System"` | `System`, `Light`, `Dark` | Shell theme. Selecting a value in Settings previews it immediately; saving persists and re-applies it. |
 | `general.language` | `"en-US"` | `en-US` only in this build | UI language. |
 | `general.uiMode` | `"Simple"` | `Simple`, `Expert` | Shell navigation density (live). |
 | `performance.processingMode` | `"Asynchronous"` | `Synchronous`, `Asynchronous`, `Performance`, `LowLatency`, `Conservative` | Next host composition (restart). |

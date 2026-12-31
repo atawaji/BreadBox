@@ -26,7 +26,10 @@
                  WindowStartupLocation="CenterScreen"
                  mc:Ignorable="d">
 
-    <Grid>
+    <!-- FluentWindow makes the window surface transparent over Mica once shown, and Mica follows the
+         Windows system theme rather than the app theme. Paint the root with the app background so the
+         chosen Light/Dark theme always wins visually (see ThemeService.Apply). -->
+    <Grid Background="{DynamicResource ApplicationBackgroundBrush}">
         <Grid.RowDefinitions>
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />

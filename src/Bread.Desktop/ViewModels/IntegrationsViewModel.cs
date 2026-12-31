@@ -1,7 +1,9 @@
 namespace Bread.Desktop.ViewModels;
 
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Windows;
 using Bread.Application;
 using Bread.Application.Integrations;
@@ -9,6 +11,50 @@ using Bread.Application.Settings;
 using Bread.Core.Common;
 using Bread.Core.Settings;
 using Bread.Desktop.Commands;
+
+/// <summary>One currently connected integration client shown on the Integrations page.</summary>
+public sealed class IntegrationConnectionItemViewModel
+{
+    public IntegrationConnectionItemViewModel(IntegrationConnectionView connection)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        ClientId = connection.ClientId;
+        ClientName = connection.ClientName;
+        ApprovalStateText = connection.Approved ? "Approved" : "Waiting for approval";
+        CapabilitiesText = connection.Approved
+            ? (connection.GrantedCapabilities.Count == 0
+                ? "No capabilities granted."
+                : "Capabilities: " + string.Join(", ", connection.GrantedCapabilities))
+            : "No capabilities granted yet.";
+        ConnectedAtText = "Connected " + connection.ConnectedAtUtc.ToLocalTime()
+            .ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+        HasIdentity = connection.ClientIdentity is not null;
+        ExecutablePathText = connection.ClientIdentity is { } identity
+            ? identity.ExecutablePath
+            : "Executable identity not recorded for this connection.";
+        ExecutableSha256Text = connection.ClientIdentity is { } identified
+            ? "SHA-256: " + identified.ExecutableSha256
+            : string.Empty;
+    }
+
+    public string ClientId { get; }
+
+    public string ClientName { get; }
+
+    public string ClientLabel => $"{ClientName} ({ClientId})";
+
+    public string ApprovalStateText { get; }
+
+    public string CapabilitiesText { get; }
+
+    public string ConnectedAtText { get; }
+
+    public bool HasIdentity { get; }
+
+    public string ExecutablePathText { get; }
+
+    public string ExecutableSha256Text { get; }
+}
 
 /// <summary>One approval request waiting for the user on the Integrations page.</summary>
 public sealed class IntegrationPendingItemViewModel
@@ -25,6 +71,13 @@ public sealed class IntegrationPendingItemViewModel
             : "Already granted: " + JoinCapabilities(request.AlreadyGranted);
         RequestedAtText = "Requested " + request.RequestedAtUtc.ToLocalTime()
             .ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+        HasIdentity = request.ClientIdentity is not null;
+        ExecutablePathText = request.ClientIdentity is { } identity
+            ? identity.ExecutablePath
+            : "Executable identity not recorded. This request cannot be approved.";
+        ExecutableSha256Text = request.ClientIdentity is { } identified
+            ? "SHA-256: " + identified.ExecutableSha256
+            : string.Empty;
     }
 
     public string RequestId { get; }
@@ -40,6 +93,12 @@ public sealed class IntegrationPendingItemViewModel
     public string AlreadyGrantedText { get; }
 
     public string RequestedAtText { get; }
+
+    public bool HasIdentity { get; }
+
+    public string ExecutablePathText { get; }
+
+    public string ExecutableSha256Text { get; }
 
     private static string JoinCapabilities(IReadOnlyList<string> capabilities) =>
         capabilities.Count == 0 ? "None" : string.Join(", ", capabilities);
@@ -59,6 +118,10 @@ public sealed class IntegrationGrantItemViewModel : ObservableObject
     private DateTimeOffset _lastSeenUtc;
     private string _approvedAtText;
     private string _lastSeenText;
+    private IntegrationClientIdentity? _clientIdentity;
+    private bool _hasIdentity;
+    private string _executablePathText;
+    private string _executableSha256Text;
 
     public IntegrationGrantItemViewModel(IntegrationGrantView grant)
     {
@@ -72,6 +135,10 @@ public sealed class IntegrationGrantItemViewModel : ObservableObject
         // Seconds precision: LastSeen is touched on every accepted frame and the item is
         // updated in place whenever the formatted value changes.
         _lastSeenText = FormatLastSeen(grant.LastSeenUtc);
+        _clientIdentity = grant.ClientIdentity;
+        _hasIdentity = grant.ClientIdentity is not null;
+        _executablePathText = FormatIdentityPath(grant.ClientIdentity);
+        _executableSha256Text = FormatIdentitySha256(grant.ClientIdentity);
     }
 
     public string ClientId { get; }
@@ -89,6 +156,15 @@ public sealed class IntegrationGrantItemViewModel : ObservableObject
     public string ApprovedAtText => _approvedAtText;
 
     public string LastSeenText => _lastSeenText;
+
+    /// <summary>False for legacy grants recorded before executable identity binding existed.</summary>
+    public bool HasIdentity => _hasIdentity;
+
+    /// <summary>Bound executable path, or an explanation that the legacy grant needs re-approval.</summary>
+    public string ExecutablePathText => _executablePathText;
+
+    /// <summary>SHA-256 line for identity-bound grants; empty for legacy grants.</summary>
+    public string ExecutableSha256Text => _executableSha256Text;
 
     /// <summary>
     /// Refreshes every displayed field from the latest bridge view of the same client,
@@ -141,6 +217,31 @@ public sealed class IntegrationGrantItemViewModel : ObservableObject
                 OnPropertyChanged(nameof(LastSeenText));
             }
         }
+
+        if (!Equals(_clientIdentity, grant.ClientIdentity))
+        {
+            _clientIdentity = grant.ClientIdentity;
+            var hasIdentity = grant.ClientIdentity is not null;
+            if (_hasIdentity != hasIdentity)
+            {
+                _hasIdentity = hasIdentity;
+                OnPropertyChanged(nameof(HasIdentity));
+            }
+
+            var pathText = FormatIdentityPath(grant.ClientIdentity);
+            if (!string.Equals(_executablePathText, pathText, StringComparison.Ordinal))
+            {
+                _executablePathText = pathText;
+                OnPropertyChanged(nameof(ExecutablePathText));
+            }
+
+            var shaText = FormatIdentitySha256(grant.ClientIdentity);
+            if (!string.Equals(_executableSha256Text, shaText, StringComparison.Ordinal))
+            {
+                _executableSha256Text = shaText;
+                OnPropertyChanged(nameof(ExecutableSha256Text));
+            }
+        }
     }
 
     private static string FormatCapabilities(IReadOnlyList<string> capabilities) =>
@@ -151,6 +252,14 @@ public sealed class IntegrationGrantItemViewModel : ObservableObject
 
     private static string FormatLastSeen(DateTimeOffset lastSeenUtc) =>
         "Last seen " + lastSeenUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+
+    private static string FormatIdentityPath(IntegrationClientIdentity? identity) =>
+        identity is null
+            ? "Legacy grant without an executable identity: re-approval required."
+            : "Executable: " + identity.ExecutablePath;
+
+    private static string FormatIdentitySha256(IntegrationClientIdentity? identity) =>
+        identity is null ? string.Empty : "SHA-256: " + identity.ExecutableSha256;
 }
 
 /// <summary>
@@ -165,7 +274,9 @@ public sealed class IntegrationsViewModel : ObservableObject, IDisposable
     private readonly StatusReporter _setStatus;
     private readonly Action<Action> _dispatch;
     private readonly SettingsService _settings;
+    private readonly Action<string> _docsOpener;
     private readonly List<string> _pendingSignature = new();
+    private readonly List<string> _connectionsSignature = new();
 
     private bool _disposed;
     private bool _isBusy;
@@ -208,22 +319,34 @@ public sealed class IntegrationsViewModel : ObservableObject, IDisposable
     /// <summary>Status prefix reported when writing the pipe name to the clipboard fails.</summary>
     public const string PipeNameCopyFailedPrefix = "Copying the integrations pipe name failed: ";
 
+    /// <summary>Status reported after the integrations client guide is opened.</summary>
+    public const string DocsOpenedMessage = "Opened the integrations client guide.";
+
+    /// <summary>Status prefix reported when opening the integrations client guide fails.</summary>
+    public const string DocsOpenFailedPrefix = "Opening the integrations client guide failed: ";
+
+    /// <summary>Repository-relative location of the integrations client guide.</summary>
+    public const string DocsRelativePath = "docs/integrations/client-guide.md";
+
     public IntegrationsViewModel(
         BreadHost host,
         StatusReporter setStatus,
         Action<Action> dispatch,
         SettingsService settingsService,
-        Action<string>? clipboardWriter = null)
+        Action<string>? clipboardWriter = null,
+        Action<string>? docsOpener = null)
     {
         _host = host ?? throw new ArgumentNullException(nameof(host));
         _setStatus = setStatus ?? throw new ArgumentNullException(nameof(setStatus));
         _dispatch = dispatch ?? throw new ArgumentNullException(nameof(dispatch));
         _settings = settingsService ?? throw new ArgumentNullException(nameof(settingsService));
         _clipboardWriter = clipboardWriter ?? Clipboard.SetText;
+        _docsOpener = docsOpener ?? OpenWithShell;
 
         ToggleBridgeCommand = new RelayCommand(ToggleBridge, () => !IsBusy);
         SaveTargetProcessCommand = new RelayCommand(SaveTargetProcess, () => CanEditTargetProcess);
         CopyPipeNameCommand = new RelayCommand(CopyPipeName, () => !string.IsNullOrEmpty(_pipeName));
+        OpenIntegrationsDocsCommand = new RelayCommand(OpenIntegrationsDocs);
         RefreshCommand = new RelayCommand(Refresh, () => !IsBusy);
         ApproveCommand = new RelayCommand<IntegrationPendingItemViewModel>(
             Approve,
@@ -241,6 +364,8 @@ public sealed class IntegrationsViewModel : ObservableObject, IDisposable
         Refresh();
     }
 
+    public ObservableCollection<IntegrationConnectionItemViewModel> ConnectedClients { get; } = new();
+
     public ObservableCollection<IntegrationPendingItemViewModel> PendingRequests { get; } = new();
 
     public ObservableCollection<IntegrationGrantItemViewModel> Grants { get; } = new();
@@ -250,6 +375,8 @@ public sealed class IntegrationsViewModel : ObservableObject, IDisposable
     public RelayCommand SaveTargetProcessCommand { get; }
 
     public RelayCommand CopyPipeNameCommand { get; }
+
+    public RelayCommand OpenIntegrationsDocsCommand { get; }
 
     public RelayCommand RefreshCommand { get; }
 
@@ -384,9 +511,13 @@ public sealed class IntegrationsViewModel : ObservableObject, IDisposable
 
     public bool CanEditAutoStart => !IsBusy;
 
+    public bool HasConnections => ConnectedClients.Count > 0;
+
     public bool HasPendingRequests => PendingRequests.Count > 0;
 
     public bool HasGrants => Grants.Count > 0;
+
+    public string ConnectionsEmptyText => "No clients are connected to the bridge.";
 
     public string PendingEmptyText => "No clients are waiting for approval.";
 
@@ -490,12 +621,14 @@ public sealed class IntegrationsViewModel : ObservableObject, IDisposable
         IntegrationBridgeStatus status;
         IReadOnlyList<IntegrationPendingRequest> pending;
         IReadOnlyList<IntegrationGrantView> grants;
+        IReadOnlyList<IntegrationConnectionView> connections;
         IntegrationStateSnapshot snapshot;
         try
         {
             status = _host.Integrations.GetStatus();
             pending = _host.Integrations.GetPendingRequests();
             grants = _host.Integrations.GetGrants();
+            connections = _host.Integrations.GetConnections();
             snapshot = _host.GetIntegrationStateSnapshot();
         }
         catch (ObjectDisposedException)
@@ -514,6 +647,7 @@ public sealed class IntegrationsViewModel : ObservableObject, IDisposable
 
         ApplyStatusText(status, snapshot);
         ApplyDiagnostics(status);
+        ApplyConnections(connections);
         ApplyPending(pending);
         ApplyGrants(grants);
         RaiseCommandStates();
@@ -536,9 +670,12 @@ public sealed class IntegrationsViewModel : ObservableObject, IDisposable
         }
 
         _settings.Changed -= OnSettingsSaved;
+        ConnectedClients.Clear();
         PendingRequests.Clear();
         Grants.Clear();
+        _connectionsSignature.Clear();
         _pendingSignature.Clear();
+        OnPropertyChanged(nameof(HasConnections));
         OnPropertyChanged(nameof(HasPendingRequests));
         OnPropertyChanged(nameof(HasGrants));
         GC.SuppressFinalize(this);
@@ -625,6 +762,33 @@ public sealed class IntegrationsViewModel : ObservableObject, IDisposable
             : status.TargetProcessGateOpen
                 ? $"Open ({status.TargetProcess} is running)"
                 : $"Closed (waiting for {status.TargetProcess})";
+    }
+
+    private void ApplyConnections(IReadOnlyList<IntegrationConnectionView> connections)
+    {
+        // Connections change only when a client connects, disconnects, is approved or is
+        // revoked; state frames raise Changed without touching this list. The rows have no
+        // interactive controls, so a signature change rebuilds them in one pass.
+        var signature = new List<string>(connections.Count);
+        foreach (var connection in connections)
+        {
+            signature.Add(DescribeConnection(connection));
+        }
+
+        if (signature.SequenceEqual(_connectionsSignature))
+        {
+            return;
+        }
+
+        _connectionsSignature.Clear();
+        _connectionsSignature.AddRange(signature);
+        ConnectedClients.Clear();
+        foreach (var connection in connections)
+        {
+            ConnectedClients.Add(new IntegrationConnectionItemViewModel(connection));
+        }
+
+        OnPropertyChanged(nameof(HasConnections));
     }
 
     private void ApplyPending(IReadOnlyList<IntegrationPendingRequest> pending)
@@ -719,7 +883,25 @@ public sealed class IntegrationsViewModel : ObservableObject, IDisposable
             request.ClientName,
             string.Join(",", request.RequestedCapabilities),
             string.Join(",", request.AlreadyGranted),
-            request.RequestedAtUtc.UtcTicks.ToString(CultureInfo.InvariantCulture));
+            request.RequestedAtUtc.UtcTicks.ToString(CultureInfo.InvariantCulture),
+            request.ClientIdentity?.ExecutablePath ?? string.Empty,
+            request.ClientIdentity?.ExecutableSha256 ?? string.Empty,
+            request.ClientIdentity?.ExecutableSizeBytes.ToString(CultureInfo.InvariantCulture) ?? string.Empty);
+
+    private static string DescribeConnection(IntegrationConnectionView connection)
+    {
+        var identity = connection.ClientIdentity;
+        return string.Join(
+            "|",
+            connection.ClientId,
+            connection.ClientName,
+            connection.Approved ? "1" : "0",
+            string.Join(",", connection.GrantedCapabilities),
+            connection.ConnectedAtUtc.UtcTicks.ToString(CultureInfo.InvariantCulture),
+            identity?.ExecutablePath ?? string.Empty,
+            identity?.ExecutableSha256 ?? string.Empty,
+            identity?.ExecutableSizeBytes.ToString(CultureInfo.InvariantCulture) ?? string.Empty);
+    }
 
     private void SetTargetProcessDirty(bool value)
     {
@@ -998,6 +1180,49 @@ public sealed class IntegrationsViewModel : ObservableObject, IDisposable
         }
     }
 
+    private void OpenIntegrationsDocs()
+    {
+        try
+        {
+            _docsOpener(ResolveDocsTarget());
+            _setStatus(DocsOpenedMessage);
+        }
+        catch (Exception exception)
+        {
+            _setStatus(DocsOpenFailedPrefix + exception.Message, true);
+        }
+    }
+
+    /// <summary>
+    /// Locates the integrations client guide next to the application or in an enclosing
+    /// repository checkout (development and portable layouts); otherwise falls back to the
+    /// repository page for the guide.
+    /// </summary>
+    private static string ResolveDocsTarget()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        for (var depth = 0; directory is not null && depth < 8; depth++, directory = directory.Parent)
+        {
+            var candidate = Path.Combine(directory.FullName, "docs", "integrations", "client-guide.md");
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return AboutViewModel.RepositoryUrlValue + "/blob/main/" + DocsRelativePath;
+    }
+
+    private static void OpenWithShell(string target)
+    {
+        Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+    }
+
+    private static string ApproveFailureMessage(IntegrationPendingItemViewModel item) =>
+        $"Approval failed for {item.ClientName} ({item.ClientId}). Nothing was granted. "
+        + "The client may have disconnected or changed executable, the request may have expired or been superseded, "
+        + "or the grants file could not be written; a request that is still listed can be retried.";
+
     private void Approve(IntegrationPendingItemViewModel? item)
     {
         if (item is null)
@@ -1008,7 +1233,7 @@ public sealed class IntegrationsViewModel : ObservableObject, IDisposable
         RunBridgeAction(
             () => _host.Integrations.ApproveAsync(item.RequestId),
             $"Approved {item.ClientName} ({item.ClientId}).",
-            $"The request from {item.ClientName} is no longer pending.");
+            ApproveFailureMessage(item));
     }
 
     private void Deny(IntegrationPendingItemViewModel? item)
@@ -1020,8 +1245,8 @@ public sealed class IntegrationsViewModel : ObservableObject, IDisposable
 
         RunBridgeAction(
             () => _host.Integrations.DenyAsync(item.RequestId),
-            $"Denied {item.ClientName} ({item.ClientId}).",
-            $"The request from {item.ClientName} is no longer pending.");
+            $"Denied {item.ClientName} ({item.ClientId}). Nothing was granted.",
+            $"The request from {item.ClientName} is no longer pending and nothing was granted.");
     }
 
     private void Revoke(IntegrationGrantItemViewModel? item)

@@ -200,6 +200,153 @@ public class IntegrationsHostTests
     }
 
     [Fact]
+    public async Task ApplyFullPad_RefreshBySameClient_DoesNotPulseNeutral()
+    {
+        using var fixture = new HostFixture();
+        AddDefaultDevices(fixture);
+        using var host = fixture.CreateHost();
+        try
+        {
+            host.StartEmulation();
+            Assert.True(await host.SetIntegrationBridgeEnabledAsync(true));
+            var slot = Assert.Single(host.EmulationManager.Slots);
+            var gamepad = Assert.IsType<FakeVirtualGamepad>(slot.Gamepad);
+
+            Assert.True(host.ApplyContributorState(
+                "client-refresh",
+                new[] { Capabilities.PadFull },
+                Controls((Pad.FaceSouth, 1.0))).Applied);
+            Assert.True(gamepad.GetButtonState((uint)XboxButton.A));
+
+            var writesBefore = gamepad.ButtonWrites.Count;
+            Assert.True(host.ApplyContributorState(
+                "client-refresh",
+                new[] { Capabilities.PadFull },
+                Controls((Pad.FaceSouth, 1.0), (Pad.FaceEast, 1.0))).Applied);
+
+            var writesAfter = gamepad.ButtonWrites.Skip(writesBefore).ToArray();
+            Assert.DoesNotContain(writesAfter, write => write.Button == (uint)XboxButton.A && !write.Value);
+            Assert.Contains(writesAfter, write => write.Button == (uint)XboxButton.B && write.Value);
+            Assert.True(gamepad.GetButtonState((uint)XboxButton.A));
+            Assert.True(gamepad.GetButtonState((uint)XboxButton.B));
+        }
+        finally
+        {
+            if (host.IsEmulationStarted)
+            {
+                host.StopEmulation();
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ApplyFullPad_WhileAnotherClientOwnsAnalogRight_ReturnsBusy()
+    {
+        using var fixture = new HostFixture();
+        AddDefaultDevices(fixture);
+        using var host = fixture.CreateHost();
+        try
+        {
+            host.StartEmulation();
+            Assert.True(await host.SetIntegrationBridgeEnabledAsync(true));
+            var slot = Assert.Single(host.EmulationManager.Slots);
+            var gamepad = Assert.IsType<FakeVirtualGamepad>(slot.Gamepad);
+
+            Assert.True(host.ApplyContributorState(
+                "client-analog",
+                new[] { Capabilities.PadAnalogRight },
+                Controls((Pad.RightStickX, 1.0))).Applied);
+
+            var blocked = host.ApplyContributorState(
+                "client-full",
+                new[] { Capabilities.PadFull },
+                Controls((Pad.FaceSouth, 1.0)));
+            Assert.False(blocked.Applied);
+            Assert.Equal(ErrorCodes.AnalogRightBusy, blocked.ErrorCode);
+            Assert.False(gamepad.GetButtonState((uint)XboxButton.A));
+            Assert.True(gamepad.GetAxisState((uint)XboxAxis.Rx) > 0);
+            Assert.True(host.ReleaseContributorState("client-analog"));
+            Assert.Equal(0, gamepad.GetAxisState((uint)XboxAxis.Rx));
+
+            var retry = host.ApplyContributorState(
+                "client-full",
+                new[] { Capabilities.PadFull },
+                Controls((Pad.FaceSouth, 1.0)));
+            Assert.True(retry.Applied);
+            Assert.True(gamepad.GetButtonState((uint)XboxButton.A));
+        }
+        finally
+        {
+            if (host.IsEmulationStarted)
+            {
+                host.StopEmulation();
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ApplyAnalogRight_WhileAnotherClientHoldsFullPad_ReturnsBusy()
+    {
+        using var fixture = new HostFixture();
+        AddDefaultDevices(fixture);
+        using var host = fixture.CreateHost();
+        try
+        {
+            host.StartEmulation();
+            Assert.True(await host.SetIntegrationBridgeEnabledAsync(true));
+            var slot = Assert.Single(host.EmulationManager.Slots);
+            var gamepad = Assert.IsType<FakeVirtualGamepad>(slot.Gamepad);
+
+            Assert.True(host.ApplyContributorState(
+                "client-full",
+                new[] { Capabilities.PadFull },
+                Controls((Pad.FaceSouth, 1.0))).Applied);
+
+            var blocked = host.ApplyContributorState(
+                "client-analog",
+                new[] { Capabilities.PadAnalogRight },
+                Controls((Pad.RightStickX, 1.0)));
+            Assert.False(blocked.Applied);
+            Assert.Equal(ErrorCodes.AnalogRightBusy, blocked.ErrorCode);
+            Assert.Equal(0, gamepad.GetAxisState((uint)XboxAxis.Rx));
+            Assert.True(gamepad.GetButtonState((uint)XboxButton.A));
+            Assert.False(host.ReleaseContributorState("client-analog"));
+
+            // A second full-pad contributor is still allowed (full-pad contributors merge).
+            Assert.True(host.ApplyContributorState(
+                "client-full-two",
+                new[] { Capabilities.PadFull },
+                Controls((Pad.FaceEast, 1.0))).Applied);
+            Assert.True(gamepad.GetButtonState((uint)XboxButton.B));
+
+            // Switching to analog-right is refused while any other full-pad client remains.
+            var stillBlocked = host.ApplyContributorState(
+                "client-full",
+                new[] { Capabilities.PadAnalogRight },
+                Controls((Pad.RightStickX, 1.0)));
+            Assert.False(stillBlocked.Applied);
+            Assert.Equal(ErrorCodes.AnalogRightBusy, stillBlocked.ErrorCode);
+            Assert.True(gamepad.GetButtonState((uint)XboxButton.A));
+
+            Assert.True(host.ReleaseContributorState("client-full-two"));
+            var allowed = host.ApplyContributorState(
+                "client-full",
+                new[] { Capabilities.PadAnalogRight },
+                Controls((Pad.RightStickX, 1.0)));
+            Assert.True(allowed.Applied);
+            Assert.False(gamepad.GetButtonState((uint)XboxButton.A));
+            Assert.True(gamepad.GetAxisState((uint)XboxAxis.Rx) > 0);
+        }
+        finally
+        {
+            if (host.IsEmulationStarted)
+            {
+                host.StopEmulation();
+            }
+        }
+    }
+
+    [Fact]
     public async Task Apply_SwitchingModes_ReleasesPreviousModeState()
     {
         using var fixture = new HostFixture();

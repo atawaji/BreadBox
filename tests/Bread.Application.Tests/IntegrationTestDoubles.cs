@@ -162,7 +162,13 @@ internal sealed class FakeExternalInputTransport : IExternalInputTransport
         }
     }
 
-    public FakeExternalInputConnection Connect()
+    public FakeExternalInputConnection Connect() => Connect(FakeExternalInputConnection.DefaultIdentity);
+
+    /// <summary>
+    /// Connects a fake client whose resolved executable identity is <paramref name="identity"/>;
+    /// pass null to simulate a peer whose identity could not be resolved.
+    /// </summary>
+    public FakeExternalInputConnection Connect(IntegrationClientIdentity? identity)
     {
         Func<IExternalInputConnection, CancellationToken, Task>? callback;
         CancellationToken token;
@@ -172,7 +178,7 @@ internal sealed class FakeExternalInputTransport : IExternalInputTransport
             token = _stopCts?.Token ?? CancellationToken.None;
         }
 
-        var connection = new FakeExternalInputConnection();
+        var connection = new FakeExternalInputConnection { ClientIdentity = identity };
         lock (_lock)
         {
             _connections.Add(connection);
@@ -192,6 +198,14 @@ internal sealed class FakeExternalInputConnection : IExternalInputConnection
     private readonly CancellationTokenSource _disposeCts = new();
     private TaskCompletionSource _signal = NewSignal();
     private int _disposed;
+
+    /// <summary>Synthetic executable identity used by fake connections unless a test overrides it.</summary>
+    public static IntegrationClientIdentity DefaultIdentity { get; } = IntegrationClientIdentity.TryCreate(
+        @"C:\Fake\bread-fake-client.exe",
+        new string('a', IntegrationClientIdentity.Sha256HexLength),
+        123456)!;
+
+    public IntegrationClientIdentity? ClientIdentity { get; set; } = DefaultIdentity;
 
     public Task HandlerTask { get; set; } = Task.CompletedTask;
 

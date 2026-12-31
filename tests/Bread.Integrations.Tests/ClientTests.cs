@@ -675,6 +675,35 @@ public sealed class ClientTests
             RequestedCapabilities = DefaultCapabilities,
             ClientName = " ",
         }));
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => new BreadIntegrationClient(new BreadIntegrationClientOptions
+        {
+            ClientId = "aim-assist",
+            RequestedCapabilities = DefaultCapabilities,
+            KeepAliveInterval = TimeSpan.FromMilliseconds(-1),
+        }));
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => new BreadIntegrationClient(new BreadIntegrationClientOptions
+        {
+            ClientId = "aim-assist",
+            RequestedCapabilities = DefaultCapabilities,
+            ReconnectInitialDelay = TimeSpan.Zero,
+        }));
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => new BreadIntegrationClient(new BreadIntegrationClientOptions
+        {
+            ClientId = "aim-assist",
+            RequestedCapabilities = DefaultCapabilities,
+            ReconnectInitialDelay = TimeSpan.FromSeconds(5),
+            ReconnectMaxDelay = TimeSpan.FromSeconds(1),
+        }));
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => new BreadIntegrationClient(new BreadIntegrationClientOptions
+        {
+            ClientId = "aim-assist",
+            RequestedCapabilities = DefaultCapabilities,
+            ReconnectMaxAttempts = -1,
+        }));
     }
 
     [Fact]
@@ -690,6 +719,11 @@ public sealed class ClientTests
         Assert.Equal(BreadPipeName.ForCurrentUser(), options.EffectivePipeName);
         Assert.Equal(TimeSpan.FromSeconds(5), options.ConnectTimeout);
         Assert.Equal(TimeSpan.FromSeconds(10), options.RequestTimeout);
+        Assert.Equal(TimeSpan.FromSeconds(15), options.KeepAliveInterval);
+        Assert.False(options.AutoReconnect);
+        Assert.Equal(TimeSpan.FromSeconds(1), options.ReconnectInitialDelay);
+        Assert.Equal(TimeSpan.FromSeconds(30), options.ReconnectMaxDelay);
+        Assert.Equal(0, options.ReconnectMaxAttempts);
     }
 
     [Fact]
@@ -1081,6 +1115,1050 @@ public sealed class ClientTests
         Assert.Equal("{\"v\":1}", Encoding.UTF8.GetString(first!));
         Assert.Null(await reader.ReadLineAsync(CancellationToken.None));
     }
+
+    [Fact]
+    public async Task DisposeAsync_WhenApproved_WritesStateReleaseBeforeClosing()
+    {
+        var (client, server) = await ConnectApprovedAsync();
+        await client.SetStateAsync(new Dictionary<string, double> { [Pad.RightStickX] = 0.25 });
+        var state = await server.ReadClientMessageAsync();
+        Assert.Equal(MessageTypes.StateSet, state.Type);
+
+        await client.DisposeAsync();
+
+        var release = await server.ReadClientMessageAsync();
+        Assert.Equal(MessageTypes.StateRelease, release.Type);
+        Assert.Equal(IntegrationClientState.Disconnected, client.State);
+        Assert.True(server.IsDisposed);
+    }
+
+    [Fact]
+    public async Task DisposeAsync_WhilePendingApproval_DoesNotWriteStateRelease()
+    {
+        var (client, server) = CreateClient();
+        var connectTask = client.ConnectAsync();
+        await server.ReadClientMessageAsync();
+        server.SendMessage(IntegrationWireMessage.ApprovalPending(
+            "aim-assist",
+            "req-1",
+            DefaultCapabilities,
+            Array.Empty<string>()));
+        await WaitUntilAsync(() => client.State == IntegrationClientState.PendingApproval);
+
+        await client.DisposeAsync();
+
+        var error = await Assert.ThrowsAsync<IntegrationClientException>(() => connectTask);
+        Assert.Equal("disconnected", error.ErrorCode);
+        Assert.Equal(IntegrationClientState.Disconnected, client.State);
+        Assert.False(server.TryReadClientLine(out _));
+    }
+
+    [Fact]
+    public async Task KeepAlive_SendsPeriodicPings_AndStaysApprovedWhenPongsArrive()
+    {
+        var (client, server) = await ConnectApprovedAsync(configure: options =>
+        {
+            options.KeepAliveInterval = TimeSpan.FromMilliseconds(25);
+            options.RequestTimeout = TimeSpan.FromMilliseconds(500);
+        });
+
+        try
+        {
+            for (var expected = 1; expected <= 2; expected++)
+            {
+                var ping = await server.ReadClientMessageAsync(4000);
+                Assert.Equal(MessageTypes.Ping, ping.Type);
+                Assert.Equal(expected, ping.Id);
+                server.SendMessage(IntegrationWireMessage.Pong(ping.Id!.Value));
+            }
+
+            Assert.True(server.WriteCallCount >= 2);
+            Assert.Equal(IntegrationClientState.Approved, client.State);
+            Assert.Null(client.LastErrorCode);
+            Assert.Null(client.LastError);
+        }
+        finally
+        {
+            await client.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task KeepAlive_NoPong_ClosesConnectionWithTimeout()
+    {
+        var (client, server) = await ConnectApprovedAsync(configure: options =>
+        {
+            options.KeepAliveInterval = TimeSpan.FromMilliseconds(25);
+            options.RequestTimeout = TimeSpan.FromMilliseconds(60);
+        });
+
+        var ping = await server.ReadClientMessageAsync(4000);
+        Assert.Equal(MessageTypes.Ping, ping.Type);
+
+        await WaitUntilAsync(() => client.State == IntegrationClientState.Disconnected);
+        Assert.Equal("timeout", client.LastErrorCode);
+        Assert.Contains("keepalive", client.LastError ?? string.Empty, StringComparison.Ordinal);
+        Assert.False(client.IsApproved);
+        Assert.Empty(client.GrantedCapabilities);
+        await WaitUntilAsync(() => server.IsDisposed);
+    }
+
+    [Fact]
+    public async Task KeepAlive_ZeroInterval_DisablesThePingLoop()
+    {
+        var (client, server) = await ConnectApprovedAsync(configure: options => options.KeepAliveInterval = TimeSpan.Zero);
+
+        await Task.Delay(120);
+
+        Assert.False(server.TryReadClientLine(out _));
+        Assert.Equal(IntegrationClientState.Approved, client.State);
+        await client.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task AutoReconnect_AfterServerClose_ReconnectsAndRaisesEvents()
+    {
+        var first = new FakeServerStream();
+        var second = new FakeServerStream();
+        var calls = 0;
+        var options = new BreadIntegrationClientOptions
+        {
+            ClientId = "aim-assist",
+            ClientName = "Aim Assist",
+            RequestedCapabilities = new[] { Capabilities.PadAnalogRight },
+            StreamFactory = _ =>
+            {
+                var call = Interlocked.Increment(ref calls);
+                return Task.FromResult<Stream>(call == 1 ? first : second);
+            },
+            ConnectTimeout = TimeSpan.FromMilliseconds(500),
+            RequestTimeout = TimeSpan.FromMilliseconds(500),
+            KeepAliveInterval = TimeSpan.Zero,
+            AutoReconnect = true,
+            ReconnectInitialDelay = TimeSpan.FromMilliseconds(20),
+            ReconnectMaxDelay = TimeSpan.FromMilliseconds(80),
+        };
+        await using var client = new BreadIntegrationClient(options);
+        var states = new List<IntegrationClientState>();
+        var reconnecting = 0;
+        var reconnected = 0;
+        client.StateChanged += c =>
+        {
+            lock (states)
+            {
+                states.Add(c.State);
+            }
+        };
+        client.Reconnecting += _ => Interlocked.Increment(ref reconnecting);
+        client.Reconnected += _ => Interlocked.Increment(ref reconnected);
+
+        var connectTask = client.ConnectAsync();
+        var hello1 = await first.ReadClientMessageAsync();
+        Assert.Equal(MessageTypes.Hello, hello1.Type);
+        first.SendMessage(HelloOk(new[] { Capabilities.PadAnalogRight }));
+        await connectTask;
+        await client.SetStateAsync(new Dictionary<string, double> { [Pad.RightStickX] = 0.1 });
+        var state1 = await first.ReadClientMessageAsync();
+        Assert.Equal(1, state1.Seq);
+
+        first.CloseFromServer();
+        // Wait on the recorded state history instead of sampling client.State: Reconnecting is held
+        // only for the 20 ms initial reconnect delay, so a 10 ms poll can miss it under load.
+        await WaitUntilAsync(() =>
+        {
+            lock (states)
+            {
+                return states.Contains(IntegrationClientState.Reconnecting);
+            }
+        });
+        Assert.False(client.IsApproved);
+        Assert.Empty(client.GrantedCapabilities);
+        await WaitUntilAsync(() => Volatile.Read(ref reconnecting) >= 1);
+
+        var hello2 = await second.ReadClientMessageAsync(4000);
+        Assert.Equal(MessageTypes.Hello, hello2.Type);
+        second.SendMessage(HelloOk(new[] { Capabilities.PadAnalogRight }));
+        await WaitUntilAsync(() => client.State == IntegrationClientState.Approved);
+        await WaitUntilAsync(() => Volatile.Read(ref reconnected) == 1);
+
+        Assert.Equal(2, Volatile.Read(ref calls));
+        Assert.Equal(new[] { Capabilities.PadAnalogRight }, client.GrantedCapabilities);
+        lock (states)
+        {
+            Assert.Contains(IntegrationClientState.Reconnecting, states);
+            Assert.Contains(IntegrationClientState.Connecting, states);
+            Assert.Equal(IntegrationClientState.Approved, states[^1]);
+            Assert.Equal(
+                IntegrationClientState.Connecting,
+                states[states.IndexOf(IntegrationClientState.Reconnecting) + 1]);
+        }
+
+        await client.SetStateAsync(new Dictionary<string, double> { [Pad.RightStickX] = 0.2 });
+        var state2 = await second.ReadClientMessageAsync();
+        Assert.Equal(1, state2.Seq);
+    }
+
+    [Fact]
+    public async Task AutoReconnect_RetriesFailedAttemptWithBackoff_ThenApproves()
+    {
+        var first = new FakeServerStream();
+        var second = new FakeServerStream();
+        var third = new FakeServerStream();
+        second.CloseFromServer();
+        var calls = 0;
+        var options = new BreadIntegrationClientOptions
+        {
+            ClientId = "aim-assist",
+            RequestedCapabilities = DefaultCapabilities,
+            StreamFactory = _ =>
+            {
+                var call = Interlocked.Increment(ref calls);
+                return Task.FromResult<Stream>(call switch { 1 => first, 2 => second, _ => third });
+            },
+            ConnectTimeout = TimeSpan.FromMilliseconds(500),
+            RequestTimeout = TimeSpan.FromMilliseconds(500),
+            KeepAliveInterval = TimeSpan.Zero,
+            AutoReconnect = true,
+            ReconnectInitialDelay = TimeSpan.FromMilliseconds(10),
+            ReconnectMaxDelay = TimeSpan.FromMilliseconds(40),
+        };
+        await using var client = new BreadIntegrationClient(options);
+        var reconnecting = 0;
+        var reconnected = 0;
+        var states = new List<IntegrationClientState>();
+        client.StateChanged += c =>
+        {
+            lock (states)
+            {
+                states.Add(c.State);
+            }
+        };
+        client.Reconnecting += _ => Interlocked.Increment(ref reconnecting);
+        client.Reconnected += _ => Interlocked.Increment(ref reconnected);
+
+        var connectTask = client.ConnectAsync();
+        var hello1 = await first.ReadClientMessageAsync();
+        Assert.Equal(MessageTypes.Hello, hello1.Type);
+        first.SendMessage(HelloOk());
+        await connectTask;
+
+        first.CloseFromServer();
+
+        var hello3 = await third.ReadClientMessageAsync(4000);
+        Assert.Equal(MessageTypes.Hello, hello3.Type);
+        third.SendMessage(HelloOk());
+        await WaitUntilAsync(() => client.State == IntegrationClientState.Approved);
+        await WaitUntilAsync(() => Volatile.Read(ref reconnected) == 1);
+
+        Assert.Equal(3, Volatile.Read(ref calls));
+        Assert.Equal(2, Volatile.Read(ref reconnecting));
+        lock (states)
+        {
+            Assert.Equal(
+                new[]
+                {
+                    IntegrationClientState.Connecting,
+                    IntegrationClientState.Approved,
+                    IntegrationClientState.Reconnecting,
+                    IntegrationClientState.Connecting,
+                    IntegrationClientState.Failed,
+                    IntegrationClientState.Reconnecting,
+                    IntegrationClientState.Connecting,
+                    IntegrationClientState.Approved,
+                },
+                states);
+        }
+    }
+
+    [Fact]
+    public async Task AutoReconnect_KeepAliveTimeout_ReconnectsOnNewTransport()
+    {
+        var first = new FakeServerStream();
+        var second = new FakeServerStream();
+        var calls = 0;
+        var reconnected = 0;
+        var options = new BreadIntegrationClientOptions
+        {
+            ClientId = "aim-assist",
+            RequestedCapabilities = DefaultCapabilities,
+            StreamFactory = _ =>
+            {
+                var call = Interlocked.Increment(ref calls);
+                return Task.FromResult<Stream>(call == 1 ? first : second);
+            },
+            ConnectTimeout = TimeSpan.FromMilliseconds(500),
+            RequestTimeout = TimeSpan.FromMilliseconds(60),
+            KeepAliveInterval = TimeSpan.FromMilliseconds(25),
+            AutoReconnect = true,
+            ReconnectInitialDelay = TimeSpan.FromMilliseconds(20),
+            ReconnectMaxDelay = TimeSpan.FromMilliseconds(80),
+        };
+        await using var client = new BreadIntegrationClient(options);
+        client.Reconnected += _ => Interlocked.Increment(ref reconnected);
+
+        var connectTask = client.ConnectAsync();
+        await first.ReadClientMessageAsync();
+        first.SendMessage(HelloOk());
+        await connectTask;
+
+        var ping = await first.ReadClientMessageAsync(4000);
+        Assert.Equal(MessageTypes.Ping, ping.Type);
+
+        var hello2 = await second.ReadClientMessageAsync(4000);
+        Assert.Equal(MessageTypes.Hello, hello2.Type);
+        second.SendMessage(HelloOk());
+        await WaitUntilAsync(() => client.State == IntegrationClientState.Approved);
+        await WaitUntilAsync(() => Volatile.Read(ref reconnected) == 1);
+        Assert.Equal(2, Volatile.Read(ref calls));
+    }
+
+    [Fact]
+    public async Task AutoReconnect_StopsOnHandshakeDenial()
+    {
+        var first = new FakeServerStream();
+        var second = new FakeServerStream();
+        var calls = 0;
+        var options = new BreadIntegrationClientOptions
+        {
+            ClientId = "aim-assist",
+            RequestedCapabilities = DefaultCapabilities,
+            StreamFactory = _ =>
+            {
+                var call = Interlocked.Increment(ref calls);
+                return Task.FromResult<Stream>(call == 1 ? first : second);
+            },
+            ConnectTimeout = TimeSpan.FromMilliseconds(500),
+            RequestTimeout = TimeSpan.FromMilliseconds(500),
+            KeepAliveInterval = TimeSpan.Zero,
+            AutoReconnect = true,
+            ReconnectInitialDelay = TimeSpan.FromMilliseconds(10),
+            ReconnectMaxDelay = TimeSpan.FromMilliseconds(40),
+            ReconnectMaxAttempts = 3,
+        };
+        await using var client = new BreadIntegrationClient(options);
+
+        var connectTask = client.ConnectAsync();
+        await first.ReadClientMessageAsync();
+        first.SendMessage(HelloOk());
+        await connectTask;
+
+        first.CloseFromServer();
+
+        var hello2 = await second.ReadClientMessageAsync(4000);
+        Assert.Equal(MessageTypes.Hello, hello2.Type);
+        second.SendMessage(IntegrationWireMessage.ApprovalPending(
+            "aim-assist",
+            "req-1",
+            DefaultCapabilities,
+            Array.Empty<string>()));
+        await WaitUntilAsync(() => client.State == IntegrationClientState.PendingApproval);
+        second.SendMessage(IntegrationWireMessage.ApprovalResultDenied("req-1", ApprovalReasons.Denied));
+
+        await WaitUntilAsync(() => client.State == IntegrationClientState.Denied);
+        await Task.Delay(120);
+        Assert.Equal(2, Volatile.Read(ref calls));
+        Assert.Equal(IntegrationClientState.Denied, client.State);
+        Assert.Equal(ApprovalReasons.Denied, client.LastErrorCode);
+    }
+
+    [Fact]
+    public async Task AutoReconnect_StopsAfterMaxAttempts()
+    {
+        var first = new FakeServerStream();
+        var calls = 0;
+        var options = new BreadIntegrationClientOptions
+        {
+            ClientId = "aim-assist",
+            RequestedCapabilities = DefaultCapabilities,
+            StreamFactory = _ =>
+            {
+                var call = Interlocked.Increment(ref calls);
+                if (call == 1)
+                {
+                    return Task.FromResult<Stream>(first);
+                }
+
+                var failed = new FakeServerStream();
+                failed.CloseFromServer();
+                return Task.FromResult<Stream>(failed);
+            },
+            ConnectTimeout = TimeSpan.FromMilliseconds(500),
+            RequestTimeout = TimeSpan.FromMilliseconds(500),
+            KeepAliveInterval = TimeSpan.Zero,
+            AutoReconnect = true,
+            ReconnectInitialDelay = TimeSpan.FromMilliseconds(10),
+            ReconnectMaxDelay = TimeSpan.FromMilliseconds(20),
+            ReconnectMaxAttempts = 2,
+        };
+        await using var client = new BreadIntegrationClient(options);
+
+        var connectTask = client.ConnectAsync();
+        await first.ReadClientMessageAsync();
+        first.SendMessage(HelloOk());
+        await connectTask;
+
+        first.CloseFromServer();
+        await WaitUntilAsync(() => client.State == IntegrationClientState.Disconnected, 4000);
+        Assert.Equal(3, Volatile.Read(ref calls));
+        Assert.Equal("disconnected", client.LastErrorCode);
+
+        await Task.Delay(120);
+        Assert.Equal(3, Volatile.Read(ref calls));
+        Assert.Equal(IntegrationClientState.Disconnected, client.State);
+    }
+
+    [Fact]
+    public async Task Connect_TransportFailure_WithAutoReconnect_RetriesInBackground()
+    {
+        var server = new FakeServerStream();
+        var calls = 0;
+        var options = new BreadIntegrationClientOptions
+        {
+            ClientId = "aim-assist",
+            RequestedCapabilities = DefaultCapabilities,
+            StreamFactory = _ =>
+            {
+                var call = Interlocked.Increment(ref calls);
+                return call == 1
+                    ? Task.FromException<Stream>(new IOException("pipe missing"))
+                    : Task.FromResult<Stream>(server);
+            },
+            ConnectTimeout = TimeSpan.FromMilliseconds(500),
+            RequestTimeout = TimeSpan.FromMilliseconds(500),
+            KeepAliveInterval = TimeSpan.Zero,
+            AutoReconnect = true,
+            ReconnectInitialDelay = TimeSpan.FromMilliseconds(150),
+            ReconnectMaxDelay = TimeSpan.FromMilliseconds(400),
+        };
+        await using var client = new BreadIntegrationClient(options);
+
+        var error = await Assert.ThrowsAsync<IntegrationClientException>(() => client.ConnectAsync());
+        Assert.Equal("disconnected", error.ErrorCode);
+        Assert.Equal(IntegrationClientState.Reconnecting, client.State);
+
+        var hello = await server.ReadClientMessageAsync(4000);
+        Assert.Equal(MessageTypes.Hello, hello.Type);
+        server.SendMessage(HelloOk());
+        await WaitUntilAsync(() => client.State == IntegrationClientState.Approved);
+        Assert.Equal(2, Volatile.Read(ref calls));
+    }
+
+    [Fact]
+    public async Task ManualConnect_WhileReconnecting_CancelsBackoffAndConnectsImmediately()
+    {
+        var first = new FakeServerStream();
+        var second = new FakeServerStream();
+        var calls = 0;
+        var options = new BreadIntegrationClientOptions
+        {
+            ClientId = "aim-assist",
+            RequestedCapabilities = DefaultCapabilities,
+            StreamFactory = _ =>
+            {
+                var call = Interlocked.Increment(ref calls);
+                return Task.FromResult<Stream>(call == 1 ? first : second);
+            },
+            ConnectTimeout = TimeSpan.FromMilliseconds(500),
+            RequestTimeout = TimeSpan.FromMilliseconds(500),
+            KeepAliveInterval = TimeSpan.Zero,
+            AutoReconnect = true,
+            ReconnectInitialDelay = TimeSpan.FromSeconds(5),
+            ReconnectMaxDelay = TimeSpan.FromSeconds(10),
+        };
+        await using var client = new BreadIntegrationClient(options);
+
+        var connectTask = client.ConnectAsync();
+        await first.ReadClientMessageAsync();
+        first.SendMessage(HelloOk());
+        await connectTask;
+
+        first.CloseFromServer();
+        await WaitUntilAsync(() => client.State == IntegrationClientState.Reconnecting);
+
+        var manualTask = client.ConnectAsync();
+        Assert.Equal(IntegrationClientState.Connecting, client.State);
+        var hello = await second.ReadClientMessageAsync(4000);
+        Assert.Equal(MessageTypes.Hello, hello.Type);
+        second.SendMessage(HelloOk());
+        await manualTask;
+        Assert.Equal(IntegrationClientState.Approved, client.State);
+
+        await Task.Delay(120);
+        Assert.Equal(2, Volatile.Read(ref calls));
+        Assert.Equal(IntegrationClientState.Approved, client.State);
+    }
+
+    [Fact]
+    public async Task DisposeAsync_WhileReconnecting_StopsLoopAndMovesToDisconnected()
+    {
+        var first = new FakeServerStream();
+        var calls = 0;
+        var options = new BreadIntegrationClientOptions
+        {
+            ClientId = "aim-assist",
+            RequestedCapabilities = DefaultCapabilities,
+            StreamFactory = _ =>
+            {
+                Interlocked.Increment(ref calls);
+                return Task.FromResult<Stream>(first);
+            },
+            ConnectTimeout = TimeSpan.FromMilliseconds(500),
+            RequestTimeout = TimeSpan.FromMilliseconds(500),
+            KeepAliveInterval = TimeSpan.Zero,
+            AutoReconnect = true,
+            ReconnectInitialDelay = TimeSpan.FromSeconds(5),
+            ReconnectMaxDelay = TimeSpan.FromSeconds(10),
+        };
+        var client = new BreadIntegrationClient(options);
+
+        var connectTask = client.ConnectAsync();
+        await first.ReadClientMessageAsync();
+        first.SendMessage(HelloOk());
+        await connectTask;
+
+        first.CloseFromServer();
+        await WaitUntilAsync(() => client.State == IntegrationClientState.Reconnecting);
+
+        await client.DisposeAsync();
+        Assert.Equal(IntegrationClientState.Disconnected, client.State);
+
+        await Task.Delay(80);
+        Assert.Equal(1, Volatile.Read(ref calls));
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => client.ConnectAsync());
+    }
+
+    [Fact]
+    public async Task KeepAlive_UnrelatedHostError_FailsOnlyItsRequestType_AndKeepsConnectionApproved()
+    {
+        var server = new FakeServerStream();
+        var calls = 0;
+        var reconnecting = 0;
+        var options = CreateReconnectOptions(
+            _ =>
+            {
+                Interlocked.Increment(ref calls);
+                return Task.FromResult<Stream>(server);
+            },
+            keepAliveInterval: TimeSpan.FromMilliseconds(25),
+            requestTimeout: TimeSpan.FromMilliseconds(500));
+        await using var client = new BreadIntegrationClient(options);
+        client.Reconnecting += _ => Interlocked.Increment(ref reconnecting);
+
+        var connectTask = client.ConnectAsync();
+        var hello = await server.ReadClientMessageAsync();
+        Assert.Equal(MessageTypes.Hello, hello.Type);
+        server.SendMessage(HelloOk());
+        await connectTask;
+
+        var ping = await server.ReadClientMessageAsync(4000);
+        Assert.Equal(MessageTypes.Ping, ping.Type);
+        Assert.Equal(1, ping.Id);
+
+        // An error answering a different request type (a rejected state.set) must record the
+        // error but leave the in-flight keepalive ping and the approved connection alone.
+        server.SendMessage(IntegrationWireMessage.Error(
+            ErrorCodes.RateLimited,
+            "Slow down.",
+            requestType: MessageTypes.StateSet));
+        await WaitUntilAsync(() => client.LastErrorCode == ErrorCodes.RateLimited);
+
+        Assert.Equal(IntegrationClientState.Approved, client.State);
+        Assert.Equal(DefaultCapabilities, client.GrantedCapabilities);
+        Assert.Equal(1, Volatile.Read(ref calls));
+        Assert.Equal(0, Volatile.Read(ref reconnecting));
+
+        server.SendMessage(IntegrationWireMessage.Pong(ping.Id!.Value));
+
+        // The pong still resolves the waiting ping and the keepalive loop continues on the same
+        // connection instead of reconnecting.
+        var nextPing = await server.ReadClientMessageAsync(4000);
+        Assert.Equal(MessageTypes.Ping, nextPing.Type);
+        Assert.Equal(2, nextPing.Id);
+        Assert.Equal(IntegrationClientState.Approved, client.State);
+        Assert.Equal(1, Volatile.Read(ref calls));
+        Assert.Equal(0, Volatile.Read(ref reconnecting));
+    }
+
+    [Fact]
+    public async Task KeepAlive_UncorrelatedHostError_WithoutRequestType_DoesNotFailPendingPing()
+    {
+        var server = new FakeServerStream();
+        var calls = 0;
+        var options = CreateReconnectOptions(
+            _ =>
+            {
+                Interlocked.Increment(ref calls);
+                return Task.FromResult<Stream>(server);
+            },
+            keepAliveInterval: TimeSpan.FromMilliseconds(25),
+            requestTimeout: TimeSpan.FromMilliseconds(500));
+        await using var client = new BreadIntegrationClient(options);
+
+        var connectTask = client.ConnectAsync();
+        await server.ReadClientMessageAsync();
+        server.SendMessage(HelloOk());
+        await connectTask;
+
+        var ping = await server.ReadClientMessageAsync(4000);
+        Assert.Equal(MessageTypes.Ping, ping.Type);
+
+        // An error that names no request type fails pending requests other than keepalive pings.
+        server.SendMessage(IntegrationWireMessage.Error(ErrorCodes.InternalError, "Boom."));
+        await WaitUntilAsync(() => client.LastErrorCode == ErrorCodes.InternalError);
+
+        Assert.Equal(IntegrationClientState.Approved, client.State);
+        Assert.Equal(1, Volatile.Read(ref calls));
+
+        server.SendMessage(IntegrationWireMessage.Pong(ping.Id!.Value));
+        var nextPing = await server.ReadClientMessageAsync(4000);
+        Assert.Equal(MessageTypes.Ping, nextPing.Type);
+        Assert.Equal(2, nextPing.Id);
+        Assert.Equal(IntegrationClientState.Approved, client.State);
+        Assert.Equal(1, Volatile.Read(ref calls));
+    }
+
+    [Fact]
+    public async Task KeepAlive_HostErrorAnsweringPing_ClosesConnection()
+    {
+        var server = new FakeServerStream();
+        var calls = 0;
+        var options = CreateReconnectOptions(
+            _ =>
+            {
+                Interlocked.Increment(ref calls);
+                return Task.FromResult<Stream>(server);
+            },
+            keepAliveInterval: TimeSpan.FromMilliseconds(25),
+            requestTimeout: TimeSpan.FromMilliseconds(500));
+        options.AutoReconnect = false;
+        await using var client = new BreadIntegrationClient(options);
+
+        var connectTask = client.ConnectAsync();
+        await server.ReadClientMessageAsync();
+        server.SendMessage(HelloOk());
+        await connectTask;
+
+        var ping = await server.ReadClientMessageAsync(4000);
+        Assert.Equal(MessageTypes.Ping, ping.Type);
+
+        // An error that answers the ping fails the pending keepalive and ends the connection.
+        server.SendMessage(IntegrationWireMessage.Error(
+            ErrorCodes.RateLimited,
+            "Slow down.",
+            requestType: MessageTypes.Ping));
+
+        await WaitUntilAsync(() => client.State == IntegrationClientState.Disconnected);
+        Assert.Equal(ErrorCodes.RateLimited, client.LastErrorCode);
+        Assert.Contains("keepalive", client.LastError ?? string.Empty, StringComparison.Ordinal);
+        Assert.Empty(client.GrantedCapabilities);
+        Assert.Equal(1, Volatile.Read(ref calls));
+    }
+
+    [Fact]
+    public async Task GetStateAsync_HostErrorForAnotherRequestType_DoesNotFailPendingStateGet()
+    {
+        var (client, server) = await ConnectApprovedAsync();
+        await using var disposable = client;
+        var pending = client.GetStateAsync();
+        var request = await server.ReadClientMessageAsync();
+        Assert.Equal(MessageTypes.StateGet, request.Type);
+
+        server.SendMessage(IntegrationWireMessage.Error(
+            ErrorCodes.RateLimited,
+            "Slow down.",
+            requestType: MessageTypes.StateSet));
+        await WaitUntilAsync(() => client.LastErrorCode == ErrorCodes.RateLimited);
+
+        Assert.False(pending.IsCompleted);
+        Assert.Equal(IntegrationClientState.Approved, client.State);
+
+        server.SendMessage(IntegrationWireMessage.StateResult(
+            request.Id!.Value,
+            applied: true,
+            bridgeEnabled: true,
+            emulationRunning: true,
+            translationPaused: false,
+            latchedSlot: 1,
+            selectedSlot: 2,
+            slotCount: 4,
+            targetProcessGateOpen: true,
+            grantedCapabilities: DefaultCapabilities));
+
+        var snapshot = await pending.WaitAsync(TimeSpan.FromMilliseconds(2000));
+        Assert.Equal(2, snapshot.SelectedSlot);
+    }
+
+    [Fact]
+    public async Task GetStateAsync_UncorrelatedHostError_FailsPendingStateGet()
+    {
+        var (client, server) = await ConnectApprovedAsync();
+        await using var disposable = client;
+        var pending = client.GetStateAsync();
+        await server.ReadClientMessageAsync();
+
+        server.SendMessage(IntegrationWireMessage.Error(ErrorCodes.InternalError, "Boom."));
+
+        var error = await Assert.ThrowsAsync<IntegrationClientException>(() => pending);
+        Assert.Equal(ErrorCodes.InternalError, error.ErrorCode);
+        Assert.Equal(IntegrationClientState.Approved, client.State);
+    }
+
+    [Theory]
+    [InlineData(ApprovalReasons.Denied)]
+    [InlineData(ApprovalReasons.Superseded)]
+    [InlineData(ApprovalReasons.BridgeDisabled)]
+    [InlineData(ApprovalReasons.Revoked)]
+    public async Task PostHandshakeDenial_ThenServerClose_EndsInTerminalStateWithoutReconnect(string reason)
+    {
+        var server = new FakeServerStream();
+        var calls = 0;
+        var reconnecting = 0;
+        var options = CreateReconnectOptions(_ =>
+        {
+            Interlocked.Increment(ref calls);
+            return Task.FromResult<Stream>(server);
+        });
+        await using var client = new BreadIntegrationClient(options);
+        client.Reconnecting += _ => Interlocked.Increment(ref reconnecting);
+
+        var connectTask = client.ConnectAsync();
+        await server.ReadClientMessageAsync();
+        server.SendMessage(HelloOk());
+        await connectTask;
+
+        server.SendMessage(IntegrationWireMessage.ApprovalResultDenied("req-2", reason));
+        await WaitUntilAsync(() => client.LastErrorCode == reason);
+
+        // While the pipe is open, only a revocation ends the connection; the other denial
+        // reasons keep the existing grants working and are reported through LastError.
+        var expectedOpenState = string.Equals(reason, ApprovalReasons.Revoked, StringComparison.Ordinal)
+            ? IntegrationClientState.Revoked
+            : IntegrationClientState.Approved;
+        Assert.Equal(expectedOpenState, client.State);
+
+        // Losing the transport after a recorded denial keeps the terminal outcome: the client
+        // must not treat the close as a transient "disconnected" failure and reconnect.
+        server.CloseFromServer();
+        var expectedState = string.Equals(reason, ApprovalReasons.Revoked, StringComparison.Ordinal)
+            ? IntegrationClientState.Revoked
+            : IntegrationClientState.Denied;
+        await WaitUntilAsync(() => client.State == expectedState);
+        await Task.Delay(120);
+
+        Assert.Equal(expectedState, client.State);
+        Assert.Equal(reason, client.LastErrorCode);
+        Assert.Empty(client.GrantedCapabilities);
+        Assert.False(client.IsApproved);
+        Assert.Equal(1, Volatile.Read(ref calls));
+        Assert.Equal(0, Volatile.Read(ref reconnecting));
+    }
+
+    [Theory]
+    [InlineData(ErrorCodes.InvalidMessage)]
+    [InlineData(ErrorCodes.FrameTooLarge)]
+    [InlineData(ErrorCodes.ProtocolVersion)]
+    [InlineData(ErrorCodes.UnsupportedType)]
+    [InlineData(ErrorCodes.IdentityUnavailable)]
+    [InlineData(ErrorCodes.HelloRequired)]
+    public async Task PostHandshakeTerminalHostError_ThenServerClose_EndsFailedWithoutReconnect(string code)
+    {
+        var server = new FakeServerStream();
+        var calls = 0;
+        var reconnecting = 0;
+        var options = CreateReconnectOptions(_ =>
+        {
+            Interlocked.Increment(ref calls);
+            return Task.FromResult<Stream>(server);
+        });
+        await using var client = new BreadIntegrationClient(options);
+        client.Reconnecting += _ => Interlocked.Increment(ref reconnecting);
+
+        var connectTask = client.ConnectAsync();
+        await server.ReadClientMessageAsync();
+        server.SendMessage(HelloOk());
+        await connectTask;
+
+        // A terminal error frame alone does not tear down the approved connection.
+        server.SendMessage(IntegrationWireMessage.Error(
+            code,
+            "Rejected.",
+            requestType: MessageTypes.StateSet));
+        await WaitUntilAsync(() => client.LastErrorCode == code);
+        Assert.Equal(IntegrationClientState.Approved, client.State);
+        Assert.Equal(DefaultCapabilities, client.GrantedCapabilities);
+
+        server.CloseFromServer();
+        await WaitUntilAsync(() => client.State == IntegrationClientState.Failed);
+        await Task.Delay(120);
+
+        Assert.Equal(IntegrationClientState.Failed, client.State);
+        Assert.Equal(code, client.LastErrorCode);
+        Assert.Contains("Rejected.", client.LastError ?? string.Empty, StringComparison.Ordinal);
+        Assert.Empty(client.GrantedCapabilities);
+        Assert.False(client.IsApproved);
+        Assert.Equal(1, Volatile.Read(ref calls));
+        Assert.Equal(0, Volatile.Read(ref reconnecting));
+    }
+
+    [Fact]
+    public async Task PostHandshakeTransientHostError_ThenServerClose_StillReconnects()
+    {
+        var first = new FakeServerStream();
+        var second = new FakeServerStream();
+        var calls = 0;
+        var reconnecting = 0;
+        var options = CreateReconnectOptions(_ =>
+        {
+            var call = Interlocked.Increment(ref calls);
+            return Task.FromResult<Stream>(call == 1 ? first : second);
+        });
+        await using var client = new BreadIntegrationClient(options);
+        client.Reconnecting += _ => Interlocked.Increment(ref reconnecting);
+
+        var connectTask = client.ConnectAsync();
+        await first.ReadClientMessageAsync();
+        first.SendMessage(HelloOk());
+        await connectTask;
+
+        first.SendMessage(IntegrationWireMessage.Error(
+            ErrorCodes.RateLimited,
+            "Slow down.",
+            requestType: MessageTypes.StateSet));
+        await WaitUntilAsync(() => client.LastErrorCode == ErrorCodes.RateLimited);
+
+        // A retryable error recorded while open does not turn a later transport loss into a
+        // terminal outcome: the connection is replaced by the auto-reconnect cycle.
+        first.CloseFromServer();
+        var hello2 = await second.ReadClientMessageAsync(4000);
+        Assert.Equal(MessageTypes.Hello, hello2.Type);
+        second.SendMessage(HelloOk());
+        await WaitUntilAsync(() => client.State == IntegrationClientState.Approved);
+        Assert.Equal(2, Volatile.Read(ref calls));
+        Assert.True(Volatile.Read(ref reconnecting) >= 1);
+    }
+
+    [Fact]
+    public async Task Connect_DisposeWhileTransportOpenPending_CancelsOpenPromptly()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var options = new BreadIntegrationClientOptions
+        {
+            ClientId = "aim-assist",
+            RequestedCapabilities = DefaultCapabilities,
+            StreamFactory = async token =>
+            {
+                entered.TrySetResult();
+                await Task.Delay(Timeout.Infinite, token);
+                return null!;
+            },
+            ConnectTimeout = TimeSpan.FromSeconds(10),
+            RequestTimeout = TimeSpan.FromMilliseconds(500),
+            KeepAliveInterval = TimeSpan.Zero,
+        };
+        var client = new BreadIntegrationClient(options);
+
+        var connectTask = client.ConnectAsync();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await client.DisposeAsync();
+
+        // Disposal cancels the in-flight transport open through the linked token instead of
+        // leaving ConnectAsync to run into the 10-second ConnectTimeout.
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => connectTask.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Equal(IntegrationClientState.Disconnected, client.State);
+    }
+
+    [Fact]
+    public async Task Connect_CancelledWhileTransportOpenPending_CancelsOpenPromptly()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var options = new BreadIntegrationClientOptions
+        {
+            ClientId = "aim-assist",
+            RequestedCapabilities = DefaultCapabilities,
+            StreamFactory = async token =>
+            {
+                entered.TrySetResult();
+                await Task.Delay(Timeout.Infinite, token);
+                return null!;
+            },
+            ConnectTimeout = TimeSpan.FromSeconds(10),
+            RequestTimeout = TimeSpan.FromMilliseconds(500),
+            KeepAliveInterval = TimeSpan.Zero,
+        };
+        await using var client = new BreadIntegrationClient(options);
+        using var cts = new CancellationTokenSource();
+
+        var connectTask = client.ConnectAsync(cts.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => connectTask.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Equal(IntegrationClientState.Disconnected, client.State);
+    }
+
+    [Fact]
+    public async Task Connect_StreamArrivesAfterDispose_IsDisposedAndConnectFailsDisconnected()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new TaskCompletionSource<Stream>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lateStream = new FakeServerStream();
+        var options = new BreadIntegrationClientOptions
+        {
+            ClientId = "aim-assist",
+            RequestedCapabilities = DefaultCapabilities,
+            StreamFactory = _ =>
+            {
+                entered.TrySetResult();
+                return gate.Task;
+            },
+            ConnectTimeout = TimeSpan.FromSeconds(10),
+            RequestTimeout = TimeSpan.FromMilliseconds(500),
+            KeepAliveInterval = TimeSpan.Zero,
+        };
+        var client = new BreadIntegrationClient(options);
+
+        var connectTask = client.ConnectAsync();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await client.DisposeAsync();
+        gate.SetResult(lateStream);
+
+        var error = await Assert.ThrowsAsync<IntegrationClientException>(
+            () => connectTask.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Equal("disconnected", error.ErrorCode);
+        Assert.True(lateStream.IsDisposed);
+        Assert.Equal(IntegrationClientState.Disconnected, client.State);
+    }
+
+    [Fact]
+    public async Task AutoReconnect_DisposedFromStateChangedBeforeLoopStarts_DoesNotRaiseReconnecting()
+    {
+        var first = new FakeServerStream();
+        var calls = 0;
+        var reconnecting = 0;
+        var options = CreateReconnectOptions(_ =>
+        {
+            Interlocked.Increment(ref calls);
+            return Task.FromResult<Stream>(first);
+        });
+        var client = new BreadIntegrationClient(options);
+        client.Reconnecting += _ => Interlocked.Increment(ref reconnecting);
+        client.StateChanged += c =>
+        {
+            if (c.State == IntegrationClientState.Reconnecting)
+            {
+                // Dispose synchronously in the window between the state transition and the
+                // reconnect loop actually starting.
+                c.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            }
+        };
+
+        var connectTask = client.ConnectAsync();
+        await first.ReadClientMessageAsync();
+        first.SendMessage(HelloOk());
+        await connectTask;
+
+        first.CloseFromServer();
+        await WaitUntilAsync(() => client.State == IntegrationClientState.Disconnected);
+        await Task.Delay(120);
+
+        Assert.Equal(0, Volatile.Read(ref reconnecting));
+        Assert.Equal(1, Volatile.Read(ref calls));
+        Assert.Equal(IntegrationClientState.Disconnected, client.State);
+    }
+
+    [Theory]
+    [InlineData(ErrorCodes.IdentityUnavailable)]
+    [InlineData(ErrorCodes.UnsupportedType)]
+    [InlineData(ErrorCodes.HelloRequired)]
+    [InlineData(ErrorCodes.InvalidMessage)]
+    [InlineData(ErrorCodes.FrameTooLarge)]
+    [InlineData(ErrorCodes.ProtocolVersion)]
+    public async Task Connect_NonReconnectableHostError_WithAutoReconnect_DoesNotRetry(string code)
+    {
+        var server = new FakeServerStream();
+        var calls = 0;
+        var reconnecting = 0;
+        var options = CreateReconnectOptions(_ =>
+        {
+            Interlocked.Increment(ref calls);
+            return Task.FromResult<Stream>(server);
+        });
+        await using var client = new BreadIntegrationClient(options);
+        client.Reconnecting += _ => Interlocked.Increment(ref reconnecting);
+
+        var connectTask = client.ConnectAsync();
+        var hello = await server.ReadClientMessageAsync();
+        Assert.Equal(MessageTypes.Hello, hello.Type);
+        server.SendMessage(IntegrationWireMessage.Error(code, "Rejected.", requestType: MessageTypes.Hello));
+
+        var error = await Assert.ThrowsAsync<IntegrationClientException>(
+            () => connectTask.WaitAsync(TimeSpan.FromSeconds(4)));
+        Assert.Equal(code, error.ErrorCode);
+        await WaitUntilAsync(() => client.State == IntegrationClientState.Failed);
+        await Task.Delay(120);
+
+        Assert.Equal(IntegrationClientState.Failed, client.State);
+        Assert.Equal(code, client.LastErrorCode);
+        Assert.Equal(1, Volatile.Read(ref calls));
+        Assert.Equal(0, Volatile.Read(ref reconnecting));
+    }
+
+    [Theory]
+    [InlineData(ErrorCodes.IdentityUnavailable)]
+    [InlineData(ErrorCodes.UnsupportedType)]
+    [InlineData(ErrorCodes.HelloRequired)]
+    public async Task AutoReconnect_RetryReceivesNonReconnectableError_StopsAndFails(string code)
+    {
+        var first = new FakeServerStream();
+        var second = new FakeServerStream();
+        var calls = 0;
+        var reconnecting = 0;
+        var options = CreateReconnectOptions(_ =>
+        {
+            var call = Interlocked.Increment(ref calls);
+            return Task.FromResult<Stream>(call == 1 ? first : second);
+        });
+        await using var client = new BreadIntegrationClient(options);
+        client.Reconnecting += _ => Interlocked.Increment(ref reconnecting);
+
+        var connectTask = client.ConnectAsync();
+        await first.ReadClientMessageAsync();
+        first.SendMessage(HelloOk());
+        await connectTask;
+
+        first.CloseFromServer();
+        var hello2 = await second.ReadClientMessageAsync(4000);
+        Assert.Equal(MessageTypes.Hello, hello2.Type);
+        second.SendMessage(IntegrationWireMessage.Error(code, "Rejected.", requestType: MessageTypes.Hello));
+
+        await WaitUntilAsync(() => client.State == IntegrationClientState.Failed, 4000);
+        await Task.Delay(120);
+
+        Assert.Equal(IntegrationClientState.Failed, client.State);
+        Assert.Equal(code, client.LastErrorCode);
+        Assert.Equal(2, Volatile.Read(ref calls));
+        Assert.Equal(1, Volatile.Read(ref reconnecting));
+    }
+
+    private static BreadIntegrationClientOptions CreateReconnectOptions(
+        Func<CancellationToken, Task<Stream>> streamFactory,
+        TimeSpan? keepAliveInterval = null,
+        TimeSpan? requestTimeout = null) =>
+        new()
+        {
+            ClientId = "aim-assist",
+            ClientName = "Aim Assist",
+            RequestedCapabilities = DefaultCapabilities,
+            StreamFactory = streamFactory,
+            ConnectTimeout = TimeSpan.FromMilliseconds(500),
+            RequestTimeout = requestTimeout ?? TimeSpan.FromMilliseconds(500),
+            KeepAliveInterval = keepAliveInterval ?? TimeSpan.Zero,
+            AutoReconnect = true,
+            ReconnectInitialDelay = TimeSpan.FromMilliseconds(10),
+            ReconnectMaxDelay = TimeSpan.FromMilliseconds(40),
+        };
 
     private static void WaitForQueuedWriteInSubscriber(
         BreadIntegrationClient client,

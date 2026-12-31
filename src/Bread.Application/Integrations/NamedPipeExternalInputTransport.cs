@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.IO.Pipes;
 using System.Text;
 using Bread.Integrations.Protocol;
+using Microsoft.Win32.SafeHandles;
 
 /// <summary>
 /// Local Windows named pipe implementation of <see cref="IExternalInputTransport"/>.
@@ -345,6 +346,10 @@ public sealed class NamedPipeExternalInputTransport : IExternalInputTransport
     {
         try
         {
+            // Resolving the client identity reads and hashes the executable image, so it runs
+            // off the accept loop. The bridge receives the connection only after the identity
+            // (or its failure, as null) is known.
+            await Task.Run(connection.ResolveIdentity).ConfigureAwait(false);
             await onConnection(connection, stopToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -405,6 +410,8 @@ public sealed class NamedPipeExternalInputTransport : IExternalInputTransport
         private int _readStart;
         private int _readEnd;
         private int _disposed;
+        private IntegrationClientIdentity? _clientIdentity;
+        private SafeProcessHandle? _processHandle;
 
         public NamedPipeExternalInputConnection(NamedPipeServerStream stream)
         {
@@ -412,6 +419,48 @@ public sealed class NamedPipeExternalInputTransport : IExternalInputTransport
         }
 
         public string RemoteLabel => "pipe";
+
+        public IntegrationClientIdentity? ClientIdentity => _clientIdentity;
+
+        /// <summary>
+        /// Resolves the peer executable identity once and keeps the process handle open until
+        /// the connection is disposed, so the process object behind the captured identity
+        /// cannot be recycled. Any failure leaves <see cref="ClientIdentity"/> null (fail closed).
+        /// </summary>
+        public void ResolveIdentity()
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return;
+            }
+
+            IntegrationClientIdentity? identity;
+            SafeProcessHandle? handle;
+            try
+            {
+                identity = ClientProcessIdentity.TryResolve(_stream.SafePipeHandle, out handle, out _);
+            }
+            catch (Exception)
+            {
+                identity = null;
+                handle = null;
+            }
+
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                handle?.Dispose();
+                return;
+            }
+
+            _clientIdentity = identity;
+            _processHandle = handle;
+
+            // DisposeAsync may have raced with the assignment above and seen no handle yet.
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                Interlocked.Exchange(ref _processHandle, null)?.Dispose();
+            }
+        }
 
         public async Task<string?> ReadLineAsync(int maxBytes, CancellationToken cancellationToken)
         {
@@ -556,6 +605,14 @@ public sealed class NamedPipeExternalInputTransport : IExternalInputTransport
                 _writeLock.Dispose();
             }
             catch (ObjectDisposedException)
+            {
+            }
+
+            try
+            {
+                Interlocked.Exchange(ref _processHandle, null)?.Dispose();
+            }
+            catch (Exception)
             {
             }
 

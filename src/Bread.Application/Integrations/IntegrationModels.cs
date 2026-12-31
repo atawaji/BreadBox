@@ -80,21 +80,53 @@ public interface IIntegrationHost
 }
 
 /// <summary>A capability request waiting for the user's decision.</summary>
+/// <param name="RequestId">Host-assigned request identifier.</param>
+/// <param name="ClientId">Requesting client identifier.</param>
+/// <param name="ClientName">Requesting client display name.</param>
+/// <param name="RequestedCapabilities">Capabilities that are not already granted and need approval.</param>
+/// <param name="AlreadyGranted">Capabilities the client already effectively holds.</param>
+/// <param name="RequestedAtUtc">When the request was created (UTC).</param>
+/// <param name="ClientIdentity">Executable identity of the requesting process, when resolved.</param>
 public sealed record IntegrationPendingRequest(
     string RequestId,
     string ClientId,
     string ClientName,
     IReadOnlyList<string> RequestedCapabilities,
     IReadOnlyList<string> AlreadyGranted,
-    DateTimeOffset RequestedAtUtc);
+    DateTimeOffset RequestedAtUtc,
+    IntegrationClientIdentity? ClientIdentity = null);
 
 /// <summary>A persisted grant as shown to the user (no secrets, no connection details).</summary>
+/// <param name="ClientId">Approved client identifier.</param>
+/// <param name="ClientName">Display name recorded with the grant.</param>
+/// <param name="Capabilities">Granted capabilities.</param>
+/// <param name="ApprovedAtUtc">When the grant was approved (UTC).</param>
+/// <param name="LastSeenUtc">When the client was last seen (UTC).</param>
+/// <param name="ClientIdentity">
+/// Executable identity the grant is bound to; null for legacy grants that require re-approval.
+/// </param>
 public sealed record IntegrationGrantView(
     string ClientId,
     string ClientName,
     IReadOnlyList<string> Capabilities,
     DateTimeOffset ApprovedAtUtc,
-    DateTimeOffset LastSeenUtc);
+    DateTimeOffset LastSeenUtc,
+    IntegrationClientIdentity? ClientIdentity = null);
+
+/// <summary>One currently connected integration client as shown to the user on the integrations page.</summary>
+/// <param name="ClientId">Client identifier from the handshake.</param>
+/// <param name="ClientName">Client display name from the handshake.</param>
+/// <param name="Approved">Whether the session is approved to send state and read state.</param>
+/// <param name="GrantedCapabilities">Capabilities granted to this session (empty while awaiting approval).</param>
+/// <param name="ConnectedAtUtc">When the connection was accepted (UTC).</param>
+/// <param name="ClientIdentity">Executable identity of the connected process, when resolved.</param>
+public sealed record IntegrationConnectionView(
+    string ClientId,
+    string ClientName,
+    bool Approved,
+    IReadOnlyList<string> GrantedCapabilities,
+    DateTimeOffset ConnectedAtUtc,
+    IntegrationClientIdentity? ClientIdentity = null);
 
 /// <summary>Snapshot of the bridge for the desktop integrations page.</summary>
 public sealed record IntegrationBridgeStatus(
@@ -150,6 +182,19 @@ public sealed class IntegrationBridgeOptions
 
     /// <summary>Deadline for a freshly connected client to send a valid <c>hello</c>.</summary>
     public TimeSpan HelloTimeout { get; init; } = IntegrationProtocol.HelloTimeout;
+
+    /// <summary>
+    /// After the user denies an approval request, the same client id is answered with an
+    /// immediate <c>approval.result</c> denial (reason <c>denied</c>) for this long instead of
+    /// prompting again. Zero disables the cooldown.
+    /// </summary>
+    public TimeSpan DenyCooldown { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Minimum interval between writes that persist <see cref="IntegrationGrantEntry.LastSeenUtc"/>
+    /// updates to the grants file. Pending updates are flushed when the bridge is disabled.
+    /// </summary>
+    public TimeSpan LastSeenPersistInterval { get; init; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// Executable or process name the target-process gate waits for; empty means the gate is

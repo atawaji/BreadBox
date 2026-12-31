@@ -236,7 +236,9 @@
     <Thickness x:Key="CardMargin">0,0,0,16</Thickness>
     <Thickness x:Key="ActionRowMargin">0,20,0,0</Thickness>
     <system:Double x:Key="ControlMinHeight">36</system:Double>
-    <system:Double x:Key="PageContentMaxWidth">1040</system:Double>
+    <!-- Wide enough that a maximized window (1920 px and above) uses the space instead of
+         leaving empty gutters, while still reading as one centred column on ultrawide monitors. -->
+    <system:Double x:Key="PageContentMaxWidth">1680</system:Double>
 
     <Style x:Key="PageTitleText" TargetType="{x:Type ui:TextBlock}">
         <Setter Property="FontSize" Value="26" />
@@ -307,6 +309,15 @@
 
     <Style x:Key="PageDangerButton" TargetType="{x:Type ui:Button}" BasedOn="{StaticResource PageActionButton}">
         <Setter Property="Appearance" Value="Danger" />
+    </Style>
+
+    <!-- Implicit default for any ui:Button that does not name a style, so toolbar, mapper and
+         editor buttons share the same 36 px height and horizontal padding instead of shrinking
+         to their text. -->
+    <Style TargetType="{x:Type ui:Button}" BasedOn="{StaticResource DefaultUiButtonStyle}">
+        <Setter Property="MinHeight" Value="{StaticResource ControlMinHeight}" />
+        <Setter Property="Padding" Value="16,0" />
+        <Setter Property="FontSize" Value="13.5" />
     </Style>
 
 </ResourceDictionary>

@@ -181,6 +181,73 @@
                     </StackPanel>
                 </Border>
 
+                <!-- Connected clients -->
+                <Border Style="{StaticResource SectionCard}">
+                    <StackPanel>
+                        <ui:TextBlock Style="{StaticResource SectionTitleText}"
+                                      Text="Connected clients" />
+                        <ui:TextBlock Margin="0,8,0,0"
+                                      Style="{StaticResource SectionBodyText}"
+                                      Text="Clients currently connected to the bridge, with the executable identity each connection was matched against. A connection that is still waiting for approval is listed here until it is approved or denied." />
+
+                        <ui:TextBlock Text="{Binding Integrations.ConnectionsEmptyText}">
+                            <ui:TextBlock.Style>
+                                <Style TargetType="{x:Type ui:TextBlock}" BasedOn="{StaticResource InlineEmptyState}">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Integrations.HasConnections}" Value="True">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ui:TextBlock.Style>
+                        </ui:TextBlock>
+
+                        <ItemsControl ItemsSource="{Binding Integrations.ConnectedClients}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Margin="0,12,0,0"
+                                            Padding="0,12,0,0"
+                                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="0,1,0,0">
+                                        <StackPanel>
+                                            <ui:TextBlock Style="{StaticResource SectionBodyText}"
+                                                          FontWeight="SemiBold"
+                                                          Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                                          Text="{Binding ClientLabel}" />
+                                            <ui:TextBlock Margin="0,4,0,0"
+                                                          Style="{StaticResource CaptionText}"
+                                                          Text="{Binding ApprovalStateText}" />
+                                            <ui:TextBlock Margin="0,4,0,0"
+                                                          Style="{StaticResource CaptionText}"
+                                                          Text="{Binding CapabilitiesText}" />
+                                            <ui:TextBlock Margin="0,4,0,0"
+                                                          Style="{StaticResource CaptionText}"
+                                                          Text="{Binding ConnectedAtText}" />
+                                            <ui:TextBlock Margin="0,4,0,0"
+                                                          Style="{StaticResource CaptionText}"
+                                                          TextTrimming="CharacterEllipsis"
+                                                          Text="{Binding ExecutablePathText}"
+                                                          ToolTip="{Binding ExecutablePathText}" />
+                                            <ui:TextBlock Margin="0,4,0,0" Text="{Binding ExecutableSha256Text}">
+                                                <ui:TextBlock.Style>
+                                                    <Style TargetType="{x:Type ui:TextBlock}" BasedOn="{StaticResource CaptionText}">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding HasIdentity}" Value="False">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </ui:TextBlock.Style>
+                                            </ui:TextBlock>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
                 <!-- Pending requests -->
                 <Border Style="{StaticResource SectionCard}">
                     <StackPanel>
@@ -188,7 +255,7 @@
                                       Text="Pending requests" />
                         <ui:TextBlock Margin="0,8,0,0"
                                       Style="{StaticResource SectionBodyText}"
-                                      Text="Clients asking for capabilities wait here until you approve or deny them. Nothing is granted automatically except a stored grant for the same Windows user." />
+                                      Text="Clients asking for capabilities wait here until you approve or deny them. Nothing is granted automatically except a stored grant bound to the same Windows user and the same executable file. Approving records the executable's path and SHA-256 with the grant; denying declines repeat requests from that client for a short cooldown (30 seconds by default)." />
 
                         <ui:TextBlock Text="{Binding Integrations.PendingEmptyText}">
                             <ui:TextBlock.Style>
@@ -222,6 +289,22 @@
                                                               FontWeight="SemiBold"
                                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                                                               Text="{Binding ClientLabel}" />
+                                                <ui:TextBlock Margin="0,4,0,0"
+                                                              Style="{StaticResource CaptionText}"
+                                                              TextTrimming="CharacterEllipsis"
+                                                              Text="{Binding ExecutablePathText}"
+                                                              ToolTip="{Binding ExecutablePathText}" />
+                                                <ui:TextBlock Margin="0,4,0,0" Text="{Binding ExecutableSha256Text}">
+                                                    <ui:TextBlock.Style>
+                                                        <Style TargetType="{x:Type ui:TextBlock}" BasedOn="{StaticResource CaptionText}">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding HasIdentity}" Value="False">
+                                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </ui:TextBlock.Style>
+                                                </ui:TextBlock>
                                                 <ui:TextBlock Margin="0,4,0,0"
                                                               Style="{StaticResource CaptionText}"
                                                               Text="{Binding RequestedCapabilitiesText, StringFormat='Requests: {0}'}" />
@@ -265,7 +348,7 @@
                                       Text="Grants" />
                         <ui:TextBlock Margin="0,8,0,0"
                                       Style="{StaticResource SectionBodyText}"
-                                      Text="Persisted grants for this Windows user. Approved clients reconnect without asking again until their grant is revoked here." />
+                                      Text="Persisted grants for this Windows user. Each grant is bound to the executable identity recorded when it was approved (path and SHA-256); a client reconnects without asking again only while its executable still matches. Legacy grants without a recorded identity require re-approval." />
 
                         <ui:TextBlock Text="{Binding Integrations.GrantsEmptyText}">
                             <ui:TextBlock.Style>
@@ -299,6 +382,22 @@
                                                               FontWeight="SemiBold"
                                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                                                               Text="{Binding ClientLabel}" />
+                                                <ui:TextBlock Margin="0,4,0,0"
+                                                              Style="{StaticResource CaptionText}"
+                                                              TextTrimming="CharacterEllipsis"
+                                                              Text="{Binding ExecutablePathText}"
+                                                              ToolTip="{Binding ExecutablePathText}" />
+                                                <ui:TextBlock Margin="0,4,0,0" Text="{Binding ExecutableSha256Text}">
+                                                    <ui:TextBlock.Style>
+                                                        <Style TargetType="{x:Type ui:TextBlock}" BasedOn="{StaticResource CaptionText}">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding HasIdentity}" Value="False">
+                                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </ui:TextBlock.Style>
+                                                </ui:TextBlock>
                                                 <ui:TextBlock Margin="0,4,0,0"
                                                               Style="{StaticResource CaptionText}"
                                                               Text="{Binding CapabilitiesText, StringFormat='Capabilities: {0}'}" />
@@ -415,13 +514,23 @@
                                       Text="Bread listens on a local Windows named pipe scoped to the current user: up to eight clients can connect, and a client that does not send a valid hello within five seconds is dropped." />
                         <ui:TextBlock Margin="0,8,0,0"
                                       Style="{StaticResource SectionBodyText}"
-                                      Text="Every capability is approved here before it takes effect. pad.full contributes the whole virtual controller pad, pad.analog.right contributes only the right stick as an exclusive analog source, and state.read only reads the bridge state snapshot. Grants are stored per Windows user and can be revoked at any time." />
+                                      Text="Every capability is approved here before it takes effect. pad.full contributes the whole virtual controller pad, pad.analog.right contributes only the right stick as an exclusive analog source, and state.read only reads the bridge state snapshot. Grants are stored per Windows user, are bound to the requesting executable's path and SHA-256, and can be revoked at any time." />
                         <ui:TextBlock Margin="0,8,0,0"
                                       Style="{StaticResource SectionBodyText}"
-                                      Text="Contributed state is leased for one second and released to neutral when the lease expires or the client disconnects. Switching the selected slot or changing the slot list disables the bridge and requires enabling it again. Pending requests time out after two minutes." />
+                                      Text="Approval fails closed: the grant is written before the client is told it was approved, and if the client disconnects, changes executable, or the grants file cannot be written, nothing is granted. Denying a request declines repeat requests from the same client for a short cooldown." />
+                        <ui:TextBlock Margin="0,8,0,0"
+                                      Style="{StaticResource SectionBodyText}"
+                                      Text="Contributed state is leased for one second and released to neutral when the lease expires or the client disconnects. Clients that enable keepalive or reconnect recover from a dropped connection on their own. Switching the selected slot or changing the slot list disables the bridge and requires enabling it again. Pending requests time out after two minutes." />
                         <ui:TextBlock Margin="0,8,0,0"
                                       Style="{StaticResource SectionBodyText}"
                                       Text="Integrations are separate from HID masking: the bridge adds virtual controller input only, while masking hides physical devices from selected processes." />
+                        <StackPanel Style="{StaticResource ActionRow}">
+                            <ui:Button Content="Open client guide"
+                                       Command="{Binding Integrations.OpenIntegrationsDocsCommand}"
+                                       Icon="{ui:SymbolIcon Link24}"
+                                       Style="{StaticResource PageActionButton}"
+                                       ToolTip="Open the integrations client guide from the local docs folder, or its repository page when no local copy is present." />
+                        </StackPanel>
                     </StackPanel>
                 </Border>
             </StackPanel>

@@ -49,7 +49,7 @@ below are emitted for each type.
 
 | type | fields | rules |
 |---|---|---|
-| `hello` | `v`, `type`, `clientId`, `clientName`, `clientVersion`?, `protocolVersion`, `capabilities` | First message. `clientId` matches `^[a-z0-9][a-z0-9._-]{1,47}$` (2–48 chars, else `invalid-client-id`). `clientName` 1–80 chars, not blank, no control characters. `clientVersion` optional, 1–32 chars. `protocolVersion` must equal 1 (`IntegrationProtocol.IsValidProtocolVersion`; anything else → `protocol-version`). `capabilities` lists the capabilities the client requests and must contain **at least one** entry; every name must be known and no name may repeat. Empty array, unknown capability, or duplicate → `invalid-capability` and the host closes the connection. |
+| `hello` | `v`, `type`, `clientId`, `clientName`, `clientVersion`?, `protocolVersion`, `capabilities` | First message. `clientId` matches `^[a-z0-9][a-z0-9._-]{1,47}$` (2–48 chars, else `invalid-client-id`). `clientName` 1–80 chars, not blank, no control characters, no Unicode format characters (general category `Format`, such as bidi overrides/isolates, zero-width characters, joiners and U+FEFF) and no line/paragraph separators (U+2028/U+2029); printable text, accented letters, CJK and emoji are accepted. `clientVersion` optional, 1–32 chars. `protocolVersion` must equal 1 (`IntegrationProtocol.IsValidProtocolVersion`; anything else → `protocol-version`). `capabilities` lists the capabilities the client requests and must contain **at least one** entry; every name must be known and no name may repeat. Empty array, unknown capability, or duplicate → `invalid-capability` and the host closes the connection. |
 | `state.set` | `v`, `type`, `seq`, `controls` | Requires a granted write capability and a successful handshake. `seq` is a per-client monotonic counter starting at **1**. Missing `seq` → `invalid-message`; `seq` < 1 → `invalid-state` (seq echoed). The host coalesces state so only the newest frame is applied and the lease (`leaseTtlMs`, 1000 ms) is refreshed by each accepted frame. `controls` is a map of control id → number (at most 24 entries). Accepted frames are silent; errors come back as `error`. |
 | `state.release` | `v`, `type` | Releases every control this client contributes, clears its lease and discards any coalesced frame. Silent on success; stale staged frames from before the release are dropped. |
 | `state.get` | `v`, `type`, `id` | Requires `state.read`. Reply is `state.result` with `id` and the bridge snapshot fields. |
@@ -71,26 +71,114 @@ below are emitted for each type.
 ### Handshake flow
 
 1. Client connects and sends `hello` within `helloTimeoutMs` (5000 ms).
-2. Host validates `clientId`, `clientName`, `clientVersion`, `protocolVersion`, and every
+2. Host resolves the **executable identity** of the connecting process before it validates
+   or consults any stored grant: the normalized full image path, the lowercase hex SHA-256
+   digest of the image file and the image size in bytes. When the identity cannot be
+   resolved the host fails closed: it replies `error` with
+   `code = "identity-unavailable"`, `requestType = "hello"` and closes the connection.
+   No stored grant is consulted for an unidentified process.
+3. Host validates `clientId`, `clientName`, `clientVersion`, `protocolVersion`, and every
    requested capability, then replies `hello.ok` (no approval needed) **or**
    `approval.pending` (user approval needed) **or** `error`.
-3. On `approval.pending` the client waits for `approval.result` for the same `requestId`.
+4. On `approval.pending` the client waits for `approval.result` for the same `requestId`.
    The host times the request out after `approvalTimeoutMs` (120000 ms) with
    `reason = "timeout"`. `approval.result` with `approved=false` carries one of the approval
    reasons below.
-4. Any message other than `hello` before a successful handshake → `hello-required`.
-5. Any `state.set` after the handshake is rate-limited per client
+5. Any message other than `hello` before a successful handshake → `hello-required`.
+6. Any `state.set` after the handshake is rate-limited per client
    (`maxStateMessagesPerSecond` = 250, burst 250). Frames over the limit are **coalesced**:
    only the newest pending frame is kept and flushed by the lease sweep once tokens return;
    the client gets no per-frame reply. After more than **4 × `stateBurst`** consecutive
    rate-limited frames the host sends one `error` with `code = "rate-limited"`.
    Control validation failures → `invalid-state`; missing grant → `capability-required`.
-6. `state.set` frames are applied whole or rejected whole; a rejected frame never applies a
+7. `state.set` frames are applied whole or rejected whole; a rejected frame never applies a
    partial set of controls. A frame the host rejects (for example `slot-unavailable` or
    `analog-right-busy`) does **not** advance `seq` or renew the lease; the client may retry
    the same `seq` after the cause clears.
-7. `state.set` and `state.release` succeed silently; only `state.get` produces
+8. `state.set` and `state.release` succeed silently; only `state.get` produces
    `state.result`. Errors are always reported with `error`.
+
+### Identity binding and stored grants
+
+- Every connection carries the resolved executable identity (step 2 above) for its whole
+  lifetime; `capabilities.request` approval requests are bound to the identity recorded at
+  `hello`. The session's identity is fixed for the connection and cannot be changed by later
+  messages.
+- A stored grant auto-approves `hello` **only** when it is bound to the same executable:
+  equal full image path (case-insensitive), equal SHA-256 digest and equal image size. A
+  different executable that presents the same `clientId` is treated as a new client and
+  requires user approval.
+- Legacy grants written before identity binding existed (no identity fields) still load and
+  are listed for the user, but they **never** auto-approve. The client is prompted again and
+  approving it rebinds the grant to the current executable identity.
+- Approval overwrites the stored grant for the `clientId` with the effective capability set
+  and the newly approved executable identity; if the grant cannot be written the approval
+  fails closed and nothing is granted or changed.
+- The grants file stays schema version **1**; the identity is stored as additive optional
+  fields on each grant (`executablePath`, `executableSha256` and
+  `executableSizeBytes`). Entries that omit all three fields are legacy grants. An entry
+  with partial or invalid identity fields is kept as a grant without identity (it never
+  auto-approves). Writing is skipped for null fields.
+- A `hello` that needs approval from the same client id as an already approved session does
+  not disturb that approved session while the newcomer waits. Approving the newcomer
+  supersedes every other session of that client id (the old session gets
+  `approval.result` with `approved=false`, `reason="superseded"`, its contributed controls
+  are released, then it is closed) before the newcomer's `hello.ok` is sent. A client that
+  reconnects with a matching stored grant supersedes older sessions of its client id
+  immediately.
+- `LastSeenUtc` updates on stored grants are persisted at most once per
+  `lastSeenPersistInterval` (default 30 s); pending updates are flushed when the bridge is
+  disabled or stops.
+- Revoking a grant removes it from memory and from the grants file, releases the client's
+  contributed state, sends `approval.result` (`approved=false`, `reason="revoked"`) and
+  closes the connection. The file write is best effort: if the grants file cannot be
+  written, the in-memory grant is still removed and the session is still revoked and closed
+  (the failure is recorded in the bridge's last error), but the old on-disk grant can
+  reappear after a host restart until a later save succeeds.
+
+### Executable identity and trust boundaries
+
+- The host identifies a pipe peer by the client process ID reported by Windows for the
+  connected pipe (`GetNamedPipeClientProcessId`), that process's image path
+  (`QueryFullProcessImageNameW`), and the SHA-256 digest and byte size of the image file at
+  that path. The identity therefore names the executable **file on disk**, not the code
+  loaded in memory. The process handle opened for the peer is held for the lifetime of the
+  connection, so the process ID cannot be recycled to another process while that connection
+  is open.
+- The pipe is created with `PipeOptions.CurrentUserOnly`, and grants live in the current
+  user's profile. The identity check defends against other programs that run as the same
+  user; it does not protect against the user themself, an administrator, malware already
+  running as that user, or another machine.
+- Resolving an identity reads and hashes the peer's executable image up to
+  `IntegrationClientIdentity.MaxExecutableSizeBytes` (512 MB) on **every accepted
+  connection**, before its `hello` is processed (accepted connection attempts that hash a
+  large image pay that I/O and latency cost before any handshake reply). An image that is
+  larger than 512 MB, unreadable, or changes length while it is being hashed fails closed
+  with `identity-unavailable`.
+- The approval prompt and the connected-clients card show the executable path, SHA-256 and
+  size; the user is approving those values. The image is hashed again on each new
+  connection, and a stored grant auto-approves only when path, digest and size all match.
+  Remaining time-of-check/time-of-use windows are inherent to identifying a file under a
+  same-user attacker: a user-level writer that can replace the image at an approved path
+  (or race the read, which is opened with read/write/delete sharing) between the hash and a
+  later read or launch is outside what this check can detect. Because the hash is of the
+  file rather than the loaded image, the guarantee is "same executable file on disk", not
+  "same code in memory".
+
+### Deny cooldown
+
+- When the user denies a request, the host remembers the denial for `denyCooldown` (default
+  30 s; zero disables the cooldown).
+- During the cooldown, a `hello` that would need approval for that client id is answered
+  immediately with `approval.result` (`approved=false`, `reason="denied"`, host-generated
+  `requestId`) and the connection is closed; no pending request is created and the user is
+  not prompted again.
+- During the cooldown, a post-handshake `capabilities.request` for that client id is
+  answered immediately with `approval.result` (`approved=false`, `reason="denied"`,
+  host-generated `requestId`); the approved session stays open with its existing grants
+  and no pending request is created.
+- The cooldown is cleared when the client is approved, when its grant is revoked, when it
+  is auto-approved from a matching stored grant, and when the bridge is disabled or stops.
 
 ## Capabilities
 
@@ -142,6 +230,7 @@ Validation rules (`IntegrationControls.Validate`):
 | `invalid-capability` | Capability name is unknown or not allowed in this context. |
 | `invalid-state` | `state.set` failed control validation, or its `seq` is less than 1. |
 | `hello-required` | Non-`hello` message before a successful handshake. |
+| `identity-unavailable` | Host could not resolve the connecting process's executable identity; the connection is refused (fail closed). |
 | `capability-required` | Client lacks the capability the operation needs. |
 | `bridge-disabled` | Host integrations bridge is disabled. |
 | `rate-limited` | Client exceeded the state message rate limit. |

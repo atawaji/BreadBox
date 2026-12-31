@@ -9,6 +9,7 @@ using Bread.Core.Domain;
 using Bread.Core.Input;
 using Bread.Core.Preset;
 using Bread.Desktop.Commands;
+using Bread.Desktop.Services;
 
 /// <summary>
 /// One row in the presets list; wraps the model so name edits and summaries update live.
@@ -87,13 +88,18 @@ public sealed class PresetItemViewModel : ObservableObject
 }
 
 /// <summary>
-/// One editable button entry of the selected preset.
+/// One editable button entry of the selected preset. Each row owns its remove command so
+/// the list template does not depend on finding the window data context from inside a row.
 /// </summary>
 public sealed class PresetButtonBindingViewModel
 {
-    public PresetButtonBindingViewModel(PresetButton model)
+    public PresetButtonBindingViewModel(PresetButton model, Action<PresetButtonBindingViewModel>? remove = null)
     {
         Model = model ?? throw new ArgumentNullException(nameof(model));
+        if (remove is not null)
+        {
+            RemoveCommand = new RelayCommand(() => remove(this));
+        }
     }
 
     public PresetButton Model { get; }
@@ -103,12 +109,42 @@ public sealed class PresetButtonBindingViewModel
     public string KeyName => PresetFormatting.FormatKey(Model.Key);
 
     public string Description => $"{ButtonName}  \u2190  {KeyName}  ({Model.Key})";
+
+    /// <summary>Removes this row from the selected custom preset; null for built-in presets.</summary>
+    public RelayCommand? RemoveCommand { get; }
+
+    public bool CanRemove => RemoveCommand is not null;
 }
 
 /// <summary>
-/// One read-only mapping in a category that is preserved from the preset file.
+/// One mapping in a category other than single-key button bindings (triggers, axes, D-pad,
+/// custom functions, chords, toggles and macros). Custom presets can remove these rows;
+/// built-in presets render them read-only.
 /// </summary>
-public sealed record PresetOtherBindingViewModel(string Category, string Description);
+public sealed class PresetOtherBindingViewModel
+{
+    public PresetOtherBindingViewModel(
+        string category,
+        string description,
+        Action<PresetOtherBindingViewModel>? remove = null)
+    {
+        Category = category ?? throw new ArgumentNullException(nameof(category));
+        Description = description ?? throw new ArgumentNullException(nameof(description));
+        if (remove is not null)
+        {
+            RemoveCommand = new RelayCommand(() => remove(this));
+        }
+    }
+
+    public string Category { get; }
+
+    public string Description { get; }
+
+    /// <summary>Removes this row from the selected custom preset; null for built-in presets.</summary>
+    public RelayCommand? RemoveCommand { get; }
+
+    public bool CanRemove => RemoveCommand is not null;
+}
 
 /// <summary>
 /// View model for the Presets tab: browsing, renaming, duplicating, deleting and
@@ -116,12 +152,14 @@ public sealed record PresetOtherBindingViewModel(string Category, string Descrip
 /// The selected controller slot and mapping profile are always shown, and bindings can be
 /// copied between presets and mapping profiles.
 /// </summary>
-public sealed class PresetsViewModel : ObservableObject
+public sealed class PresetsViewModel : ObservableObject, IDisposable
 {
     private readonly BreadHost _host;
     private readonly StatusReporter _setStatus;
     private readonly Func<string, bool> _confirmDiscard;
+    private readonly Func<bool> _isPointerOverAppUi;
     private PresetItemViewModel? _selectedItem;
+    private bool _disposed;
     private string _newPresetName = string.Empty;
     private XboxButton _newButton = XboxButton.A;
     private InputKey _newKey = InputKey.Space;
@@ -132,20 +170,24 @@ public sealed class PresetsViewModel : ObservableObject
     private uint _lastObservedSlot;
     private SlotTargetOption? _selectedSlotOption;
     private MappingProfileOption? _selectedMappingProfileOption;
+    private bool _isCapturingKey;
 
     public PresetsViewModel(
         BreadHost host,
         StatusReporter setStatus,
         PresetCircularMotionViewModel? circular = null,
-        Func<string, bool>? confirmDiscard = null)
+        Func<string, bool>? confirmDiscard = null,
+        Func<bool>? isPointerOverAppUi = null)
     {
         _host = host ?? throw new ArgumentNullException(nameof(host));
         _setStatus = setStatus ?? throw new ArgumentNullException(nameof(setStatus));
         _confirmDiscard = confirmDiscard ?? (_ => true);
+        _isPointerOverAppUi = isPointerOverAppUi ?? AppUiPointer.IsOverOwnProcessWindow;
         _lastObservedSlot = host.SelectedSlot;
         Circular = circular ?? new PresetCircularMotionViewModel(host);
         Circular.PresetSelectionChanged += OnCircularPresetSelectionChanged;
         Circular.Edited += OnCircularEdited;
+        _host.InputManager.InputActivity += OnInputActivity;
         _exchangePath = Path.Combine(
             Path.GetDirectoryName(Path.GetFullPath(host.PresetManager.PresetsFilePath)) ?? string.Empty,
             "preset-export.json");
@@ -157,6 +199,7 @@ public sealed class PresetsViewModel : ObservableObject
         RemoveButtonBindingCommand = new RelayCommand<PresetButtonBindingViewModel>(
             RemoveButtonBinding,
             binding => binding is not null && CanEditSelectedPreset);
+        ToggleKeyCaptureCommand = new RelayCommand(ToggleKeyCapture, () => CanEditSelectedPreset);
         SavePresetsCommand = new RelayCommand(SavePresets);
         ReloadPresetsCommand = new RelayCommand(ReloadPresets);
         AssignPresetToSlotCommand = new RelayCommand(AssignPresetToSlot, () => SelectedPresetItem is not null);
@@ -228,6 +271,9 @@ public sealed class PresetsViewModel : ObservableObject
 
     public RelayCommand<PresetButtonBindingViewModel> RemoveButtonBindingCommand { get; }
 
+    /// <summary>Turns physical key/mouse capture on or off for the Add binding key picker.</summary>
+    public RelayCommand ToggleKeyCaptureCommand { get; }
+
     public RelayCommand SavePresetsCommand { get; }
 
     public RelayCommand ReloadPresetsCommand { get; }
@@ -280,6 +326,15 @@ public sealed class PresetsViewModel : ObservableObject
 
     public bool HasClipboard => _presetClipboardJson is not null;
 
+    /// <summary>True while the Add binding key picker is listening for a physical key press.</summary>
+    public bool IsCapturingKey => _isCapturingKey;
+
+    public string CaptureButtonText => _isCapturingKey ? "Cancel key capture" : "Press a key to capture";
+
+    public string CaptureHint => _isCapturingKey
+        ? "Press any keyboard key now, or click outside Bread with a mouse button..."
+        : "Select a key from the list, or capture it by pressing a key (click outside Bread for mouse buttons).";
+
     public SlotTargetOption? SelectedSlotOption
     {
         get => _selectedSlotOption;
@@ -324,6 +379,9 @@ public sealed class PresetsViewModel : ObservableObject
 
             _selectedSlotOption = SlotOptions.FirstOrDefault(option => option.SlotNumber == value.SlotNumber) ?? value;
             _lastObservedSlot = value.SlotNumber;
+            // Capture targets the previous controller context even when both slots use the same
+            // preset; always disarm it after a successful slot switch.
+            StopKeyCapture();
             ClearDirty();
             var slotPreset = _host.SelectedPreset;
             if (slotPreset is not null)
@@ -377,6 +435,7 @@ public sealed class PresetsViewModel : ObservableObject
                 return;
             }
 
+            StopKeyCapture();
             RefreshTargetOptions();
             _setStatus($"Mapping profile '{value.Name}' assigned to Controller {slotNumber}.");
         }
@@ -508,6 +567,7 @@ public sealed class PresetsViewModel : ObservableObject
         }
 
         _selectedItem = value;
+        StopKeyCapture();
         OnPropertyChanged(nameof(SelectedPresetItem));
         OnPropertyChanged(nameof(SelectedPreset));
         OnPropertyChanged(nameof(HasSelectedPreset));
@@ -565,6 +625,136 @@ public sealed class PresetsViewModel : ObservableObject
         {
             MarkDirty();
         }
+    }
+
+    private void ToggleKeyCapture()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (_isCapturingKey)
+        {
+            CancelKeyCapture();
+            return;
+        }
+
+        if (!CanEditSelectedPreset)
+        {
+            _setStatus("Select a custom preset before capturing a key.", true);
+            return;
+        }
+
+        _isCapturingKey = true;
+        NotifyCaptureProperties();
+        _setStatus("Press any keyboard key, or click outside Bread with a mouse button, to capture it for the new binding.");
+    }
+
+    /// <summary>
+    /// Cancels an armed capture without changing the selected key, e.g. when the Presets page is
+    /// left or the editing target changes.
+    /// </summary>
+    public void CancelKeyCapture()
+    {
+        if (!_isCapturingKey)
+        {
+            return;
+        }
+
+        StopKeyCapture();
+        _setStatus("Key capture cancelled.");
+    }
+
+    private void StopKeyCapture()
+    {
+        if (!_isCapturingKey)
+        {
+            return;
+        }
+
+        _isCapturingKey = false;
+        NotifyCaptureProperties();
+    }
+
+    private void NotifyCaptureProperties()
+    {
+        OnPropertyChanged(nameof(IsCapturingKey));
+        OnPropertyChanged(nameof(CaptureButtonText));
+        OnPropertyChanged(nameof(CaptureHint));
+    }
+
+    private void OnInputActivity(object? sender, InputEventArgs e)
+    {
+        if (_disposed
+            || !_isCapturingKey
+            || !e.IsDown
+            || !IsCapturableBindingKey(e.Key)
+            || IsUiMouseInput(e.Key))
+        {
+            return;
+        }
+
+        // Input events arrive on the monitor callback thread; marshal captured keys back to
+        // the UI thread so bindings update on the same thread that owns the selector.
+        RunOnUiThread(() =>
+        {
+            if (_disposed || !_isCapturingKey || !IsCapturableBindingKey(e.Key))
+            {
+                return;
+            }
+
+            NewKey = e.Key;
+            _isCapturingKey = false;
+            NotifyCaptureProperties();
+            _setStatus($"Captured {PresetFormatting.FormatKey(e.Key)}. Choose a controller button and press Add binding.");
+        });
+    }
+
+    /// <summary>
+    /// Mouse clicks on Bread's own UI belong to buttons, selectors and lists; capturing them would
+    /// both overwrite the key and re-arm capture when the click lands on "Cancel key capture".
+    /// Keyboard keys and mouse buttons pressed outside Bread's windows are still captured.
+    /// </summary>
+    private bool IsUiMouseInput(InputKey key) =>
+        (KeysHelper.IsMouseClickKey(key) || KeysHelper.IsMouseWheelKey(key))
+        && _isPointerOverAppUi();
+
+    private static bool IsCapturableBindingKey(InputKey key) =>
+        key != InputKey.None
+        && key != InputKey.Unknown
+        && Enum.IsDefined(key)
+        && !KeysHelper.IsMouseMoveKey(key);
+
+    private static void RunOnUiThread(Action action)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+        {
+            action();
+            return;
+        }
+
+        dispatcher.BeginInvoke(action);
+    }
+
+    /// <summary>
+    /// Detaches from the host's input stream and the shared circular-motion editor. Called by
+    /// <see cref="MainViewModel.Dispose"/> when the shell shuts down.
+    /// </summary>
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _isCapturingKey = false;
+        _host.InputManager.InputActivity -= OnInputActivity;
+        Circular.PresetSelectionChanged -= OnCircularPresetSelectionChanged;
+        Circular.Edited -= OnCircularEdited;
+        GC.SuppressFinalize(this);
     }
 
     /// <summary>
@@ -661,6 +851,11 @@ public sealed class PresetsViewModel : ObservableObject
         var slotChangedBefore = hostSlot != _lastObservedSlot;
         RefreshTargetOptions();
 
+        if (slotChangedBefore)
+        {
+            StopKeyCapture();
+        }
+
         if (slotChangedBefore && !_hasUnsavedChanges)
         {
             var slotPreset = _host.SelectedPreset;
@@ -694,53 +889,84 @@ public sealed class PresetsViewModel : ObservableObject
 
         if (SelectedPreset is { } preset)
         {
+            var editable = CanEditSelectedPreset;
+
             foreach (var button in preset.Buttons)
             {
-                ButtonBindings.Add(new PresetButtonBindingViewModel(button));
+                ButtonBindings.Add(new PresetButtonBindingViewModel(
+                    button,
+                    editable ? RemoveButtonBinding : null));
+            }
+
+            void AddOther(string category, string description, Func<bool> remove)
+            {
+                OtherBindings.Add(new PresetOtherBindingViewModel(
+                    category,
+                    description,
+                    editable
+                        ? entry =>
+                        {
+                            if (!remove())
+                            {
+                                return;
+                            }
+
+                            SelectedPresetItem?.Refresh();
+                            RefreshDetails();
+                            MarkDirty();
+                            _setStatus($"Removed {entry.Category.ToLowerInvariant()} mapping ({entry.Description}) from '{preset.Name}'.");
+                        }
+                        : null));
             }
 
             foreach (var trigger in preset.Triggers)
             {
-                OtherBindings.Add(new PresetOtherBindingViewModel(
+                AddOther(
                     "Trigger",
-                    $"{PresetFormatting.FormatTrigger(trigger.Trigger)}  \u2190  {PresetFormatting.FormatKey(trigger.Key)}"));
+                    $"{PresetFormatting.FormatTrigger(trigger.Trigger)}  \u2190  {PresetFormatting.FormatKey(trigger.Key)}",
+                    () => preset.Triggers.Remove(trigger));
             }
 
             foreach (var axis in preset.Axes)
             {
-                OtherBindings.Add(new PresetOtherBindingViewModel(
+                AddOther(
                     "Axis",
-                    $"{PresetFormatting.FormatAxis(axis.Axis, axis.Value)}  \u2190  {PresetFormatting.FormatKey(axis.Key)}"));
+                    $"{PresetFormatting.FormatAxis(axis.Axis, axis.Value)}  \u2190  {PresetFormatting.FormatKey(axis.Key)}",
+                    () => preset.Axes.Remove(axis));
             }
 
             foreach (var dpad in preset.Dpads)
             {
-                OtherBindings.Add(new PresetOtherBindingViewModel(
+                AddOther(
                     "D-pad",
-                    $"{PresetFormatting.FormatDpad(dpad.Direction)}  \u2190  {PresetFormatting.FormatKey(dpad.Key)}"));
+                    $"{PresetFormatting.FormatDpad(dpad.Direction)}  \u2190  {PresetFormatting.FormatKey(dpad.Key)}",
+                    () => preset.Dpads.Remove(dpad));
             }
 
             foreach (var custom in preset.CustomFunctions)
             {
-                OtherBindings.Add(new PresetOtherBindingViewModel(
+                AddOther(
                     "Custom",
-                    $"{PresetFormatting.FormatCustom(custom.Function)}  \u2190  {PresetFormatting.FormatKey(custom.Key)}"));
+                    $"{PresetFormatting.FormatCustom(custom.Function)}  \u2190  {PresetFormatting.FormatKey(custom.Key)}",
+                    () => preset.CustomFunctions.Remove(custom));
             }
 
             foreach (var chord in preset.Chords)
             {
                 var keys = chord.GetKeys().Select(PresetFormatting.FormatKey).ToArray();
                 var chordKeys = keys.Length > 0 ? string.Join(" + ", keys) : chord.Keys;
-                OtherBindings.Add(new PresetOtherBindingViewModel(
+                AddOther(
                     "Chord",
-                    $"{PresetFormatting.FormatButton(chord.Button)}  \u2190  {chordKeys}"));
+                    $"{PresetFormatting.FormatButton(chord.Button)}  \u2190  {chordKeys}",
+                    () => preset.Chords.Remove(chord));
             }
 
             foreach (var toggle in preset.Toggles)
             {
-                OtherBindings.Add(new PresetOtherBindingViewModel(
+                AddOther(
                     "Toggle",
-                    $"{PresetFormatting.FormatButton(toggle.Button)}  on  {PresetFormatting.FormatKey(toggle.Key)}"));
+                    $"{PresetFormatting.FormatButton(toggle.Button)}  on  {PresetFormatting.FormatKey(toggle.Key)}",
+                    () => preset.Toggles.Remove(toggle));
             }
 
             foreach (var macro in preset.Macros)
@@ -753,9 +979,10 @@ public sealed class PresetsViewModel : ObservableObject
                 }
 
                 var toggle = macro.IsToggle ? " (toggle)" : string.Empty;
-                OtherBindings.Add(new PresetOtherBindingViewModel(
+                AddOther(
                     "Macro",
-                    $"{PresetFormatting.FormatKey(macro.Key)}  \u2192  {steps}{toggle}"));
+                    $"{PresetFormatting.FormatKey(macro.Key)}  \u2192  {steps}{toggle}",
+                    () => preset.Macros.Remove(macro));
             }
         }
 
@@ -919,6 +1146,7 @@ public sealed class PresetsViewModel : ObservableObject
         {
             var binding = new PresetButton((uint)NewButton, NewKey);
             item.Model.Buttons.Add(binding);
+            StopKeyCapture();
             item.Refresh();
             RefreshDetails();
             MarkDirty();
@@ -1350,6 +1578,7 @@ public sealed class PresetsViewModel : ObservableObject
         DeletePresetCommand.RaiseCanExecuteChanged();
         AddButtonBindingCommand.RaiseCanExecuteChanged();
         RemoveButtonBindingCommand.RaiseCanExecuteChanged();
+        ToggleKeyCaptureCommand?.RaiseCanExecuteChanged();
         AssignPresetToSlotCommand?.RaiseCanExecuteChanged();
         CopyPresetBindingsCommand?.RaiseCanExecuteChanged();
         PastePresetBindingsCommand?.RaiseCanExecuteChanged();

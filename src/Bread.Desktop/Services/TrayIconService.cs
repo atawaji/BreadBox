@@ -152,6 +152,20 @@ public sealed class TrayIconService : IDisposable
             ToolTipIcon.Info);
     }
 
+    public void ShowPendingApproval(string title, string message)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _notifyIcon.ShowBalloonTip(
+            8000,
+            title,
+            message,
+            ToolTipIcon.Info);
+    }
+
     public void Dispose()
     {
         if (_disposed)

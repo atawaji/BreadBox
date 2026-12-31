@@ -80,8 +80,10 @@ finally
 }
 ```
 
-`await using` calls `DisposeAsync()`, which closes the pipe, fails pending requests and moves the
-state to `Disconnected`.
+`await using` calls `DisposeAsync()`, which cancels any automatic reconnect cycle, writes a
+best-effort `state.release` before closing an approved connection (bounded by the 1 s write
+timeout; none is sent while `PendingApproval`), closes the pipe, fails pending requests and
+moves the state to `Disconnected`.
 
 ## Options
 
@@ -90,13 +92,18 @@ again on `ConnectAsync`); an invalid value throws `ArgumentException`.
 
 | property | default | rules |
 |---|---|---|
-| `ClientId` (required) | — | `^[a-z0-9][a-z0-9._-]{1,47}$` (2–48 chars). Grants are remembered per client id. |
-| `ClientName` | `ClientId` | 1–80 characters, not blank, no control characters. |
+| `ClientId` (required) | — | `^[a-z0-9][a-z0-9._-]{1,47}$` (2–48 chars). Grants are stored per client id, and the host binds each grant to the executable identity (full image path, SHA-256 digest and size) that requested it: a different executable presenting the same client id must be approved again. Grants written before identity binding existed never auto-approve and require one re-approval. |
+| `ClientName` | `ClientId` | 1–80 characters, not blank, no control characters, no Unicode format characters (bidi overrides/isolates, zero-width characters, joiners, U+FEFF) and no line/paragraph separators (U+2028/U+2029); printable ASCII, accented text, CJK and emoji are accepted. |
 | `ClientVersion` | `null` | Optional; 1–32 characters, no control characters. |
 | `RequestedCapabilities` (required) | — | Non-empty, every entry a known v1 capability, no duplicates. |
 | `PipeName` | `BreadPipeName.ForCurrentUser()` | When set, must match `^Bread\.Integrations\.v1\.[0-9a-f]{16}$`. |
 | `ConnectTimeout` | 5 s | Positive. Time allowed for the pipe connection to open. |
-| `RequestTimeout` | 10 s | Positive. Time allowed for a `state.get` or `ping` round trip. |
+| `RequestTimeout` | 10 s | Positive. Time allowed for a `state.get`, `ping` or keepalive `ping` round trip. |
+| `KeepAliveInterval` | 15 s | Zero or positive. Interval between automatic keepalive `ping` frames while `Approved`; zero disables the keepalive loop. |
+| `AutoReconnect` | `false` | When true, unexpected (reconnectable) connection failures are retried automatically in the background with exponential backoff. Terminal outcomes are never retried. |
+| `ReconnectInitialDelay` | 1 s | Positive. Delay before the first automatic reconnect attempt. |
+| `ReconnectMaxDelay` | 30 s | At least `ReconnectInitialDelay`; upper bound for the exponential backoff. |
+| `ReconnectMaxAttempts` | `0` | Zero or positive. Maximum automatic reconnect attempts after one connection loss; zero retries until re-established, a permanent failure is reported, or the client is disposed. |
 
 ## Capabilities
 
@@ -115,19 +122,29 @@ approved client ask for more (see below).
 
 | state | meaning |
 |---|---|
-| `Disconnected` | Not connected. Initial state; also the state after a deliberate close or after the host closes a previously approved connection. |
+| `Disconnected` | Not connected. Initial state; also the state after a deliberate close, after the host closes a previously approved connection (without `AutoReconnect`), or when the `AutoReconnect` attempt limit is exhausted. |
 | `Connecting` | Transport opening or `hello` sent; handshake not finished. |
 | `PendingApproval` | The host sent `approval.pending` for the handshake and is waiting for the user. |
 | `Approved` | `hello.ok` received; capabilities are granted and state may be sent. |
 | `Denied` | The user declined the handshake request (`reason = "denied"`). Terminal for this connection. |
 | `Revoked` | Granted capabilities were revoked (`reason = "revoked"`). Terminal for this connection. |
 | `Failed` | Handshake failed: host error, `timeout`/`bridge-disabled`/`superseded`, protocol violation, transport failure or host close before the handshake resolved. Terminal for this connection. |
+| `Reconnecting` | The connection was lost unexpectedly and `AutoReconnect` is enabled: the client is waiting for the next backoff delay or retry attempt. Not approved; operations that need `Approved` throw `IntegrationClientException("not-approved")` and `ReleaseStateAsync` is a no-op. |
 
 `StateChanged` is raised on state transitions, on approval updates (approved, pending, denied)
 and on `bridge.status` / `state.get` updates. It is raised outside the client's locks, on the
 thread that observed the change (the background read loop for host-driven changes). Subscriber
 exceptions are swallowed so a bad handler cannot kill the read loop; keep handlers short and
 marshal to your UI thread inside them if needed.
+
+Two more events are raised only while `AutoReconnect` is enabled (never when it is `false`):
+`Reconnecting` is raised by the reconnect loop once it starts after an unexpected connection
+loss and again after each failed reconnect attempt before the next backoff wait (between a
+failed attempt and the next `Reconnecting` event the state passes through `Failed`, with
+`StateChanged` raised for both transitions);
+`Reconnected` is raised after an automatic reconnect attempt completes the handshake
+(`hello.ok`), at which point the state is `Approved`. Like `StateChanged`, they are raised
+outside the client's locks on the thread that observed the change.
 
 ## Handshake and approval flow
 
@@ -156,17 +173,39 @@ marshal to your UI thread inside them if needed.
      | `superseded` | `Failed` | `superseded` |
 
    - `error` (for example `bridge-disabled`, `too-many-connections`, `invalid-client-id`,
-     `invalid-capability`, `internal-error`) → state `Failed`; `ConnectAsync` throws
-     `IntegrationClientException` with the host code and message.
+     `invalid-capability`, `identity-unavailable`, `internal-error`) → state `Failed`;
+     `ConnectAsync` throws `IntegrationClientException` with the host code and message. A
+     host `error` before `hello.ok` is a terminal handshake outcome for that manual
+     `ConnectAsync` call: even with `AutoReconnect = true` it does not start a reconnect
+     cycle (inside an already active reconnect cycle, a retryable code such as
+     `too-many-connections` or `internal-error` is retried by the loop).
+
+   Before consulting stored grants, the host resolves the connecting process's executable
+   identity (full image path, SHA-256 digest and size). If it cannot be resolved the host
+   replies `error` with `code = "identity-unavailable"` and closes the pipe (fail closed; no
+   stored grant is consulted), so `ConnectAsync` throws with that code and the state is
+   `Failed`. A stored grant auto-approves only the same executable (matching path, digest and
+   size); a grant bound to a different executable — or a legacy grant written before identity
+   binding, which carries no identity — prompts for approval again, and approving it rebinds
+   the grant to the current executable. After the user denies a client id, the host enforces a
+   short deny cooldown (30 s by default, configurable on the host): another `hello` or
+   `capabilities.request` from the same client id during the cooldown is answered immediately
+   with `approval.result` `approved = false`, `reason = "denied"` without prompting the user
+   again. For a `hello` that denial ends the handshake as `Denied` / `denied` like any other
+   denial.
 4. If the host closes the pipe before the handshake resolves, state becomes `Failed` with
    `LastErrorCode = "disconnected"` and `ConnectAsync` throws
    `IntegrationClientException("disconnected", …)`.
 5. Cancelling the token passed to `ConnectAsync` (or disposing the client) while connecting or
    waiting for approval closes the transport and sets `Disconnected`; the cancellation
-   exception propagates.
+   exception propagates. This also covers the transport open itself: an in-flight open is
+   cancelled through a token linked to the connection, and a transport stream that still
+   arrives late is disposed and the call fails with `IntegrationClientException("disconnected")`.
 
 `ConnectAsync` throws `InvalidOperationException` if the client is already `Connecting`,
-`PendingApproval` or `Approved`, and `ObjectDisposedException` after `DisposeAsync`.
+`PendingApproval` or `Approved`, and `ObjectDisposedException` after `DisposeAsync`. Calling it
+while `Reconnecting` is allowed: it cancels the pending backoff and connects immediately (see
+[Connection loss and reconnection](#connection-loss-and-reconnection)).
 
 Transport failures before the handshake: a connect timeout throws
 `IntegrationClientException("timeout", …)`; an I/O or access failure throws
@@ -248,20 +287,41 @@ await client.SetStateAsync(new Dictionary<string, double>
 
 - If the reply omits a bridge field, the last known `BridgeStatus` value is used, then the
   type default (`false`, `null`, `0`).
-- An `error` message carries no correlation id, so **any** `error` while a `state.get` is
-  pending fails every pending request with `IntegrationClientException(code, message)` and
-  records `LastErrorCode`. The connection stays `Approved` unless the host closes it.
+- An `error` message carries no correlation id; the client matches it by `requestType`
+  (ordinal comparison with the type of the request it belongs to). An `error` with
+  `requestType = "state.get"` fails pending `GetStateAsync` calls with
+  `IntegrationClientException(code, message)`; an `error` answering a different request
+  type (for example `state.set`) does not fail a pending `state.get`, while an `error`
+  without `requestType` fails every pending request except `ping`s (so pending
+  `GetStateAsync` calls fail, pending `PingAsync` calls do not). Every `error` records
+  `LastErrorCode`/`LastError`. The connection stays `Approved` unless the host closes it.
 - No reply within `RequestTimeout` throws `IntegrationClientException("timeout")`; the pending
   request is discarded (a late `state.result` for that id is ignored). Cancelling the caller's
   token propagates `OperationCanceledException`.
 - If the host closes the pipe while the request is pending, the call throws
   `IntegrationClientException("disconnected")`.
 
-## Liveness (`PingAsync`)
+## Liveness (`PingAsync` and keepalive)
 
 `PingAsync` requires `Approved`, sends `ping` with the next request id and completes when the
-matching `pong` arrives. The same timeout (`IntegrationClientException("timeout")`), error
-(`error` code) and disconnect (`"disconnected"`) behaviour as `GetStateAsync` applies.
+matching `pong` arrives. The same timeout (`IntegrationClientException("timeout")`) and
+disconnect (`"disconnected"`) behaviour as `GetStateAsync` applies; a host `error` answering
+the ping (`requestType = "ping"`) fails it with the host error code, while an `error` for a
+different request type or without `requestType` does not fail a pending ping.
+
+While the connection is `Approved` and `KeepAliveInterval` is positive (default 15 s), the
+client also runs an automatic keepalive loop: it sends a `ping` with the next request id every
+interval and waits up to `RequestTimeout` for the matching `pong`. A keepalive ping that times
+out, receives a host `error` answering the ping (`requestType = "ping"`), or fails to write
+ends the connection as an unexpected (non-deliberate) failure: the state leaves `Approved` (to
+`Disconnected` with `LastErrorCode` set to `timeout` or the host error code, or to
+`Reconnecting` when `AutoReconnect` is enabled), pending requests fail, and `StateChanged` is
+raised. An unrelated host `error` received while the ping is waiting (for example a rejected
+`state.set` with `requestType = "state.set"`, or an error with no `requestType`) only records
+`LastErrorCode`/`LastError`; it does not fail the pending ping, the ping can still complete
+with its `pong`, and the approved connection stays up. The loop stops when the connection
+leaves `Approved` and runs per connection; set `KeepAliveInterval = TimeSpan.Zero` to disable
+it.
 
 ## Bridge status pushes
 
@@ -291,7 +351,10 @@ of those messages arrives.
   - `approved = false` with any other reason (`denied`, `timeout`, `bridge-disabled`,
     `superseded`) → the connection **stays `Approved`** with the previous grants,
     `PendingApproval`/`HasPendingCapabilityRequest` are cleared and `LastErrorCode`/`LastError`
-    record the reason and a description.
+    record the reason and a description. While the host's post-denial cooldown is active for
+    this client id (30 s by default after a denial), the host answers `capabilities.request`
+    immediately with `reason = "denied"` and no pending request, so `HasPendingCapabilityRequest`
+    is cleared again by that result; wait for the cooldown to elapse before asking again.
 - An `error` reply whose `requestType` is `capabilities.request` (for example
   `invalid-capability`) clears `HasPendingCapabilityRequest` and records `LastErrorCode`; state
   stays `Approved`. An unrelated `error` (for example one for a rejected `state.set`) records
@@ -307,32 +370,81 @@ Everything the client throws for protocol or connection failures is
 | `not-approved` | client | Operation requires an `Approved` connection. |
 | `invalid-state` | client or host | Control map failed validation (client-side before sending) or the host rejected a `state.set`. |
 | `capability-required` | client or host | Missing `state.read` for `state.get` (client-side) or host-side grant check. |
-| `timeout` | client | `ConnectTimeout` expired opening the pipe, or `RequestTimeout` expired waiting for `state.result`/`pong`. |
+| `timeout` | client | `ConnectTimeout` expired opening the pipe, `RequestTimeout` expired waiting for `state.result`/`pong`, or a keepalive `ping` went unanswered. |
 | `disconnected` | client | Transport could not be opened or was lost, write failed, host closed the pipe, or client disposed while waiting. |
 | `denied`, `revoked`, `timeout`, `bridge-disabled`, `superseded` | host approval reason | Handshake (or post-handshake revocation) resolved with `approved = false`. |
-| `invalid-message`, `frame-too-large`, `protocol-version`, `invalid-client-id`, `invalid-capability`, `hello-required`, `rate-limited`, `slot-unavailable`, `analog-right-busy`, `approval-timeout`, `too-many-connections`, `internal-error`, `unsupported-type` | host `error` message or local read-loop failure | Host-side error codes from the protocol; see `protocol-v1.md`. |
+| `invalid-message`, `frame-too-large`, `protocol-version`, `invalid-client-id`, `invalid-capability`, `identity-unavailable`, `hello-required`, `rate-limited`, `slot-unavailable`, `analog-right-busy`, `approval-timeout`, `too-many-connections`, `internal-error`, `unsupported-type` | host `error` message or local read-loop failure | Host-side error codes from the protocol; see `protocol-v1.md`. |
 
 Other exception types:
 
 - `ArgumentException` — invalid options in the constructor, or an invalid capability list passed
   to `RequestCapabilitiesAsync`.
 - `InvalidOperationException` — `ConnectAsync` while already connecting, pending approval or
-  approved.
+  approved. (A manual `ConnectAsync` while `Reconnecting` is allowed and cancels the backoff.)
 - `ObjectDisposedException` — any member other than `DisposeAsync` after disposal.
 - `OperationCanceledException` — the caller's token was cancelled (the connection is closed if
   the cancellation happened mid-connect or mid-write).
 
 ## Connection loss and reconnection
 
-- There is **no automatic reconnect** in v1. Observe `StateChanged` and call `ConnectAsync`
-  again yourself.
-- Clean host close (EOF) or an I/O error while `Approved` → state `Disconnected`,
-  `GrantedCapabilities` is cleared, pending `GetStateAsync`/`PingAsync` calls fail with
-  `IntegrationClientException("disconnected")`, and `LastErrorCode` is set (for example
-  `disconnected`, `invalid-message`, `frame-too-large`).
+- By default (`AutoReconnect = false`) there is **no automatic reconnect**: the client stays in
+  `Disconnected` (or the terminal `Denied`/`Revoked`/`Failed`) and you observe `StateChanged`
+  and call `ConnectAsync` again yourself.
+- With `AutoReconnect = true` the client retries an unexpected connection loss in the
+  background. A reconnect cycle starts after a fresh, reconnectable transport-level failure:
+  an unexpected loss of an approved connection (host close/EOF, I/O or write failure,
+  keepalive timeout, keepalive `error` answering the ping) or a reconnectable failure while
+  opening the transport or before the handshake completes (connect timeout, host not
+  listening, the host closing the pipe before `hello.ok`). A manual `ConnectAsync` that
+  fails with such a transport-level error while `AutoReconnect` is enabled throws as usual
+  and then also leaves the client in `Reconnecting` while the cycle retries in the
+  background. A host `error` before `hello.ok` is different: the handshake already ends in
+  `Failed`, so a manual `ConnectAsync` that receives one throws and ends in `Failed` without
+  starting a cycle, even for retryable codes such as `too-many-connections` or
+  `internal-error`. (Inside an active reconnect cycle, a retry that receives a retryable
+  host error is treated as a failed attempt and the loop keeps retrying.)
+- Terminal outcomes are **never** retried automatically: handshake or capability denials
+  (`denied`, `revoked`, `superseded`, `bridge-disabled`) and malformed-protocol, identity or
+  invalid-request failures (`invalid-client-id`, `invalid-capability`, `protocol-version`,
+  `invalid-message`, `frame-too-large`, `unsupported-type`, `identity-unavailable`,
+  `hello-required`). The state stays `Denied`/`Revoked`/`Failed`, the error is recorded in
+  `LastErrorCode`/`LastError`, the cycle ends and no `Reconnecting` event is raised for it.
+- While a cycle is active the state is `Reconnecting` and `Reconnecting` is raised: once when
+  the cycle actually starts (the event is raised by the reconnect loop, so disposing the
+  client in the same instant before the loop starts never produces a stray `Reconnecting`),
+  and again after each failed reconnect attempt before the next backoff wait. The state is
+  briefly `Connecting` during each attempt. When an attempt fails with a retryable error the
+  state first moves to `Failed` (raising `StateChanged`) and then back to `Reconnecting`
+  (raising `StateChanged` and `Reconnecting` again) before the next backoff wait. When an
+  attempt completes the handshake (`hello.ok`) the state becomes `Approved` and `Reconnected`
+  is raised. Each attempt is a full connection with the same options and sends `hello` again,
+  so the host re-checks the stored grant against the executable identity (it normally
+  auto-approves; if the grant was revoked or removed in the meantime the host prompts for
+  approval or refuses the connection, which ends the cycle when the result is terminal).
+- Backoff: the first attempt waits `ReconnectInitialDelay`; after each failed attempt the
+  delay is `ReconnectInitialDelay × 2^failedAttempts`, capped at `ReconnectMaxDelay`.
+- When `ReconnectMaxAttempts` is positive and that many consecutive attempts fail with a
+  reconnectable error, the cycle ends and the state becomes `Disconnected` with
+  `LastErrorCode`/`LastError` holding the last failure (for example `disconnected`, `timeout`,
+  `too-many-connections`). Zero (the default) keeps retrying until the connection is
+  re-established, a permanent failure is reported, or the client is disposed.
+- Calling `ConnectAsync` manually while `Reconnecting` cancels the pending backoff and
+  connects immediately with the caller's token; it still throws `InvalidOperationException`
+  while `Connecting`, `PendingApproval` or `Approved`.
+- `DisposeAsync` cancels any reconnect cycle, moves `Reconnecting` to `Disconnected`, and
+  awaits the cancelled loop for up to about one second. Disposing an
+  approved connection first writes a best-effort `state.release` bounded by the 1 s write
+  timeout; a connection in `PendingApproval` sends no release.
+- Clean host close (EOF) or an I/O error while `Approved` → state `Disconnected` (or
+  `Reconnecting` when `AutoReconnect` is enabled), `GrantedCapabilities` is cleared, pending
+  `GetStateAsync`/`PingAsync` calls fail with `IntegrationClientException("disconnected")`,
+  and `LastErrorCode` is set (for example `disconnected`, `invalid-message`,
+  `frame-too-large`). A keepalive `ping` that times out or fails ends the connection the same
+  way with `LastErrorCode = "timeout"` or the host error code.
 - A host line that cannot be decoded fails the connection: the state becomes `Disconnected`
   after the handshake (or `Failed` before it) and `LastErrorCode` carries the codec code
-  (`invalid-message`, `frame-too-large`, `protocol-version`).
+  (`invalid-message`, `frame-too-large`, `protocol-version`). These codes are not
+  reconnectable, so the cycle ends.
 - An unterminated trailing line left when the host closes the pipe is **discarded**, matching
   the host transport: a close mid-line reads as a clean disconnect (`LastErrorCode =
   "disconnected"`), not a truncated-message protocol error. Complete lines received before it
@@ -341,8 +453,16 @@ Other exception types:
   `LastErrorCode = "frame-too-large"`; the reader never buffers beyond the cap.
 - A host message with an unknown `type` (`unsupported-type` from the codec) is ignored for
   forward compatibility; the connection stays open.
-- Terminal states `Denied`, `Revoked` and `Failed` are preserved when the host then closes the
-  pipe.
+- A post-handshake denial (`denied`, `revoked`, `superseded`, `bridge-disabled`) or a terminal
+  host `error` (`invalid-message`, `frame-too-large`, `protocol-version`, `unsupported-type`,
+  `identity-unavailable`, `hello-required`) recorded while the connection stays open is
+  preserved when the host then closes the pipe: a denial other than `revoked` moves the
+  client to the terminal `Denied` state, `revoked` stays `Revoked`, and a terminal error
+  code moves to `Failed`; `LastErrorCode`/`LastError` keep the recorded error, grants are
+  cleared and no reconnect cycle starts even with `AutoReconnect = true`. A retryable
+  recorded error (for example `rate-limited`) does not turn a later transport loss into a
+  terminal outcome: the close is handled as an ordinary reconnectable loss. Terminal states
+  `Denied`, `Revoked` and `Failed` are preserved when the host then closes the pipe.
 - Reconnecting on the same instance after `Disconnected`, `Denied`, `Revoked` or `Failed` is
   supported: `ConnectAsync` resets the sequence counter, the request id counter, the grant set,
   `LastErrorCode`/`LastError`, `BridgeStatus` and `PendingApproval`, and starts a new connection.
@@ -380,8 +500,10 @@ Other exception types:
 - `SetStateAsync` is fire-and-forget on the wire: awaiting it only waits for the local write,
   not for the host to apply the frame. Keep one loop per client (for example a
   `PeriodicTimer`) so the sequence order matches the order you intended.
-- `DisposeAsync` is idempotent, closes the transport, fails pending requests and waits up to
-  about one second for the read loop to exit.
+- `DisposeAsync` is idempotent: it cancels any reconnect cycle, sends a best-effort
+  `state.release` only when the connection is `Approved` (bounded by the 1 s write timeout),
+  closes the transport, fails pending requests and waits up to about one second for the read
+  loop and any reconnect loop to exit.
 
 ## Sample console app
 
@@ -432,4 +554,7 @@ state: PendingApproval
 waiting for approval in Bread → Integrations (pad.analog.right)…
 ```
 
-Approve it in Bread → Integrations; the grant is remembered for the client id on later runs.
+Approve it in Bread → Integrations. The grant is stored for the client id and bound to that
+client executable's identity (full image path, SHA-256 digest and size): later runs of the
+same executable reconnect without prompting until the grant is revoked, while a different
+executable presenting the same client id must be approved again.

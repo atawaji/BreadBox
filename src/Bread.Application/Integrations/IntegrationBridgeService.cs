@@ -31,6 +31,13 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
     private readonly Dictionary<string, PendingApproval> _pending = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ClientOwnership> _clientOwners = new(StringComparer.Ordinal);
 
+    // clientId -> end of the post-denial cooldown. Guarded by _gate.
+    private readonly Dictionary<string, DateTimeOffset> _denyCooldowns = new(StringComparer.Ordinal);
+
+    // Throttled persistence of LastSeenUtc. Guarded by _storeGate.
+    private bool _lastSeenDirty;
+    private DateTimeOffset _lastSeenPersistedAt;
+
     private long _nextConnectionId;
     private long _runGeneration;
     private bool _enabled;
@@ -46,6 +53,12 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
     private Action<Exception>? _faultHandler;
     private bool _gateOpen = true;
     private string _lastError;
+
+    // True while _lastError describes a transient grants-file persist failure (approval, revoke
+    // or LastSeen write). Such an error is cleared by the next successful persist; fatal
+    // transport/timer/fault errors keep _lastErrorIsPersistFailure false and persist until the
+    // next successful EnableAsync. Guarded by _gate.
+    private bool _lastErrorIsPersistFailure;
     private string _targetProcess;
     private ITimer? _sweepTimer;
     private ITimer? _pollTimer;
@@ -83,6 +96,7 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
         _grants = new IntegrationGrantStore(options.GrantsFilePath);
         _targetProcess = (options.TargetProcess ?? string.Empty).Trim();
         _lastError = string.Empty;
+        _lastSeenPersistedAt = _timeProvider.GetUtcNow();
     }
 
     /// <summary>Raised after bridge-visible state changes (status, grants, pending requests).</summary>
@@ -192,7 +206,32 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
                     entry.ClientName,
                     entry.Capabilities,
                     entry.ApprovedAtUtc,
-                    entry.LastSeenUtc))
+                    entry.LastSeenUtc,
+                    entry.ClientIdentity))
+                .ToArray();
+        }
+    }
+
+    /// <summary>
+    /// Gets the sessions that have identified themselves with <c>hello</c> (approved or
+    /// waiting for approval), oldest connection first. Connections that have not completed
+    /// <c>hello</c> yet are not listed.
+    /// </summary>
+    public IReadOnlyList<IntegrationConnectionView> GetConnections()
+    {
+        lock (_gate)
+        {
+            return _sessions.Values
+                .Where(session => session.ClientId is not null)
+                .OrderBy(session => session.ConnectedAtUtc)
+                .ThenBy(session => session.ConnectionId)
+                .Select(session => new IntegrationConnectionView(
+                    session.ClientId!,
+                    session.ClientName ?? session.ClientId!,
+                    session.State == SessionState.Approved,
+                    session.GrantedCapabilities.ToArray(),
+                    session.ConnectedAtUtc,
+                    session.ClientIdentity))
                 .ToArray();
         }
     }
@@ -211,7 +250,8 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
                     pending.ClientName,
                     pending.RequestedCapabilities,
                     pending.AlreadyGranted,
-                    pending.RequestedAtUtc))
+                    pending.RequestedAtUtc,
+                    pending.ClientIdentity))
                 .ToArray();
         }
     }
@@ -288,7 +328,7 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
                 _starting = false;
                 if (ex is not OperationCanceledException)
                 {
-                    _lastError = "pipe unavailable: " + ex.Message;
+                    SetLastErrorLocked("pipe unavailable: " + ex.Message);
                 }
             }
 
@@ -347,6 +387,7 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
                     _lastEmulationRunning = snapshot.EmulationRunning;
                     _lastTranslationPaused = snapshot.TranslationPaused;
                     _lastError = string.Empty;
+                    _lastErrorIsPersistFailure = false;
                     _enabled = true;
                 }
                 catch (Exception ex)
@@ -370,7 +411,7 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
         {
             lock (_gate)
             {
-                _lastError = timerError;
+                SetLastErrorLocked(timerError);
             }
 
             await StopTransportQuietlyAsync().ConfigureAwait(false);
@@ -424,6 +465,7 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
             _pending.Clear();
             _sessions.Clear();
             _clientSessions.Clear();
+            _denyCooldowns.Clear();
             foreach (var session in sessions)
             {
                 session.PendingRequestId = null;
@@ -456,6 +498,8 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
             await CloseConnectionAsync(session).ConfigureAwait(false);
         }
 
+        // Persist throttled LastSeenUtc updates before the bridge stops.
+        FlushLastSeen();
         await StopTransportQuietlyAsync().ConfigureAwait(false);
         return true;
     }
@@ -472,9 +516,13 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
-    /// Approves a pending capability request: persists the grant, updates the session and
-    /// answers <c>approval.result</c> (followed by <c>hello.ok</c> when the handshake was
-    /// still waiting). Returns false when the request id is unknown.
+    /// Approves a pending capability request: persists the grant bound to the requesting
+    /// executable's identity first, then updates the session (superseding an approved owner of
+    /// the same client id only now) and answers <c>approval.result</c> followed by
+    /// <c>hello.ok</c> when the handshake was still waiting. Returns false when the request id
+    /// is unknown, the grant could not be saved (nothing is granted; the request stays pending
+    /// so it can be retried), or the request was revoked/superseded while the grant was being
+    /// written (the grant write is rolled back).
     /// </summary>
     public async Task<bool> ApproveAsync(string requestId)
     {
@@ -486,7 +534,6 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
         PendingApproval? pending;
         ClientSession? session;
         IReadOnlyList<string> effective;
-        bool sendHelloOk;
         lock (_gate)
         {
             if (!_pending.Remove(requestId, out pending))
@@ -495,17 +542,28 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
             }
 
             session = pending.Session;
+
+            // Clearing the pending id under the gate prevents the timeout sweep from denying
+            // the request while the grant is being written; it is restored if the save fails.
             session.PendingRequestId = null;
             effective = IntegrationCapabilities.Canonicalize(
                 pending.AlreadyGranted.Concat(pending.RequestedAll).Concat(session.GrantedCapabilities));
-            session.GrantedCapabilities = effective;
-            sendHelloOk = !session.Handshaken;
-            if (session.State == SessionState.AwaitingApproval)
-            {
-                session.State = SessionState.Approved;
-            }
+        }
 
-            _approvalsGranted++;
+        if (pending.ClientIdentity is null
+            || session.ClientIdentity is null
+            || !pending.ClientIdentity.Matches(session.ClientIdentity))
+        {
+            // Unreachable for requests created by the bridge (hello fails closed without a
+            // resolved identity and the pending captures the session identity). Never grant an
+            // approval that is not bound to an executable.
+            await SendAsync(
+                session,
+                IntegrationWireMessage.ApprovalResultDenied(requestId, ApprovalReasons.Denied))
+                .ConfigureAwait(false);
+            await CloseConnectionAsync(session).ConfigureAwait(false);
+            RaiseChanged();
+            return false;
         }
 
         var now = _timeProvider.GetUtcNow();
@@ -514,21 +572,120 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
             pending.ClientName,
             effective,
             now,
-            now);
+            now,
+            pending.ClientIdentity);
+        IntegrationGrantEntry? previousGrant;
         string? saveError;
         bool saved;
         lock (_storeGate)
         {
             _grants.Load();
+            previousGrant = _grants.Find(pending.ClientId);
             saved = _grants.TryUpsert(entry, out saveError);
+            if (saved)
+            {
+                // The upsert wrote every in-memory entry, including pending LastSeenUtc updates.
+                _lastSeenDirty = false;
+                _lastSeenPersistedAt = now;
+            }
         }
 
         if (!saved)
         {
+            // Fail closed: the grant could not be persisted, so nothing is granted and no
+            // approval.result/hello.ok is sent. The request returns to the pending queue so the
+            // user can retry, deny, or let it time out.
             lock (_gate)
             {
-                _lastError = "grant save failed: " + (saveError ?? "unknown error");
+                SetPersistErrorLocked("grant save failed: " + (saveError ?? "unknown error"));
+                if (IsCurrentSessionLocked(session)
+                    && session.PendingRequestId is null
+                    && string.Equals(session.ClientId, pending.ClientId, StringComparison.Ordinal)
+                    && !_pending.ContainsKey(requestId))
+                {
+                    session.PendingRequestId = requestId;
+                    _pending[requestId] = pending;
+                }
             }
+
+            RaiseChanged();
+            return false;
+        }
+
+        // The approval grant was persisted, so any earlier transient persist error is stale.
+        lock (_gate)
+        {
+            ClearPersistErrorLocked();
+        }
+
+        List<ClientSession> superseded = new();
+        bool stillAttached;
+        bool sendHelloOk = false;
+        lock (_gate)
+        {
+            stillAttached = IsCurrentSessionLocked(session)
+                && session.PendingRequestId is null
+                && string.Equals(session.ClientId, pending.ClientId, StringComparison.Ordinal)
+                && (session.State == SessionState.AwaitingApproval
+                    || (session.State == SessionState.Approved && session.Handshaken));
+            if (stillAttached)
+            {
+                // An approved owner of this client id kept running while the newcomer waited;
+                // supersede it (and any other session of the same client id) only now that the
+                // user approved the newcomer.
+                foreach (var other in _sessions.Values.ToArray())
+                {
+                    if (ReferenceEquals(other, session)
+                        || !string.Equals(other.ClientId, pending.ClientId, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    superseded.Add(DetachOwnerLocked(other));
+                }
+
+                session.GrantedCapabilities = effective;
+                sendHelloOk = !session.Handshaken;
+                if (session.State == SessionState.AwaitingApproval)
+                {
+                    session.State = SessionState.Approved;
+                }
+
+                _clientSessions[pending.ClientId] = session;
+                _approvalsGranted++;
+                _denyCooldowns.Remove(pending.ClientId);
+            }
+        }
+
+        if (!stillAttached)
+        {
+            // The request was revoked, superseded, disabled or disconnected while the grant was
+            // being written; undo the store write so disk, memory and the wire agree, but only
+            // if the stored grant is still the one this approval wrote.
+            RollbackGrant(pending.ClientId, entry, previousGrant);
+            RaiseChanged();
+            return false;
+        }
+
+        foreach (var old in superseded)
+        {
+            await FinishSupersededAsync(old).ConfigureAwait(false);
+        }
+
+        bool stillCurrent;
+        lock (_gate)
+        {
+            stillCurrent = IsCurrentSessionLocked(session)
+                && session.State == SessionState.Approved
+                && string.Equals(session.ClientId, pending.ClientId, StringComparison.Ordinal);
+        }
+
+        if (!stillCurrent)
+        {
+            // Revoked/disabled while the superseded owner was draining; the grant the user
+            // approved stays saved, but nothing more is sent on the closed connection.
+            RaiseChanged();
+            return true;
         }
 
         await SendAsync(session, IntegrationWireMessage.ApprovalResultApproved(requestId, effective))
@@ -546,6 +703,57 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
         RaiseChanged();
         return true;
     }
+
+    /// <summary>
+    /// Restores the grants file after an approval whose session disappeared while the grant
+    /// write was in flight: the previous entry (which may be a legacy entry without an
+    /// identity) is written back, or the newly added entry is removed. The rollback is
+    /// conditional: it only acts when the currently stored grant for <paramref name="clientId"/>
+    /// is still exactly the grant <paramref name="written"/> this approval saved (same client
+    /// id, name, grant timestamp, canonical capabilities and identity). If another store change
+    /// replaced or removed it in the meantime (for example a concurrent revoke or a newer
+    /// approval), the newer state is left untouched. A rollback write failure is recorded as a
+    /// transient grant-save error. Best effort.
+    /// </summary>
+    private void RollbackGrant(string clientId, IntegrationGrantEntry written, IntegrationGrantEntry? previous)
+    {
+        string? error = null;
+        var rollbackFailed = false;
+        lock (_storeGate)
+        {
+            var current = _grants.Find(clientId);
+            if (current is null || !IsSameGrantEntry(current, written))
+            {
+                // A concurrent change already replaced/removed the grant this approval wrote;
+                // rolling back now would clobber the newer state.
+                return;
+            }
+
+            var ok = previous is not null
+                ? _grants.TryUpsert(previous, out error)
+                : _grants.TryRevoke(clientId, out error);
+            rollbackFailed = !ok && error is not null;
+        }
+
+        if (rollbackFailed)
+        {
+            lock (_gate)
+            {
+                SetPersistErrorLocked("grant rollback failed: " + (error ?? "unknown error"));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Returns whether <paramref name="current"/> is the exact grant an approval wrote:
+    /// equal client id, client name, approval timestamp, canonical capability list and identity.
+    /// </summary>
+    private static bool IsSameGrantEntry(IntegrationGrantEntry current, IntegrationGrantEntry written) =>
+        string.Equals(current.ClientId, written.ClientId, StringComparison.Ordinal)
+        && string.Equals(current.ClientName, written.ClientName, StringComparison.Ordinal)
+        && current.ApprovedAtUtc == written.ApprovedAtUtc
+        && current.Capabilities.SequenceEqual(written.Capabilities, StringComparer.Ordinal)
+        && Equals(current.ClientIdentity, written.ClientIdentity);
 
     /// <summary>
     /// Denies a pending capability request. A connection still waiting to finish its
@@ -572,6 +780,12 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
             session.PendingRequestId = null;
             _approvalsDenied++;
             close = session.State != SessionState.Approved;
+            if (_options.DenyCooldown > TimeSpan.Zero)
+            {
+                // Repeated hello/capabilities.request spam after a denial is answered
+                // immediately with a denial instead of prompting the user again.
+                _denyCooldowns[pending.ClientId] = _timeProvider.GetUtcNow() + _options.DenyCooldown;
+            }
         }
 
         await SendAsync(session, IntegrationWireMessage.ApprovalResultDenied(requestId, ApprovalReasons.Denied))
@@ -589,6 +803,10 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
     /// Revokes a client's grant: removes it from the store, releases contributed state,
     /// answers pending/approved sessions with <c>revoked</c> and closes their connections.
     /// Returns false when no grant exists for <paramref name="clientId"/>.
+    /// Best effort when the grants file cannot be written: the in-memory grant is still removed,
+    /// contributed state released and connections closed (the method still returns true and the
+    /// failure is recorded in <c>LastError</c>), but the on-disk grant is left in place and can
+    /// return after a host restart until a later save succeeds.
     /// </summary>
     public async Task<bool> RevokeAsync(string clientId)
     {
@@ -610,11 +828,18 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
             removed = _grants.TryRevoke(clientId, out saveError);
         }
 
-        if (!removed && saveError is not null)
+        if (removed)
         {
             lock (_gate)
             {
-                _lastError = "grant save failed: " + saveError;
+                ClearPersistErrorLocked();
+            }
+        }
+        else if (saveError is not null)
+        {
+            lock (_gate)
+            {
+                SetPersistErrorLocked("grant save failed: " + saveError);
             }
         }
 
@@ -623,6 +848,7 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
         List<(ClientSession Session, string RequestId)> outgoing = new();
         lock (_gate)
         {
+            _denyCooldowns.Remove(clientId);
             foreach (var pair in _pending.ToArray())
             {
                 if (string.Equals(pair.Value.ClientId, clientId, StringComparison.Ordinal))
@@ -923,6 +1149,16 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
         if (options.HelloTimeout <= TimeSpan.Zero)
         {
             throw new ArgumentOutOfRangeException(nameof(options), "HelloTimeout must be positive.");
+        }
+
+        if (options.DenyCooldown < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "DenyCooldown must not be negative.");
+        }
+
+        if (options.LastSeenPersistInterval <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "LastSeenPersistInterval must be positive.");
         }
     }
 
@@ -1312,6 +1548,22 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
             return false;
         }
 
+        // Identity binding: the transport resolves the peer executable before the connection
+        // callback runs. Fail closed when it could not (the grant on disk is never consulted
+        // for an unidentified process).
+        var identity = session.Connection.ClientIdentity;
+        if (identity is null)
+        {
+            await SendAsync(
+                session,
+                IntegrationWireMessage.Error(
+                    ErrorCodes.IdentityUnavailable,
+                    "client process identity could not be resolved.",
+                    requestType: MessageTypes.Hello))
+                .ConfigureAwait(false);
+            return false;
+        }
+
         IntegrationGrantEntry? grant;
         lock (_storeGate)
         {
@@ -1319,28 +1571,41 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
             grant = _grants.Find(clientId!);
         }
 
-        var alreadyGranted = grant is null
-            ? Array.Empty<string>()
-            : IntegrationCapabilities.Canonicalize(grant.Capabilities);
+        // A stored grant only auto-approves hello when it is bound to the same executable. A
+        // legacy grant (no identity) or a grant bound to a different executable never
+        // auto-approves; the client is prompted again and approval replaces the grant.
+        var alreadyGranted = grant?.ClientIdentity is not null && grant.ClientIdentity.Matches(identity)
+            ? IntegrationCapabilities.Canonicalize(grant.Capabilities)
+            : Array.Empty<string>();
         var missing = requested.Where(capability => !IsSatisfied(alreadyGranted, capability)).ToArray();
 
-        ClientSession? supersededOwner = null;
-        PendingApproval? outgoingPending = null;
+        List<ClientSession> superseded = new();
         PendingApproval? newPending = null;
         bool tooMany = false;
+        bool cooldown = false;
+        string? cooldownRequestId = null;
+        var now = _timeProvider.GetUtcNow();
         lock (_gate)
         {
-            if (_clientSessions.TryGetValue(clientId!, out var existingOwner) && !ReferenceEquals(existingOwner, session))
-            {
-                supersededOwner = DetachOwnerLocked(existingOwner);
-            }
+            var others = _sessions.Values
+                .Where(other => !ReferenceEquals(other, session)
+                    && string.Equals(other.ClientId, clientId, StringComparison.Ordinal))
+                .ToArray();
 
             session.ClientId = clientId;
             session.ClientName = message.ClientName;
+            session.ClientIdentity = identity;
             session.SessionId = Guid.NewGuid().ToString("N");
 
             if (missing.Length == 0)
             {
+                // A reconnecting approved client supersedes every older session for the same
+                // client id (approved owner or pending newcomer) immediately.
+                foreach (var other in others)
+                {
+                    superseded.Add(DetachOwnerLocked(other));
+                }
+
                 session.State = SessionState.Approved;
                 session.GrantedCapabilities = alreadyGranted;
                 session.LastControls = null;
@@ -1348,52 +1613,71 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
                 session.LastAppliedSeq = 0;
                 session.Coalesced = null;
                 _clientSessions[clientId!] = session;
+                _denyCooldowns.Remove(clientId!);
             }
             else
             {
                 session.GrantedCapabilities = Array.Empty<string>();
-                if (session.PendingRequestId is not null
-                    && session.PendingRequestId != outgoingPending?.RequestId
-                    && _pending.Remove(session.PendingRequestId, out var previous))
+                if (_denyCooldowns.TryGetValue(clientId!, out var cooldownUntil) && cooldownUntil > now)
                 {
-                    outgoingPending = previous;
-                    session.PendingRequestId = null;
-                }
-
-                if (_pending.Count >= _options.MaxApprovalPending)
-                {
-                    tooMany = true;
+                    // Post-denial cooldown: answer with an immediate denial without creating a
+                    // pending request and without disturbing any existing connection.
+                    cooldown = true;
+                    cooldownRequestId = Guid.NewGuid().ToString("N");
+                    _approvalsDenied++;
                 }
                 else
                 {
-                    var requestId = Guid.NewGuid().ToString("N");
-                    var now = _timeProvider.GetUtcNow();
-                    newPending = new PendingApproval(
-                        session,
-                        requestId,
-                        clientId!,
-                        message.ClientName ?? clientId!,
-                        requested,
-                        alreadyGranted,
-                        now,
-                        now + TimeSpan.FromMilliseconds(_options.ApprovalTimeoutMs));
-                    session.State = SessionState.AwaitingApproval;
-                    session.PendingRequestId = requestId;
-                    session.LastRequestId = requestId;
-                    _pending.Add(requestId, newPending);
-                    _clientSessions[clientId!] = session;
+                    // A newcomer waiting for approval replaces other pending connections of the
+                    // same client id, but an approved owner keeps running until the user
+                    // actually approves the newcomer.
+                    foreach (var other in others)
+                    {
+                        if (other.State == SessionState.AwaitingApproval)
+                        {
+                            superseded.Add(DetachOwnerLocked(other));
+                        }
+                    }
+
+                    if (_pending.Count >= _options.MaxApprovalPending)
+                    {
+                        tooMany = true;
+                    }
+                    else
+                    {
+                        var requestId = Guid.NewGuid().ToString("N");
+                        newPending = new PendingApproval(
+                            session,
+                            requestId,
+                            clientId!,
+                            message.ClientName ?? clientId!,
+                            requested,
+                            alreadyGranted,
+                            now,
+                            now + TimeSpan.FromMilliseconds(_options.ApprovalTimeoutMs),
+                            identity);
+                        session.State = SessionState.AwaitingApproval;
+                        session.PendingRequestId = requestId;
+                        session.LastRequestId = requestId;
+                        _pending.Add(requestId, newPending);
+                        var hasApprovedOwner = others.Any(other => other.State == SessionState.Approved);
+                        if (!hasApprovedOwner)
+                        {
+                            _clientSessions[clientId!] = session;
+                        }
+                    }
                 }
             }
         }
 
-        if (supersededOwner is not null)
+        foreach (var old in superseded)
         {
-            await FinishSupersededAsync(supersededOwner).ConfigureAwait(false);
+            await FinishSupersededAsync(old).ConfigureAwait(false);
         }
 
         // The connection's read loop awaits this method before reading the next line, so no
         // state.set from this session can be processed before hello.ok is sent. A revoke that
-        // removed the session while the superseded owner was draining still wins here.
+        // removed the session while superseded connections were draining still wins here.
         bool stillCurrent;
         lock (_gate)
         {
@@ -1403,6 +1687,16 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
 
         if (!stillCurrent)
         {
+            return false;
+        }
+
+        if (cooldown)
+        {
+            await SendAsync(
+                session,
+                IntegrationWireMessage.ApprovalResultDenied(cooldownRequestId!, ApprovalReasons.Denied))
+                .ConfigureAwait(false);
+            RaiseChanged();
             return false;
         }
 
@@ -1431,14 +1725,6 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
                     requestType: MessageTypes.Hello))
                 .ConfigureAwait(false);
             return false;
-        }
-
-        if (outgoingPending is not null)
-        {
-            await SendAsync(
-                session,
-                IntegrationWireMessage.ApprovalResultDenied(outgoingPending.RequestId, ApprovalReasons.Superseded))
-                .ConfigureAwait(false);
         }
 
         if (newPending is not null)
@@ -1472,9 +1758,13 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
         }
 
         IReadOnlyList<string> existing;
+        string? clientId;
+        IntegrationClientIdentity? identity;
         lock (_gate)
         {
             existing = session.GrantedCapabilities;
+            clientId = session.ClientId;
+            identity = session.ClientIdentity;
         }
 
         var missing = requested.Where(capability => !IsSatisfied(existing, capability)).ToArray();
@@ -1487,38 +1777,77 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
             return true;
         }
 
+        if (identity is null || string.IsNullOrEmpty(clientId))
+        {
+            // Unreachable for an approved session: hello fails closed without a resolved
+            // identity. Never create an approval request that is not bound to an executable.
+            await SendAsync(
+                session,
+                IntegrationWireMessage.Error(
+                    ErrorCodes.IdentityUnavailable,
+                    "client process identity could not be resolved.",
+                    requestType: MessageTypes.CapabilitiesRequest))
+                .ConfigureAwait(false);
+            return true;
+        }
+
         PendingApproval? supersededPending = null;
         PendingApproval? newPending = null;
         bool tooMany = false;
+        bool cooldown = false;
+        string? cooldownRequestId = null;
         lock (_gate)
         {
-            if (session.PendingRequestId is not null)
+            var now = _timeProvider.GetUtcNow();
+            if (_denyCooldowns.TryGetValue(clientId, out var cooldownUntil) && cooldownUntil > now)
             {
-                _pending.Remove(session.PendingRequestId, out supersededPending);
-                session.PendingRequestId = null;
-            }
-
-            if (_pending.Count >= _options.MaxApprovalPending)
-            {
-                tooMany = true;
+                // Post-denial cooldown: answer with an immediate denial without superseding a
+                // pending request or scheduling a new one; the approved session stays open.
+                cooldown = true;
+                cooldownRequestId = Guid.NewGuid().ToString("N");
+                _approvalsDenied++;
             }
             else
             {
-                var requestId = Guid.NewGuid().ToString("N");
-                var now = _timeProvider.GetUtcNow();
-                newPending = new PendingApproval(
-                    session,
-                    requestId,
-                    session.ClientId ?? string.Empty,
-                    session.ClientName ?? string.Empty,
-                    requested,
-                    existing,
-                    now,
-                    now + TimeSpan.FromMilliseconds(_options.ApprovalTimeoutMs));
-                session.PendingRequestId = requestId;
-                session.LastRequestId = requestId;
-                _pending.Add(requestId, newPending);
+                if (session.PendingRequestId is not null
+                    && _pending.Remove(session.PendingRequestId, out var previous))
+                {
+                    supersededPending = previous;
+                    session.PendingRequestId = null;
+                }
+
+                if (_pending.Count >= _options.MaxApprovalPending)
+                {
+                    tooMany = true;
+                }
+                else
+                {
+                    var requestId = Guid.NewGuid().ToString("N");
+                    newPending = new PendingApproval(
+                        session,
+                        requestId,
+                        clientId,
+                        session.ClientName ?? clientId,
+                        requested,
+                        existing,
+                        now,
+                        now + TimeSpan.FromMilliseconds(_options.ApprovalTimeoutMs),
+                        identity);
+                    session.PendingRequestId = requestId;
+                    session.LastRequestId = requestId;
+                    _pending.Add(requestId, newPending);
+                }
             }
+        }
+
+        if (cooldown)
+        {
+            await SendAsync(
+                session,
+                IntegrationWireMessage.ApprovalResultDenied(cooldownRequestId!, ApprovalReasons.Denied))
+                .ConfigureAwait(false);
+            RaiseChanged();
+            return true;
         }
 
         if (tooMany)
@@ -2536,7 +2865,9 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
 
     private ClientSession DetachOwnerLocked(ClientSession oldOwner)
     {
-        if (oldOwner.ClientId is not null)
+        if (oldOwner.ClientId is not null
+            && _clientSessions.TryGetValue(oldOwner.ClientId, out var mapped)
+            && ReferenceEquals(mapped, oldOwner))
         {
             _clientSessions.Remove(oldOwner.ClientId);
         }
@@ -2613,27 +2944,116 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
         await CloseConnectionAsync(session).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Updates the in-memory <c>LastSeenUtc</c> of a loaded grant and persists the grants file at
+    /// most once per <see cref="IntegrationBridgeOptions.LastSeenPersistInterval"/>. A failed
+    /// write leaves the update dirty so a later call or <see cref="FlushLastSeen"/> retries it.
+    /// </summary>
     private void TouchLastSeen(string clientId, DateTimeOffset now)
     {
+        string? persistError = null;
+        bool persistFailed = false;
+        bool persistSucceeded = false;
         lock (_storeGate)
         {
-            if (_grants.IsLoaded)
+            if (_grants.IsLoaded && _grants.TouchLastSeen(clientId, now))
             {
-                _grants.TouchLastSeen(clientId, now);
+                _lastSeenDirty = true;
+            }
+
+            if (_lastSeenDirty && _grants.IsLoaded && now - _lastSeenPersistedAt >= _options.LastSeenPersistInterval)
+            {
+                if (_grants.TrySave(out persistError))
+                {
+                    _lastSeenDirty = false;
+                    _lastSeenPersistedAt = now;
+                    persistSucceeded = true;
+                }
+                else
+                {
+                    persistFailed = true;
+                }
+            }
+        }
+
+        if (persistFailed)
+        {
+            // _gate is taken only after _storeGate was released (lock order: _gate -> _storeGate).
+            lock (_gate)
+            {
+                SetPersistErrorLocked("grant save failed: " + (persistError ?? "unknown error"));
+            }
+
+            RaiseChanged();
+        }
+        else if (persistSucceeded)
+        {
+            bool cleared;
+            lock (_gate)
+            {
+                cleared = ClearPersistErrorLocked();
+            }
+
+            if (cleared)
+            {
+                RaiseChanged();
             }
         }
     }
 
-    private static bool IsSatisfied(IReadOnlyList<string> granted, string capability)
+    /// <summary>
+    /// Persists pending throttled <c>LastSeenUtc</c> updates. Called before the bridge stops so
+    /// last-seen timestamps are not lost on disable. Best effort: a write failure is recorded in
+    /// the status error and the next run retries from memory.
+    /// </summary>
+    private void FlushLastSeen()
     {
-        if (granted.Contains(capability))
+        string? error = null;
+        bool failed = false;
+        bool saved = false;
+        lock (_storeGate)
         {
-            return true;
+            if (_lastSeenDirty && _grants.IsLoaded)
+            {
+                if (_grants.TrySave(out error))
+                {
+                    _lastSeenDirty = false;
+                    _lastSeenPersistedAt = _timeProvider.GetUtcNow();
+                    saved = true;
+                }
+                else
+                {
+                    failed = true;
+                }
+            }
         }
 
-        return string.Equals(capability, Capabilities.PadAnalogRight, StringComparison.Ordinal)
-            && granted.Contains(Capabilities.PadFull);
+        if (failed)
+        {
+            lock (_gate)
+            {
+                SetPersistErrorLocked("grant save failed: " + (error ?? "unknown error"));
+            }
+        }
+        else if (saved)
+        {
+            lock (_gate)
+            {
+                ClearPersistErrorLocked();
+            }
+        }
     }
+
+    /// <summary>
+    /// Returns whether <paramref name="granted"/> explicitly contains <paramref name="capability"/>.
+    /// <c>pad.full</c> is a superset of <c>pad.analog.right</c> on the control catalog
+    /// (<see cref="IntegrationControls.GetAllowedControls"/>), but a stored <c>pad.full</c>
+    /// grant must not silently satisfy a request for <c>pad.analog.right</c>: the narrow
+    /// capability is approved and recorded only when the user grants it. The bridge checks
+    /// this against the captured grant identity before auto-approving a hello.
+    /// </summary>
+    private static bool IsSatisfied(IReadOnlyList<string> granted, string capability) =>
+        granted.Contains(capability);
 
     private static bool TryValidateRequestedCapabilities(
         IReadOnlyList<string>? capabilities,
@@ -2915,7 +3335,7 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
                             return;
                         }
 
-                        _lastError = message;
+                        SetLastErrorLocked(message);
                         _enabled = false;
                         _starting = false;
                         DisposeTimersLocked();
@@ -2924,6 +3344,7 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
                         _pending.Clear();
                         _sessions.Clear();
                         _clientSessions.Clear();
+                        _denyCooldowns.Clear();
                         foreach (var session in sessions)
                         {
                             session.PendingRequestId = null;
@@ -2982,6 +3403,36 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
         }
     }
 
+    // Callers must hold _gate. Records a fatal error (transport, timer, fault); it stays in
+    // status until the next successful EnableAsync resets it.
+    private void SetLastErrorLocked(string message)
+    {
+        _lastError = message;
+        _lastErrorIsPersistFailure = false;
+    }
+
+    // Callers must hold _gate. Records a transient grants-file persist error (grant save or
+    // rollback failure); the next successful persist clears it via ClearPersistErrorLocked.
+    private void SetPersistErrorLocked(string message)
+    {
+        _lastError = message;
+        _lastErrorIsPersistFailure = true;
+    }
+
+    // Callers must hold _gate. Clears a recorded transient persist error after a successful
+    // persist. Returns whether an error was cleared; a fatal error is left untouched.
+    private bool ClearPersistErrorLocked()
+    {
+        if (!_lastErrorIsPersistFailure)
+        {
+            return false;
+        }
+
+        _lastError = string.Empty;
+        _lastErrorIsPersistFailure = false;
+        return true;
+    }
+
     private void RaiseChanged()
     {
         var handler = Changed;
@@ -3027,7 +3478,8 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
             IReadOnlyList<string> requestedAll,
             IReadOnlyList<string> alreadyGranted,
             DateTimeOffset requestedAtUtc,
-            DateTimeOffset deadlineUtc)
+            DateTimeOffset deadlineUtc,
+            IntegrationClientIdentity clientIdentity)
         {
             Session = session;
             RequestId = requestId;
@@ -3038,7 +3490,10 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
             AlreadyGranted = alreadyGranted;
             RequestedAtUtc = requestedAtUtc;
             DeadlineUtc = deadlineUtc;
+            ClientIdentity = clientIdentity;
         }
+
+        public IntegrationClientIdentity ClientIdentity { get; }
 
         public DateTimeOffset DeadlineUtc { get; }
 
@@ -3107,6 +3562,7 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
         {
             ConnectionId = connectionId;
             Connection = connection;
+            ConnectedAtUtc = now;
             State = SessionState.AwaitingHello;
             Bucket = new TokenBucket(now, burst);
         }
@@ -3115,11 +3571,15 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
 
         public IExternalInputConnection Connection { get; }
 
+        public DateTimeOffset ConnectedAtUtc { get; }
+
         public SessionState State { get; set; }
 
         public string? ClientId { get; set; }
 
         public string? ClientName { get; set; }
+
+        public IntegrationClientIdentity? ClientIdentity { get; set; }
 
         public string? SessionId { get; set; }
 

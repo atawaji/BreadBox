@@ -11,12 +11,18 @@ using Bread.Integrations.Protocol;
 /// <param name="Capabilities">Canonical granted capability set; never empty.</param>
 /// <param name="ApprovedAtUtc">When the grant was approved (UTC).</param>
 /// <param name="LastSeenUtc">When the client was last seen (UTC).</param>
+/// <param name="ClientIdentity">
+/// Executable identity the grant is bound to. Null for legacy grants written before identity
+/// binding existed (or entries whose identity fields were invalid); such a grant still loads
+/// but never auto-approves a connection until the client is approved again.
+/// </param>
 public sealed record IntegrationGrantEntry(
     string ClientId,
     string ClientName,
     IReadOnlyList<string> Capabilities,
     DateTimeOffset ApprovedAtUtc,
-    DateTimeOffset LastSeenUtc);
+    DateTimeOffset LastSeenUtc,
+    IntegrationClientIdentity? ClientIdentity = null);
 
 /// <summary>
 /// Persists approved integration grants as versioned JSON with the same atomic temp-file
@@ -143,7 +149,9 @@ public sealed class IntegrationGrantStore
 
     /// <summary>
     /// Inserts or replaces a grant and saves atomically. On a write failure the in-memory
-    /// mutation is kept, <see cref="LastSaveError"/> is set and false is returned.
+    /// mutation is rolled back (the previous entry is restored, or a new entry is removed),
+    /// <see cref="LastSaveError"/> is set and false is returned, so memory never reports a
+    /// grant that is not on disk.
     /// </summary>
     public bool TryUpsert(IntegrationGrantEntry entry, out string? error)
     {
@@ -159,6 +167,7 @@ public sealed class IntegrationGrantStore
 
         var index = _entries.FindIndex(item =>
             string.Equals(item.ClientId, normalized.ClientId, StringComparison.Ordinal));
+        var previous = index >= 0 ? _entries[index] : null;
         if (index >= 0)
         {
             _entries[index] = normalized;
@@ -167,6 +176,42 @@ public sealed class IntegrationGrantStore
         {
             _entries.Add(normalized);
             _entries.Sort((left, right) => string.CompareOrdinal(left.ClientId, right.ClientId));
+        }
+
+        if (Save(out error))
+        {
+            return true;
+        }
+
+        // Roll back so a failed write never leaves an unsaved grant visible in memory.
+        var added = _entries.FindIndex(item =>
+            string.Equals(item.ClientId, normalized.ClientId, StringComparison.Ordinal));
+        if (previous is not null)
+        {
+            if (added >= 0)
+            {
+                _entries[added] = previous;
+            }
+        }
+        else if (added >= 0)
+        {
+            _entries.RemoveAt(added);
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Persists the current in-memory grants without changing them (used to flush throttled
+    /// <see cref="IntegrationGrantEntry.LastSeenUtc"/> updates). Returns false without writing
+    /// when the store has not loaded yet. Updates <see cref="LastSaveError"/> on failure.
+    /// </summary>
+    public bool TrySave(out string? error)
+    {
+        if (!_loaded)
+        {
+            error = "grants are not loaded.";
+            return false;
         }
 
         return Save(out error);
@@ -326,11 +371,30 @@ public sealed class IntegrationGrantStore
                 clientName,
                 capabilities,
                 approvedAt,
-                lastSeen));
+                lastSeen,
+                ParseIdentity(dto)));
         }
 
         entries.Sort((left, right) => string.CompareOrdinal(left.ClientId, right.ClientId));
         return entries;
+    }
+
+    private static IntegrationClientIdentity? ParseIdentity(GrantDto dto)
+    {
+        // Legacy documents carry no identity fields: the grant still loads (so the user can see
+        // and revoke it) but never auto-approves until the client is approved again. Partial or
+        // invalid identity fields are treated the same way, never as a reason to fail the load.
+        if (dto.ExecutablePath is null && dto.ExecutableSha256 is null && dto.ExecutableSizeBytes is null)
+        {
+            return null;
+        }
+
+        if (dto.ExecutableSizeBytes is null)
+        {
+            return null;
+        }
+
+        return IntegrationClientIdentity.TryCreate(dto.ExecutablePath, dto.ExecutableSha256, dto.ExecutableSizeBytes.Value);
     }
 
     private static IntegrationGrantEntry? Normalize(IntegrationGrantEntry entry)
@@ -356,7 +420,13 @@ public sealed class IntegrationGrantStore
             lastSeen = approvedAt;
         }
 
-        return new IntegrationGrantEntry(entry.ClientId, clientName, capabilities, approvedAt, lastSeen);
+        return new IntegrationGrantEntry(
+            entry.ClientId,
+            clientName,
+            capabilities,
+            approvedAt,
+            lastSeen,
+            entry.ClientIdentity);
     }
 
     private static GrantDto ToDto(IntegrationGrantEntry entry) => new()
@@ -366,10 +436,19 @@ public sealed class IntegrationGrantStore
         Capabilities = entry.Capabilities.ToList(),
         ApprovedAtUtc = entry.ApprovedAtUtc,
         LastSeenUtc = entry.LastSeenUtc,
+        ExecutablePath = entry.ClientIdentity?.ExecutablePath,
+        ExecutableSha256 = entry.ClientIdentity?.ExecutableSha256,
+        ExecutableSizeBytes = entry.ClientIdentity?.ExecutableSizeBytes,
     };
 
     private static IntegrationGrantEntry Clone(IntegrationGrantEntry entry) =>
-        new(entry.ClientId, entry.ClientName, entry.Capabilities.ToArray(), entry.ApprovedAtUtc, entry.LastSeenUtc);
+        new(
+            entry.ClientId,
+            entry.ClientName,
+            entry.Capabilities.ToArray(),
+            entry.ApprovedAtUtc,
+            entry.LastSeenUtc,
+            entry.ClientIdentity);
 
     private static bool IsStoreError(Exception ex) =>
         ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException;
@@ -419,5 +498,11 @@ public sealed class IntegrationGrantStore
         public DateTimeOffset? ApprovedAtUtc { get; set; }
 
         public DateTimeOffset? LastSeenUtc { get; set; }
+
+        public string? ExecutablePath { get; set; }
+
+        public string? ExecutableSha256 { get; set; }
+
+        public long? ExecutableSizeBytes { get; set; }
     }
 }

@@ -49,6 +49,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private bool _isDeveloperModeEnabled;
     private bool _isSimpleMode;
     private bool _disposed;
+    private int _lastPendingApprovalCount;
 
     public MainViewModel(
         BreadHost host,
@@ -109,6 +110,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         GameProfiles = new GameProfilesViewModel(host, SetStatus);
         Masking = new MaskingViewModel(host, SetStatus);
         Integrations = new IntegrationsViewModel(host, SetStatus, _dispatch, _settingsService);
+        Integrations.PropertyChanged += OnIntegrationsPropertyChanged;
+        _lastPendingApprovalCount = Integrations.PendingRequests.Count;
         About = new AboutViewModel();
 
         var layoutRegistry = new VisualLayoutRegistry();
@@ -257,6 +260,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>Raised when the startup release check finds a newer version; the message names it.</summary>
     public event EventHandler<string>? UpdateAvailableRaised;
 
+    /// <summary>
+    /// Raised when integration clients start waiting for approval while the shell is running;
+    /// the message names the client(s) so the tray can surface the pending request.
+    /// </summary>
+    public event EventHandler<string>? PendingApprovalRaised;
+
     public ObservableCollection<LogEntry> LogEntries { get; } = new();
 
     public RelayCommand StartEmulationCommand { get; }
@@ -325,7 +334,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             var capture = _host.IsInputRunning ? "Capture on" : "Capture off";
             var activeProfile = _host.ActiveGameProfile is { } profile ? $" | Profile: {profile.Name}" : string.Empty;
             var paused = _host.IsTranslationPaused ? " | Paused" : string.Empty;
-            return $"{emulation} | {capture}{activeProfile}{paused}";
+            var pending = Integrations.PendingRequests.Count;
+            var approvals = pending > 0 ? $" | Approvals: {pending}" : string.Empty;
+            return $"{emulation} | {capture}{activeProfile}{paused}{approvals}";
         }
     }
 
@@ -642,6 +653,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         Lab.Dispose();
         LabService.Dispose();
+        Integrations.PropertyChanged -= OnIntegrationsPropertyChanged;
         Integrations.Dispose();
         _host.StateChanged -= OnHostStateChanged;
         _host.PresetsChanged -= OnHostPresetsChanged;
@@ -654,6 +666,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Setup.Dispose();
         Presets.PresetsChanged -= OnPresetsChanged;
         Presets.MappingProfileCopied -= OnMappingProfileCopied;
+        Presets.Dispose();
         VisualMapper.PresetsChanged -= OnVisualMapperPresetsChanged;
         _logHub.LogAdded -= OnLogAdded;
 
@@ -726,6 +739,30 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             slot.RefreshFromHost();
         }
+    }
+
+    private void OnIntegrationsPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_disposed || e.PropertyName != nameof(IntegrationsViewModel.HasPendingRequests))
+        {
+            return;
+        }
+
+        // IntegrationsViewModel raises its property changes on the dispatched UI thread.
+        OnPropertyChanged(nameof(TrayStatusText));
+        var count = Integrations.PendingRequests.Count;
+        var previous = _lastPendingApprovalCount;
+        _lastPendingApprovalCount = count;
+        if (count <= previous || count == 0)
+        {
+            return;
+        }
+
+        var first = Integrations.PendingRequests[0];
+        var message = count == 1
+            ? $"{first.ClientName} ({first.ClientId}) is waiting for approval. Open Bread's Integrations page to approve or deny it."
+            : $"{count} clients are waiting for approval. Open Bread's Integrations page to review them.";
+        PendingApprovalRaised?.Invoke(this, message);
     }
 
     private void OnHostStateChanged(object? sender, EventArgs e) =>

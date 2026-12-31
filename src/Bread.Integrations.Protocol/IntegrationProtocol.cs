@@ -81,7 +81,12 @@ public static class IntegrationProtocol
     public static bool IsValidClientId(string? clientId) =>
         clientId is not null && ClientIdPattern.IsMatch(clientId);
 
-    /// <summary>Validates a client display name: 1-80 characters, not blank, no control characters.</summary>
+    /// <summary>
+    /// Validates a client display name: 1-80 characters, not blank, and no control characters,
+    /// Unicode format characters (bidi overrides/isolates, zero-width and joiner characters) or
+    /// line/paragraph separators, so a display name cannot spoof or reshape approval UI text.
+    /// Surrogate pairs are allowed so names may contain normal non-ASCII and emoji characters.
+    /// </summary>
     public static bool IsValidClientName(string? clientName)
     {
         if (clientName is null
@@ -93,7 +98,7 @@ public static class IntegrationProtocol
 
         foreach (var ch in clientName)
         {
-            if (char.IsControl(ch))
+            if (IsDisallowedNameCharacter(ch))
             {
                 return false;
             }
@@ -101,6 +106,12 @@ public static class IntegrationProtocol
 
         return true;
     }
+
+    private static bool IsDisallowedNameCharacter(char ch) =>
+        char.IsControl(ch)
+        || char.GetUnicodeCategory(ch) is System.Globalization.UnicodeCategory.Format
+            or System.Globalization.UnicodeCategory.LineSeparator
+            or System.Globalization.UnicodeCategory.ParagraphSeparator;
 
     /// <summary>Validates the optional client version: absent, or 1-32 non-control characters.</summary>
     public static bool IsValidClientVersion(string? clientVersion)
@@ -280,6 +291,12 @@ public static class ErrorCodes
     /// <summary>The client sent a non-<c>hello</c> message before a successful handshake.</summary>
     public const string HelloRequired = "hello-required";
 
+    /// <summary>
+    /// The host could not resolve the executable identity of the process on the other end of
+    /// the pipe, so the client cannot be matched against persisted grants (fail closed).
+    /// </summary>
+    public const string IdentityUnavailable = "identity-unavailable";
+
     /// <summary>The client lacks the capability required for the requested operation.</summary>
     public const string CapabilityRequired = "capability-required";
 
@@ -315,6 +332,7 @@ public static class ErrorCodes
         InvalidCapability,
         InvalidState,
         HelloRequired,
+        IdentityUnavailable,
         CapabilityRequired,
         BridgeDisabled,
         RateLimited,

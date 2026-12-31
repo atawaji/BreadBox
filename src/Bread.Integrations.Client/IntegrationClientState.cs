@@ -23,4 +23,11 @@ public enum IntegrationClientState
 
     /// <summary>Handshake failed (host error, timeout, bridge disabled, superseded, protocol violation or closed pipe).</summary>
     Failed,
+
+    /// <summary>
+    /// The connection was lost unexpectedly and <see cref="BreadIntegrationClientOptions.AutoReconnect"/>
+    /// is enabled: the client is waiting for the next backoff delay or retry attempt. Not approved;
+    /// state cannot be sent.
+    /// </summary>
+    Reconnecting,
 }
