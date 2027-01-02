@@ -1,5 +1,5 @@
-using System.Windows;
-using System.Windows.Controls;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
 using Bread.Desktop.ViewModels;
 
 namespace Bread.Desktop.Views.Pages;
@@ -19,7 +19,7 @@ public partial class PresetsPage : UserControl
     /// Leaving the page disarms a pending key capture so the next physical key press elsewhere in
     /// Windows does not silently change the binding editor's key.
     /// </summary>
-    private void OnUnloaded(object sender, RoutedEventArgs e)
+    private void OnUnloaded(object? sender, RoutedEventArgs e)
     {
         if (DataContext is MainViewModel viewModel)
         {

@@ -1,0 +1,163 @@
+<UserControl x:Class="Bread.Desktop.Views.Pages.MaskingPage"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Bread.Desktop.Controls"
+             xmlns:shadui="clr-namespace:ShadUI;assembly=ShadUI"
+             Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+    <Grid Margin="{StaticResource PageContentPadding}"
+          MaxWidth="{StaticResource PageContentMaxWidth}"
+          HorizontalAlignment="Stretch">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Classes="PageHeader">
+            <TextBlock Classes="PageTitleText" Text="Masking" />
+            <TextBlock Classes="PageSubtitleText"
+                          Text="Hide physical keyboards and mice from selected game processes only, using an optional hidshim-compatible CLI helper. Raw Input capture and other applications keep receiving input." />
+            <StackPanel Classes="ActionRow">
+                <Button Content="Apply rules"
+                           Command="{Binding Masking.ApplyRulesCommand}"
+                           shadui:ButtonAssist.Icon="{controls:SymbolIconExtension ShieldCheckmark24}"
+                           Margin="0,0,12,0"
+                           ToolTip.Tip="Validate, save and apply the rules below through the compatible helper." Classes="Primary"/>
+                <Button Content="Clear rules"
+                           Command="{Binding Masking.ClearRulesCommand}"
+                           shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Delete24}"
+                           ToolTip.Tip="Remove all masking rules and ask the helper to stop hiding devices." Classes="Destructive"/>
+            </StackPanel>
+        </StackPanel>
+
+        <ScrollViewer Grid.Row="1"
+                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                      ScrollViewer.VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <!-- Proxy status -->
+                <Border Classes="SectionCard">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse Width="9"
+                                     Height="9"
+                                     Margin="0,0,8,0"
+                                     VerticalAlignment="Center"
+                                     Classes="StatusDot"
+                                     Classes.Ok="{Binding Masking.IsAvailable}"
+                                     Classes.Warn="{Binding Masking.IsAvailable, Converter={StaticResource InverseBool}}" />
+                            <TextBlock Classes="SectionTitleText"
+                                          Text="hidshim-compatible helper" />
+                        </StackPanel>
+                        <TextBlock Margin="0,8,0,0"
+                                      Classes="SectionBodyText"
+                                      Text="{Binding Masking.AvailabilityText}" />
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                            <TextBlock Classes="CaptionText"
+                                          Text="Helper:" />
+                            <TextBlock Margin="6,0,0,0"
+                                          Classes="MonoText"
+                                          TextTrimming="CharacterEllipsis"
+                                          Text="{Binding Masking.ProxyPathText}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Rules -->
+                <Border Classes="SectionCard">
+                    <StackPanel>
+                        <TextBlock Classes="SectionTitleText"
+                                      Text="Masking rules" />
+                        <TextBlock Margin="0,8,0,0"
+                                      Classes="SectionBodyText"
+                                      Text="Each rule hides matching physical devices from one process. Leave the device filter empty to hide every keyboard or mouse from that process." />
+                        <StackPanel Classes="ActionRow">
+                            <Button Content="Add rule"
+                                       Command="{Binding Masking.AddRuleCommand}"
+                                       shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Add24}"
+                                       ToolTip.Tip="Add a new masking rule." Classes="Secondary"/>
+                        </StackPanel>
+
+                        <TextBlock Margin="0,16,0,0"
+                                      FontSize="12.5"
+                                      FontWeight="SemiBold"
+                                      Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                      TextWrapping="Wrap"
+                                      Text="{Binding Masking.RulesSummary}"
+                                      IsVisible="{Binding Masking.HasRules}" />
+
+                        <TextBlock Classes="EmptyState"
+                                       Text="No masking rules yet. Add a rule for a game process and apply it to hide physical keyboards or mice from that game only. Applying requires a compatible hidshim CLI helper."
+                                       IsVisible="{Binding Masking.HasRules, Converter={StaticResource InverseBool}}" />
+
+                        <ItemsControl ItemsSource="{Binding Masking.Rules}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Margin="0,12,0,0"
+                                            Padding="0,12,0,0"
+                                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="0,1,0,0">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="2*" />
+                                                <ColumnDefinition Width="16" />
+                                                <ColumnDefinition Width="2*" />
+                                                <ColumnDefinition Width="16" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="12" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+
+                                            <TextBlock Grid.Row="0"
+                                                          Grid.Column="0"
+                                                          Classes="FieldLabel"
+                                                          Text="Target process" />
+                                            <TextBlock Grid.Row="0"
+                                                          Grid.Column="2"
+                                                          Classes="FieldLabel"
+                                                          Text="HID device filter (optional)" />
+
+                                            <TextBox Grid.Row="1"
+                                                     Grid.Column="0"
+                                                     Text="{Binding ProcessName, UpdateSourceTrigger=PropertyChanged}"
+                                                     ToolTip.Tip="Process name such as game or game.exe. The .exe suffix is optional." />
+                                            <TextBox Grid.Row="1"
+                                                     Grid.Column="2"
+                                                     Text="{Binding DeviceInstanceId, UpdateSourceTrigger=PropertyChanged}"
+                                                     ToolTip.Tip="Optional HID device instance id or vendor/product fragment. Leave empty to hide all matching keyboards/mice from the process." />
+
+                                            <StackPanel Grid.Row="1"
+                                                        Grid.Column="4"
+                                                        Orientation="Horizontal"
+                                                        VerticalAlignment="Center">
+                                                <CheckBox Content="Keyboards"
+                                                          IsChecked="{Binding HideKeyboards}"
+                                                          Margin="0,0,12,0" />
+                                                <CheckBox Content="Mice"
+                                                          IsChecked="{Binding HideMice}" />
+                                            </StackPanel>
+
+                                            <Button Grid.Row="1"
+                                                       Grid.Column="6"
+                                                       Content="Remove"
+                                                       Command="{Binding DataContext.Masking.RemoveRuleCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                                                       CommandParameter="{Binding}"
+                                                       VerticalAlignment="Center"
+                                                       ToolTip.Tip="Remove this masking rule." Classes="Destructive"/>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
+                <TextBlock Margin="4,0,4,0"
+                              Classes="CaptionText"
+                              Text="Masking requires a hidshim-compatible CLI helper (hidshim.exe with apply/clear --config). The public mattruggio/hidshim proxy DLL is a per-game tool and is not compatible with this page. Ctrl+Alt+Delete still acts as an emergency stop for emulation." />
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

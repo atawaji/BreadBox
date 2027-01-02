@@ -127,11 +127,11 @@ public sealed class AboutViewModel : ObservableObject
                 "Vendored HIDMaestro.Core.dll creates the virtual Xbox 360 controllers. Includes usbip-win2 0.9.8.1 (BSD-2-Clause, Copyright (c) 2021-2026 Vadym Hrynchyshyn) and DsHidMini report descriptor work (BSD-3-Clause, Copyright (c) 2020-2025 Benjamin Höglinger-Stelzer).",
                 "https://github.com/hifihedgehog/HIDMaestro"),
             new(
-                "WPF-UI",
-                "lepoco and contributors",
-                "MIT License, Copyright (c) lepoco and contributors",
-                "NuGet package 4.3.0 powers the Fluent window, navigation, controls and theming.",
-                "https://github.com/lepoco/wpfui"),
+                "Avalonia and ShadUI",
+                "Avalonia and ShadUI contributors",
+                "MIT License",
+                "Avalonia 12.1 powers the windows, controls, input and 3D rendering; ShadUI 0.2.4 provides the shadcn/ui-style Tailwind controls and theme.",
+                "https://github.com/AvaloniaUI/Avalonia"),
             new(
                 "Microsoft.Extensions.Logging / DependencyInjection",
                 "Microsoft",

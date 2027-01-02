@@ -1,8 +1,8 @@
 namespace Bread.Desktop.Views.Pages;
 
 using System;
-using System.Windows;
-using System.Windows.Controls;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
 using Bread.Desktop.ViewModels;
 
 /// <summary>
@@ -23,7 +23,7 @@ public partial class VisualMapperPage : UserControl
         SizeChanged += OnSizeChanged;
     }
 
-    private void OnLoaded(object sender, RoutedEventArgs e)
+    private void OnLoaded(object? sender, RoutedEventArgs e)
     {
         if (DataContext is MainViewModel main)
         {
@@ -38,18 +38,18 @@ public partial class VisualMapperPage : UserControl
         ApplyLayoutMode();
     }
 
-    private void OnUnloaded(object sender, RoutedEventArgs e)
+    private void OnUnloaded(object? sender, RoutedEventArgs e)
     {
         _mapper = null;
     }
 
-    private void OnSizeChanged(object sender, SizeChangedEventArgs e)
+    private void OnSizeChanged(object? sender, SizeChangedEventArgs e)
     {
         ApplyLayoutMode();
     }
 
     private void ApplyLayoutMode()
     {
-        _mapper?.SetWideLayout(ActualWidth >= WideLayoutThreshold);
+        _mapper?.SetWideLayout(Bounds.Width >= WideLayoutThreshold);
     }
 }

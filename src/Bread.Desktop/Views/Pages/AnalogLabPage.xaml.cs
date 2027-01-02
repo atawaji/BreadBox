@@ -1,9 +1,9 @@
 namespace Bread.Desktop.Views.Pages;
 
 using System;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Threading;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Bread.Desktop.ViewModels;
 
 /// <summary>
@@ -19,7 +19,7 @@ public partial class AnalogLabPage : UserControl
     public AnalogLabPage()
     {
         InitializeComponent();
-        _liveTimer = new DispatcherTimer(DispatcherPriority.Background)
+        _liveTimer = new DispatcherTimer
         {
             Interval = TimeSpan.FromMilliseconds(50),
         };
@@ -28,7 +28,7 @@ public partial class AnalogLabPage : UserControl
         Unloaded += OnUnloaded;
     }
 
-    private void OnLoaded(object sender, RoutedEventArgs e)
+    private void OnLoaded(object? sender, RoutedEventArgs e)
     {
         if (DataContext is MainViewModel main)
         {
@@ -40,7 +40,7 @@ public partial class AnalogLabPage : UserControl
         _liveTimer.Start();
     }
 
-    private void OnUnloaded(object sender, RoutedEventArgs e)
+    private void OnUnloaded(object? sender, RoutedEventArgs e)
     {
         _liveTimer.Stop();
         _viewModel = null;

@@ -1,0 +1,4 @@
+<Project>
+  <!-- Stops the BreadBox root Directory.Packages.props (central package management) from applying
+       to BreadBox Aim; package versions stay on the PackageReference items in its projects. -->
+</Project>

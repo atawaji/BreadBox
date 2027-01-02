@@ -1,10 +1,10 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "default_agent": "company-director",
+  "default_agent": "build",
   "permission": {
     "subagent": "deny"
   },
   "experimental": {
-    "subagent_depth": 2
+    "subagent_depth": 4
   }
 }

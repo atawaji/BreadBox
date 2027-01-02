@@ -1,0 +1,315 @@
+<UserControl x:Class="Bread.Desktop.Views.Pages.Components.CircularMotionEditorView"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Bread.Desktop.Controls"
+             xmlns:shadui="clr-namespace:ShadUI;assembly=ShadUI"
+             Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+    <UserControl.Resources>
+
+        <DataTemplate x:Key="StickCircularTemplate">
+            <Border Margin="0,0,0,10"
+                    Padding="12"
+                    CornerRadius="6"
+                    Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <CheckBox VerticalAlignment="Center"
+                                  IsChecked="{Binding Enabled, Mode=TwoWay}"
+                                  IsEnabled="{Binding IsEditable}">
+                            <TextBlock>
+                                <Run Text="{Binding StickLabel, Mode=OneWay}" /><Run Text=" circular motion" />
+                            </TextBlock>
+                        </CheckBox>
+                        <Border Grid.Column="1"
+                                Classes="Badge"
+                                VerticalAlignment="Center">
+                            <TextBlock FontSize="11"
+                                          FontWeight="SemiBold"
+                                          Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                                          Text="{Binding StateText}" />
+                        </Border>
+                    </Grid>
+                    <TextBlock Margin="0,6,0,0"
+                                  
+                                  FontSize="11.5"
+                                  TextWrapping="Wrap"
+                                  Text="{Binding Summary}"  Classes="SecondaryText"/>
+
+                    <ToggleButton Margin="0,8,0,0"
+                                  Padding="8,4"
+                                  HorizontalAlignment="Left"
+                                  FontSize="12"
+                                  IsEnabled="{Binding IsEditable}"
+                                  IsChecked="{Binding IsAdvancedExpanded, Mode=TwoWay}"
+                                  Content="Advanced settings" />
+
+                    <StackPanel Margin="0,8,0,0"
+                                IsVisible="{Binding IsAdvancedExpanded}">
+                        <WrapPanel Margin="0,8,0,0">
+                            <StackPanel Margin="0,0,12,0">
+                                <TextBlock Classes="FieldLabel" Text="Direction" />
+                                <ComboBox Width="150"
+                                          Margin="0,2,0,0"
+                                          ItemsSource="{Binding Directions}"
+                                          SelectedItem="{Binding Direction}"
+                                          IsEnabled="{Binding IsEditable}"
+                                          ToolTip.Tip="Direction policy when a key-driven stick changes direction.">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Converter={StaticResource FriendlyEnumDisplay}}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,12,0">
+                                <TextBlock Classes="FieldLabel" Text="Timing" />
+                                <ComboBox Width="170"
+                                          Margin="0,2,0,0"
+                                          ItemsSource="{Binding DurationModes}"
+                                          SelectedItem="{Binding DurationMode}"
+                                          IsEnabled="{Binding IsEditable}">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Converter={StaticResource FriendlyEnumDisplay}}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </StackPanel>
+                        </WrapPanel>
+
+                        <StackPanel Margin="0,8,0,0"
+                                    IsVisible="{Binding IsHalfTurnMode}">
+                            <TextBlock Classes="FieldLabel" Text="Half-turn duration (ms)" />
+                            <TextBox Classes="CircularNumberBox"
+                                     Text="{Binding HalfTurnDurationMs, UpdateSourceTrigger=LostFocus, StringFormat={}{0:0.##}}"
+                                     IsEnabled="{Binding IsEditable}"
+                                     ToolTip.Tip="Duration for a 180-degree turn; other angles scale linearly from this value." />
+                        </StackPanel>
+                        <StackPanel Margin="0,8,0,0"
+                                    IsVisible="{Binding IsAngularSpeedMode}">
+                            <TextBlock Classes="FieldLabel" Text="Angular speed (degrees/s)" />
+                            <TextBox Classes="CircularNumberBox"
+                                     Text="{Binding AngularSpeedDegreesPerSecond, UpdateSourceTrigger=LostFocus, StringFormat={}{0:0.##}}"
+                                     IsEnabled="{Binding IsEditable}" />
+                        </StackPanel>
+
+                        <StackPanel Margin="0,8,0,0">
+                            <TextBlock Classes="FieldLabel" Text="Easing" />
+                            <ComboBox Width="170"
+                                      HorizontalAlignment="Left"
+                                      Margin="0,2,0,0"
+                                      ItemsSource="{Binding Easings}"
+                                      SelectedItem="{Binding Easing}"
+                                      IsEnabled="{Binding IsEditable}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Converter={StaticResource FriendlyEnumDisplay}}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </StackPanel>
+
+                        <WrapPanel Margin="0,8,0,0"
+                                   IsVisible="{Binding IsCustomEasing}">
+                            <StackPanel Margin="0,0,12,0">
+                                <TextBlock Classes="FieldLabel" Text="Acceleration (0-1)" />
+                                <TextBox Classes="CircularNumberBox"
+                                         Text="{Binding CustomAcceleration, UpdateSourceTrigger=LostFocus, StringFormat={}{0:0.##}}"
+                                         IsEnabled="{Binding IsEditable}" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,12,0">
+                                <TextBlock Classes="FieldLabel" Text="Deceleration (0-1)" />
+                                <TextBox Classes="CircularNumberBox"
+                                         Text="{Binding CustomDeceleration, UpdateSourceTrigger=LostFocus, StringFormat={}{0:0.##}}"
+                                         IsEnabled="{Binding IsEditable}" />
+                            </StackPanel>
+                        </WrapPanel>
+
+                        <StackPanel Margin="0,8,0,0">
+                            <TextBlock Classes="FieldLabel" Text="Interruption policy" />
+                            <ComboBox Width="210"
+                                      HorizontalAlignment="Left"
+                                      Margin="0,2,0,0"
+                                      ItemsSource="{Binding InterruptionPolicies}"
+                                      SelectedItem="{Binding InterruptionPolicy}"
+                                      IsEnabled="{Binding IsEditable}"
+                                      ToolTip.Tip="How a new direction replaces, queues behind or cancels an in-progress transition.">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Converter={StaticResource FriendlyEnumDisplay}}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </StackPanel>
+                        <StackPanel Margin="0,8,0,0"
+                                    IsVisible="{Binding IsQueuePolicy}">
+                            <TextBlock Classes="FieldLabel" Text="Queue capacity (1-64)" />
+                            <TextBox Classes="CircularNumberBox"
+                                     Text="{Binding QueueCapacity, UpdateSourceTrigger=LostFocus}"
+                                     IsEnabled="{Binding IsEditable}" />
+                        </StackPanel>
+
+                        <WrapPanel Margin="0,8,0,0">
+                            <StackPanel Margin="0,0,12,0">
+                                <TextBlock Classes="FieldLabel" Text="Optional enable key" />
+                                <ComboBox Width="150"
+                                          Margin="0,2,0,0"
+                                          ItemsSource="{Binding EnableKeys}"
+                                          SelectedItem="{Binding EnableKey}"
+                                          IsEnabled="{Binding IsEditable}"
+                                          ToolTip.Tip="Physical key that gates circular motion. Choose None for always enabled when On.">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Converter={StaticResource InputKeyDisplay}}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,12,0">
+                                <TextBlock Classes="FieldLabel" Text="Enable key mode" />
+                                <ComboBox Width="130"
+                                          Margin="0,2,0,0"
+                                          ItemsSource="{Binding EnableKeyModes}"
+                                          SelectedItem="{Binding EnableKeyMode}"
+                                          IsEnabled="{Binding IsEditable}">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Converter={StaticResource FriendlyEnumDisplay}}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </StackPanel>
+                        </WrapPanel>
+                        <TextBlock Margin="0,8,0,0"
+                                      
+                                      FontSize="11.5"
+                                      TextWrapping="Wrap"
+                                      Text="Center-to-direction movement is a straight radial move (60 ms default); direction-to-direction moves follow the selected arc. Releasing all keys returns to center. Full 360-degree rotation is a separate bindable action below."  Classes="SecondaryText"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <StackPanel>
+        <TextBlock Margin="0,0,0,8"
+                      
+                      FontSize="12"
+                      TextWrapping="Wrap"
+                      Text="{Binding EditNote}"  Classes="SecondaryText"/>
+
+        <ContentControl Content="{Binding LeftStick}"
+                        ContentTemplate="{StaticResource StickCircularTemplate}" />
+        <ContentControl Content="{Binding RightStick}"
+                        ContentTemplate="{StaticResource StickCircularTemplate}" />
+
+        <Border Margin="0,4,0,0"
+                Padding="12"
+                CornerRadius="6"
+                Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}"
+                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1">
+            <StackPanel>
+                <TextBlock FontSize="13" FontWeight="SemiBold" Text="Full 360&#176; rotation bindings" />
+                <TextBlock Margin="0,2,0,6"
+                              
+                              FontSize="11.5"
+                              TextWrapping="Wrap"
+                              Text="Full rotation is its own bindable action with its own direction; enabling circular motion never triggers a full rotation."  Classes="SecondaryText"/>
+
+                <ItemsControl ItemsSource="{Binding FullRotations}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock VerticalAlignment="Center"
+                                           FontSize="12"
+                                           TextTrimming="CharacterEllipsis"
+                                           Text="{Binding Description}"
+                                           ToolTip.Tip="{Binding Description}" />
+                                <Button Grid.Column="1"
+                                           Content="Remove"
+                                           Command="{Binding DataContext.RemoveFullRotationCommand, RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}"
+                                           CommandParameter="{Binding}"
+                                           
+                                           Padding="8,3"
+                                           FontSize="12"  Classes="Secondary"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <Grid Margin="0,6,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1*" />
+                        <ColumnDefinition Width="6" />
+                        <ColumnDefinition Width="1.4*" />
+                        <ColumnDefinition Width="6" />
+                        <ColumnDefinition Width="1*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0" Grid.Column="0" Classes="FieldLabel" Text="Stick" />
+                    <ComboBox Grid.Row="1" Grid.Column="0"
+                              Margin="0,2,0,0"
+                              ItemsSource="{Binding RotationSticks}"
+                              SelectedItem="{Binding NewRotationStick}"
+                              IsEnabled="{Binding IsEditable}">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Converter={StaticResource FriendlyEnumDisplay}}" />
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+
+                    <TextBlock Grid.Row="0" Grid.Column="2" Classes="FieldLabel" Text="Direction" />
+                    <ComboBox Grid.Row="1" Grid.Column="2"
+                              Margin="0,2,0,0"
+                              ItemsSource="{Binding RotationDirections}"
+                              SelectedItem="{Binding NewRotationDirection}"
+                              IsEnabled="{Binding IsEditable}">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Converter={StaticResource FriendlyEnumDisplay}}" />
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+
+                    <TextBlock Grid.Row="0" Grid.Column="4" Classes="FieldLabel" Text="Key" />
+                    <ComboBox Grid.Row="1" Grid.Column="4"
+                              Margin="0,2,0,0"
+                              ItemsSource="{Binding RotationKeys}"
+                              SelectedItem="{Binding NewRotationKey}"
+                              IsEnabled="{Binding IsEditable}">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Converter={StaticResource InputKeyDisplay}}" />
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                </Grid>
+
+                <Button Margin="0,8,0,0"
+                           HorizontalAlignment="Right"
+                           Content="Add full rotation binding"
+                           Command="{Binding AddFullRotationCommand}"
+                           shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Add24}"
+                           
+                           Padding="10,4"
+                           FontSize="12.5"  Classes="Primary"/>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

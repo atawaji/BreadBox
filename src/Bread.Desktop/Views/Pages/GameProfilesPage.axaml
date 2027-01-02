@@ -1,0 +1,300 @@
+<UserControl x:Class="Bread.Desktop.Views.Pages.GameProfilesPage"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Bread.Desktop.Controls"
+             xmlns:shadui="clr-namespace:ShadUI;assembly=ShadUI"
+             Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+    <Grid Margin="{StaticResource PageContentPadding}"
+          MaxWidth="{StaticResource PageContentMaxWidth}"
+          HorizontalAlignment="Stretch">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Classes="PageHeader">
+            <TextBlock Classes="PageTitleText" Text="Game profiles" />
+            <TextBlock Classes="PageSubtitleText"
+                          Text="Switch presets automatically based on running processes while capture runs." />
+        </StackPanel>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="280" />
+                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Profile list -->
+            <Border Grid.Column="0" Classes="SectionCard">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Margin="0,0,0,12">
+                        <TextBlock Classes="SectionTitleText" Text="Profiles" />
+                        <TextBlock Margin="0,8,0,0"
+                                      Classes="CaptionText"
+                                      Text="Profiles are matched while capture is running." />
+                    </StackPanel>
+
+                    <ScrollViewer Grid.Row="1"
+                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                  ScrollViewer.VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <Grid>
+                                <ListBox MinHeight="110"
+                                         MaxHeight="240"
+                                         ItemsSource="{Binding GameProfiles.Profiles}"
+                                         SelectedItem="{Binding GameProfiles.SelectedProfile}"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                         ScrollViewer.VerticalScrollBarVisibility="Auto">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel>
+                                                    <TextBlock FontWeight="SemiBold"
+                                                                  TextTrimming="CharacterEllipsis"
+                                                                  Text="{Binding DisplayName}" />
+                                                    <TextBlock Margin="0,2,0,0"
+                                                                  
+                                                                  FontSize="11.5"
+                                                                  TextTrimming="CharacterEllipsis"
+                                                                  Text="{Binding ProcessesSummary}"  Classes="SecondaryText"/>
+                                                </StackPanel>
+                                                <Border Grid.Column="1"
+                                                        Classes="ActiveBadge"
+                                                        IsVisible="{Binding IsActive}">
+                                                    <TextBlock FontSize="10.5"
+                                                                  FontWeight="SemiBold"
+                                                                  Foreground="{DynamicResource SystemFillColorSuccessBrush}"
+                                                                  Text="Active" />
+                                                </Border>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                                <TextBlock Classes="InlineEmptyState"
+                                           Text="No game profiles yet. Click Add profile to bind a process to a preset."
+                                           IsVisible="{Binding GameProfiles.Profiles.Count, Converter={StaticResource IsZero}}" />
+                            </Grid>
+
+                            <StackPanel Margin="0,16,0,0">
+                                <StackPanel Classes="ActionRow">
+                                    <Button Content="Add profile"
+                                               Command="{Binding GameProfiles.AddProfileCommand}" Classes="Primary"/>
+                                </StackPanel>
+                                <Grid Margin="0,12,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button Content="Apply profile"
+                                               Command="{Binding GameProfiles.ApplyProfileCommand}"
+                                               ToolTip.Tip="Apply this profile now, overriding every slot's preset until deactivated or another profile matches." Classes="Secondary"/>
+                                    <Button Grid.Column="2"
+                                               Content="Deactivate"
+                                               Command="{Binding GameProfiles.DeactivateProfileCommand}"
+                                               ToolTip.Tip="Clear the active profile and restore each slot's own preset." Classes="Secondary"/>
+                                </Grid>
+
+                                <Border Classes="SectionDivider" />
+
+                                <Grid Margin="0,16,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button Content="Reload"
+                                               Command="{Binding GameProfiles.ReloadProfilesCommand}"
+                                               ToolTip.Tip="Reload game profiles from disk." Classes="Secondary"/>
+                                    <Button Grid.Column="2"
+                                               Content="Save profiles"
+                                               Command="{Binding GameProfiles.SaveProfilesCommand}"
+                                               ToolTip.Tip="Save game profiles in YAML or JSON according to the file extension." Classes="Secondary"/>
+                                </Grid>
+                                <TextBlock Margin="0,8,0,0"
+                                              Classes="CaptionText"
+                                              TextWrapping="NoWrap"
+                                              TextTrimming="CharacterEllipsis"
+                                              Text="{Binding GameProfiles.ProfilesFilePath}"
+                                              ToolTip.Tip="{Binding GameProfiles.ProfilesFilePath}" />
+
+                                <Border Classes="SectionDivider" />
+
+                                <Button Content="Remove"
+                                           Command="{Binding GameProfiles.RemoveProfileCommand}"
+                                           HorizontalAlignment="Left"
+                                           Margin="0,16,0,0" Classes="Destructive"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+
+            <!-- Profile settings -->
+            <Border Grid.Column="2" Classes="SectionCard">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Classes="SectionTitleText" Text="Profile settings" />
+                        <TextBlock Grid.Column="1" VerticalAlignment="Center">
+                            <Run Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="Active: " /><Run FontWeight="SemiBold" Text="{Binding GameProfiles.ActiveProfileText, Mode=OneWay}" />
+                        </TextBlock>
+                    </Grid>
+
+                    <Grid Grid.Row="1" Margin="0,16,0,0">
+                        <ScrollViewer ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                      ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                      IsVisible="{Binding GameProfiles.HasSelectedProfile}">
+                            <StackPanel Margin="0,0,8,0">
+                                <TextBlock Classes="FieldLabel" Text="Profile name" />
+                                <TextBox Text="{Binding GameProfiles.SelectedProfile.Name, UpdateSourceTrigger=PropertyChanged}" />
+
+                                <CheckBox Margin="0,12,0,0"
+                                          Content="Enabled - activate automatically when a listed process is running"
+                                          IsChecked="{Binding GameProfiles.SelectedProfile.Enabled}" />
+
+                                <Grid Margin="0,16,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="16" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Classes="FieldLabel" Text="Priority (higher wins)" />
+                                        <TextBox Text="{Binding GameProfiles.SelectedProfile.Priority, UpdateSourceTrigger=LostFocus}"
+                                                 ToolTip.Tip="Higher priority profiles win when several match. Equal priorities keep list order." />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Classes="FieldLabel" Text="Slots (empty = all slots)" />
+                                        <TextBox Text="{Binding GameProfiles.SelectedProfile.SlotsText, UpdateSourceTrigger=LostFocus}"
+                                                 ToolTip.Tip="Comma-separated slot numbers 1-4. Leave empty to apply the profile to every slot." />
+                                    </StackPanel>
+                                </Grid>
+
+                                <TextBlock Classes="FieldLabel"
+                                              Margin="0,16,0,4"
+                                              Text="Process names" />
+                                <TextBox Text="{Binding GameProfiles.SelectedProfile.ProcessesText, UpdateSourceTrigger=PropertyChanged}"
+                                         AcceptsReturn="True"
+                                         TextWrapping="Wrap"
+                                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                         VerticalContentAlignment="Top"
+                                         MinHeight="58"
+                                         MaxHeight="110"
+                                         ToolTip.Tip="One process name per line. Commas and semicolons are also accepted." />
+                                <TextBlock Margin="0,8,0,0"
+                                              Classes="CaptionText"
+                                              Text="One process name per line. The optional .exe suffix and folder are ignored." />
+
+                                <TextBlock Classes="FieldLabel"
+                                              Margin="0,16,0,4"
+                                              Text="Executable paths (optional)" />
+                                <TextBox Text="{Binding GameProfiles.SelectedProfile.ExecutablesText, UpdateSourceTrigger=LostFocus}"
+                                         AcceptsReturn="True"
+                                         TextWrapping="Wrap"
+                                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                         VerticalContentAlignment="Top"
+                                         MinHeight="44"
+                                         MaxHeight="84"
+                                         ToolTip.Tip="One full executable path or file name per line. Matched against the running process path when available." />
+
+                                <TextBlock Classes="FieldLabel"
+                                              Margin="0,16,0,4"
+                                              Text="Launchers (optional)" />
+                                <TextBox Text="{Binding GameProfiles.SelectedProfile.LaunchersText, UpdateSourceTrigger=LostFocus}"
+                                         AcceptsReturn="True"
+                                         TextWrapping="Wrap"
+                                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                         VerticalContentAlignment="Top"
+                                         MinHeight="44"
+                                         MaxHeight="84"
+                                         ToolTip.Tip="Launcher process names or paths that also activate this profile." />
+
+                                <Grid Margin="0,16,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="16" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Classes="FieldLabel" Text="Preset from the preset list" />
+                                        <ComboBox ItemsSource="{Binding GameProfiles.PresetNameOptions}"
+                                                  SelectedItem="{Binding GameProfiles.SelectedProfile.SelectedPresetName}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Classes="FieldLabel" Text="Or preset file (.xml / .json)" />
+                                        <TextBox Text="{Binding GameProfiles.SelectedProfile.PresetFile, UpdateSourceTrigger=LostFocus}" />
+                                    </StackPanel>
+                                </Grid>
+                                <TextBlock Margin="0,8,0,0"
+                                              Classes="CaptionText"
+                                              Text="A preset file takes precedence over the preset name. Relative paths resolve next to the profiles file." />
+
+                                <TextBlock Margin="0,12,0,0"
+                                              FontWeight="SemiBold"
+                                              Foreground="{DynamicResource SystemFillColorSuccessBrush}"
+                                              TextWrapping="Wrap"
+                                              Text="{Binding GameProfiles.SelectedProfileActiveHint}" />
+
+                                <Border Classes="SectionDivider" />
+                                <TextBlock Margin="0,16,0,0" FontWeight="SemiBold" Text="Validation" />
+                                <TextBlock Margin="0,8,0,0"
+                                              Classes="CaptionText"
+                                              Text="{Binding GameProfiles.ValidationSummary}" />
+                                <ItemsControl Margin="0,8,0,0" ItemsSource="{Binding GameProfiles.ValidationErrors}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                                                          FontSize="12"
+                                                          TextWrapping="Wrap"
+                                                          Text="{Binding}" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <ItemsControl Margin="0,4,0,0" ItemsSource="{Binding GameProfiles.ValidationWarnings}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Foreground="{DynamicResource SystemFillColorCautionBrush}"
+                                                          FontSize="12"
+                                                          TextWrapping="Wrap"
+                                                          Text="{Binding}" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </ScrollViewer>
+
+                        <TextBlock Classes="EmptyState"
+                                      Text="Select a profile to edit its settings, or click Add profile to create one."
+                                      IsVisible="{Binding GameProfiles.HasSelectedProfile, Converter={StaticResource InverseBool}}" />
+
+                        <controls:InfoBar Title="Profile error"
+                                    Message="{Binding GameProfiles.ProfileErrorText}"
+                                    Severity="Error"
+                                    IsClosable="False"
+                                    IsOpen="{Binding GameProfiles.HasProfileError}"
+                                    VerticalAlignment="Bottom" />
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

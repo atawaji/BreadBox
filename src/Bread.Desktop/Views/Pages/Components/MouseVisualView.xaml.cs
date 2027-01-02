@@ -2,8 +2,9 @@ namespace Bread.Desktop.Views.Pages.Components;
 
 using System.Collections.Specialized;
 using System.ComponentModel;
-using System.Windows;
-using System.Windows.Controls;
+using System;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
 using Bread.Core.Input;
 using Bread.Desktop.ViewModels;
 using Bread.Desktop.Visualization;
@@ -37,21 +38,21 @@ public partial class MouseVisualView : UserControl
         Unloaded += OnUnloaded;
     }
 
-    private void OnLoaded(object sender, RoutedEventArgs e)
+    private void OnLoaded(object? sender, RoutedEventArgs e)
     {
         AttachViewModel(DataContext as VisualMapperViewModel);
     }
 
-    private void OnUnloaded(object sender, RoutedEventArgs e)
+    private void OnUnloaded(object? sender, RoutedEventArgs e)
     {
         DetachViewModel();
     }
 
-    private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    private void OnDataContextChanged(object? sender, EventArgs e)
     {
         if (IsLoaded)
         {
-            AttachViewModel(e.NewValue as VisualMapperViewModel);
+            AttachViewModel(DataContext as VisualMapperViewModel);
         }
     }
 

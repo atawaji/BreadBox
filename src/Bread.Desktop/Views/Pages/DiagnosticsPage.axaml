@@ -1,0 +1,226 @@
+<UserControl x:Class="Bread.Desktop.Views.Pages.DiagnosticsPage"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Bread.Desktop.Controls"
+             xmlns:shadui="clr-namespace:ShadUI;assembly=ShadUI"
+             Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+    <Grid Margin="{StaticResource PageContentPadding}"
+          MaxWidth="{StaticResource PageContentMaxWidth}"
+          HorizontalAlignment="Stretch">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Classes="PageHeader">
+            <TextBlock Classes="PageTitleText" Text="Diagnostics" />
+            <TextBlock Classes="PageSubtitleText"
+                          Text="Snapshot of capture, emulation, Raw Input and masking. Refreshes on state changes and once per second." />
+            <StackPanel Classes="ActionRow">
+                <Button Content="Refresh"
+                           Command="{Binding RefreshDiagnosticsCommand}"
+                           shadui:ButtonAssist.Icon="{controls:SymbolIconExtension ArrowClockwise24}"
+                           ToolTip.Tip="Capture a fresh diagnostics snapshot now." Classes="Secondary"/>
+                <TextBlock Classes="CaptionText"
+                              Margin="16,0,0,0"
+                              VerticalAlignment="Center"
+                              Text="{Binding DiagnosticsUpdatedText}" />
+            </StackPanel>
+        </StackPanel>
+
+        <ScrollViewer Grid.Row="1"
+                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                      ScrollViewer.VerticalScrollBarVisibility="Auto">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="16" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Session -->
+                <Border Grid.Row="0" Grid.Column="0" VerticalAlignment="Top" Classes="SectionCard">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <controls:SymbolIcon Symbol="Games24"
+                                           FontSize="18"
+                                           Margin="0,0,8,0"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                            <TextBlock Classes="SectionTitleText" Text="Session" />
+                        </StackPanel>
+                        <StackPanel Margin="0,16,0,0">
+                            <StackPanel Margin="0,0,0,12">
+                                <TextBlock Classes="FieldLabel" Text="Input capture" />
+                                <TextBlock Classes="MetricValue" Margin="0" Text="{Binding DiagInputCapture}" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,0,12">
+                                <TextBlock Classes="FieldLabel" Text="Emulation" />
+                                <TextBlock Classes="MetricValue" Margin="0" Text="{Binding DiagEmulation}" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,0,12">
+                                <TextBlock Classes="FieldLabel" Text="Active game profile" />
+                                <TextBlock Classes="MetricValue" Margin="0" Text="{Binding DiagActiveProfile}" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,0,12">
+                                <TextBlock Classes="FieldLabel" Text="Configured slots" />
+                                <TextBlock Classes="MetricValue" Margin="0" Text="{Binding DiagSlotCount}" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,0,12">
+                                <TextBlock Classes="FieldLabel" Text="Raw Input devices" />
+                                <TextBlock Classes="MetricValue" Margin="0" Text="{Binding DiagRawInputSummary}" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,0,12">
+                                <TextBlock Classes="FieldLabel" Text="Raw Input events" />
+                                <TextBlock Classes="MetricValue" Margin="0" Text="{Binding DiagRawInputEvents}" />
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Classes="FieldLabel" Text="Raw Input filtering" />
+                                <TextBlock Classes="MetricValue" Margin="0" Text="{Binding DiagRawInputFiltering}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Translation pipeline -->
+                <Border Grid.Row="0" Grid.Column="2" VerticalAlignment="Top" Classes="SectionCard">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <controls:SymbolIcon Symbol="DataHistogram24"
+                                           FontSize="18"
+                                           Margin="0,0,8,0"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                            <TextBlock Classes="SectionTitleText" Text="Translation pipeline" />
+                        </StackPanel>
+                        <StackPanel Margin="0,16,0,0">
+                            <StackPanel Margin="0,0,0,12">
+                                <TextBlock Classes="FieldLabel" Text="Mode" />
+                                <TextBlock Classes="MetricValue" Margin="0" Text="{Binding DiagPipelineMode}" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,0,12">
+                                <TextBlock Classes="FieldLabel" Text="Queued events" />
+                                <TextBlock Classes="MetricValue" Margin="0" Text="{Binding DiagQueuedEvents}" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,0,12">
+                                <TextBlock Classes="FieldLabel" Text="Processed events" />
+                                <TextBlock Classes="MetricValue" Margin="0" Text="{Binding DiagProcessedEvents}" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,0,12">
+                                <TextBlock Classes="FieldLabel" Text="Dropped events" />
+                                <TextBlock Classes="MetricValue" Margin="0" Text="{Binding DiagDroppedEvents}" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,0,12">
+                                <TextBlock Classes="FieldLabel" Text="Backpressure drops" />
+                                <TextBlock Classes="MetricValue" Margin="0" Text="{Binding DiagBackpressureDrops}" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,0,12">
+                                <TextBlock Classes="FieldLabel" Text="Movement drops" />
+                                <TextBlock Classes="MetricValue" Margin="0" Text="{Binding DiagMovementDrops}" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,0,12">
+                                <TextBlock Classes="FieldLabel" Text="Reconciled events" />
+                                <TextBlock Classes="MetricValue" Margin="0" Text="{Binding DiagReconciledEvents}" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,0,12">
+                                <TextBlock Classes="FieldLabel" Text="Queue high-water mark" />
+                                <TextBlock Classes="MetricValue" Margin="0" Text="{Binding DiagQueueHighWaterMark}" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,0,12">
+                                <TextBlock Classes="FieldLabel" Text="Translation-to-output" />
+                                <TextBlock Classes="MetricValue" Margin="0" Text="{Binding DiagTranslationLatency}" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,0,12">
+                                <TextBlock Classes="FieldLabel" Text="Stuck-key releases" />
+                                <TextBlock Classes="MetricValue" Margin="0" Text="{Binding DiagStuckKeyReleases}" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,0,12">
+                                <TextBlock Classes="FieldLabel" Text="Pending reconnects" />
+                                <TextBlock Classes="MetricValue" Margin="0" Text="{Binding DiagPendingReconnects}" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,0,12">
+                                <TextBlock Classes="FieldLabel" Text="Tracked pressed keys" />
+                                <TextBlock Classes="MetricValue" Margin="0" Text="{Binding DiagTrackedPressedKeys}" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,0,12">
+                                <TextBlock Classes="FieldLabel" Text="Active macros" />
+                                <TextBlock Classes="MetricValue" Margin="0" Text="{Binding DiagActiveMacros}" />
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Classes="FieldLabel" Text="Macro steps executed" />
+                                <TextBlock Classes="MetricValue" Margin="0" Text="{Binding DiagMacroSteps}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- HID masking -->
+                <Border Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="3" Classes="SectionCard">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <controls:SymbolIcon Symbol="Shield24"
+                                           FontSize="18"
+                                           Margin="0,0,8,0"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                            <TextBlock Classes="SectionTitleText" Text="HID masking" />
+                        </StackPanel>
+                        <StackPanel Margin="0,16,0,0">
+                            <StackPanel Margin="0,0,0,12">
+                                <TextBlock Classes="FieldLabel" Text="Proxy" />
+                                <TextBlock Classes="MetricValue" Margin="0" Text="{Binding DiagMaskingAvailability}" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,0,12">
+                                <TextBlock Classes="FieldLabel" Text="Proxy executable" />
+                                <TextBlock Classes="MetricValue"
+                                              Margin="0"
+                                              FontFamily="{StaticResource MonoFontFamily}"
+                                              FontSize="11.5"
+                                              Text="{Binding DiagMaskingProxy}" />
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Classes="FieldLabel" Text="Stored rules" />
+                                <TextBlock Classes="MetricValue" Margin="0" Text="{Binding DiagMaskingRuleCount}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Opt-in circular-motion diagnostics -->
+                <Border Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3" Classes="SectionCard">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <controls:SymbolIcon Symbol="Record24"
+                                           FontSize="18"
+                                           Margin="0,0,8,0"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                            <TextBlock Classes="SectionTitleText" Text="Circular motion diagnostics" />
+                        </StackPanel>
+                        <CheckBox Margin="0,16,0,0"
+                                  IsChecked="{Binding CircularDiagnosticsEnabled, Mode=TwoWay}"
+                                  Content="Record requested and emitted stick positions (opt-in, off by default)" />
+                        <StackPanel Margin="0,16,0,0">
+                            <TextBlock Classes="FieldLabel" Text="Recorded samples" />
+                            <TextBlock Classes="MetricValue" Margin="0" Text="{Binding DiagCircularDiagnostics}" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                            <Button Content="Clear"
+                                       Command="{Binding ClearCircularDiagnosticsCommand}"
+                                       shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Delete24}"
+                                       ToolTip.Tip="Clear the recorded circular-motion samples." Classes="Secondary"/>
+                        </StackPanel>
+                        <TextBlock Margin="0,12,0,0"
+                                      Classes="CaptionText"
+                                      Text="Samples contain only requested and emitted normalized stick positions and timestamps. They stay in memory for this session and are cleared whenever this option is toggled." />
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

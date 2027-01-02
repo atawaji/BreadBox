@@ -96,7 +96,7 @@ public class AboutViewModelTests
 
         foreach (var name in new[]
         {
-            "HIDMaestro", "WPF-UI", "Microsoft.Extensions.Logging / DependencyInjection",
+            "HIDMaestro", "Avalonia and ShadUI", "Microsoft.Extensions.Logging / DependencyInjection",
             "xUnit and Microsoft.NET.Test.Sdk", "hidshim",
         })
         {

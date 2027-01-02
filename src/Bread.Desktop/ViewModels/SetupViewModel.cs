@@ -913,22 +913,10 @@ public sealed class SetupViewModel : ObservableObject, IDisposable
         GC.SuppressFinalize(this);
     }
 
-    // A WPF application owns a dispatcher, so the elevated helper must run off the UI thread.
-    private static bool DefaultUseBackgroundInstall() =>
-        System.Windows.Application.Current?.Dispatcher is not null;
+    // A desktop application owns a dispatcher, so the elevated helper must run off the UI thread.
+    private static bool DefaultUseBackgroundInstall() => UiThread.HasApplication;
 
-    private static void DefaultDispatch(Action action)
-    {
-        var dispatcher = System.Windows.Application.Current?.Dispatcher;
-        if (dispatcher is null || dispatcher.CheckAccess())
-        {
-            action();
-        }
-        else
-        {
-            dispatcher.BeginInvoke(action);
-        }
-    }
+    private static void DefaultDispatch(Action action) => UiThread.InvokeOrPost(action);
 
     private void OpenDraft(AppSettings draft, int step)
     {
@@ -951,6 +939,10 @@ public sealed class SetupViewModel : ObservableObject, IDisposable
         RefreshDevices();
         RefreshPresets();
         RaiseScenarioProperties();
+        OnPropertyChanged(nameof(KeyboardBlockingEnabled));
+        OnPropertyChanged(nameof(IntegrationsEnabled));
+        OnPropertyChanged(nameof(TargetProcess));
+        OnPropertyChanged(nameof(TargetProcessHint));
     }
 
     private void RefreshPresets()

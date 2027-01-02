@@ -1,0 +1,478 @@
+<UserControl x:Class="Bread.Desktop.Views.Pages.DiagnosticsLabPage"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Bread.Desktop.Controls"
+             xmlns:shadui="clr-namespace:ShadUI;assembly=ShadUI"
+             Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+    <Grid Margin="{StaticResource PageContentPadding}"
+          MaxWidth="{StaticResource PageContentMaxWidth}"
+          HorizontalAlignment="Stretch">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <StackPanel Classes="PageHeader">
+            <TextBlock Classes="PageTitleText" Text="Diagnostics Lab" />
+            <TextBlock Classes="PageSubtitleText"
+                          Text="Developer diagnostics: live input monitor, device and controller-output viewers, pipeline and health monitors, graphs, history, compatibility report and redacted bundle export. Every string is redacted before display or storage." />
+            <TextBlock Classes="CaptionText"
+                          Margin="0,8,0,0"
+                          Text="{Binding Lab.LastUpdatedText}" />
+        </StackPanel>
+
+        <!-- Controls -->
+        <Border Grid.Row="1" Classes="SectionCard">
+            <StackPanel>
+                <WrapPanel>
+                    <CheckBox Margin="0,0,16,8"
+                              VerticalAlignment="Center"
+                              Content="Live event monitor (session only, not exported)"
+                              IsChecked="{Binding Lab.IsLiveMonitorEnabled, Mode=TwoWay}" />
+                    <Button Margin="0,0,12,8"
+                               Content="{Binding Lab.RecordingToggleText}"
+                               Command="{Binding Lab.ToggleRecordingCommand}"
+                               shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Record24}"
+                               ToolTip.Tip="Start or stop explicit opt-in recording of bounded, redacted diagnostic history in memory for this session." Classes="Primary"/>
+                    <Button Margin="0,0,12,8"
+                               Content="Clear live view"
+                               Command="{Binding Lab.ClearLiveCommand}"
+                               shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Delete24}" Classes="Destructive"/>
+                    <Button Margin="0,0,12,8"
+                               Content="Clear recorded history"
+                               Command="{Binding Lab.ClearHistoryCommand}"
+                               shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Delete24}" Classes="Destructive"/>
+                    <Button Margin="0,0,12,8"
+                               Content="Export redacted bundle"
+                               Command="{Binding Lab.ExportBundleCommand}"
+                               shadui:ButtonAssist.Icon="{controls:SymbolIconExtension ArrowDownload24}" Classes="Secondary"/>
+                    <Button Margin="0,0,12,8"
+                               Content="Open bundle folder"
+                               Command="{Binding Lab.OpenBundleFolderCommand}" Classes="Secondary"/>
+                </WrapPanel>
+                <Grid Margin="0,8,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Classes="FieldLabel" Text="Bundle path" VerticalAlignment="Center" Margin="0" />
+                    <TextBox Grid.Column="1"
+                             Margin="12,0,0,0"
+                             Text="{Binding Lab.BundlePath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Diagnostics bundle path" />
+                </Grid>
+                <TextBlock Classes="CaptionText"
+                              Margin="0,8,0,0"
+                              Text="{Binding Lab.RecordingStatusText}" />
+                <TextBlock Margin="0,4,0,0"
+                              FontSize="12"
+                              TextWrapping="Wrap"
+                              Text="{Binding Lab.ExportStatus}" />
+            </StackPanel>
+        </Border>
+
+        <ScrollViewer Grid.Row="2"
+                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                      ScrollViewer.VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="0,0,0,8">
+
+                <!-- 30.1 Live input event monitor + Raw Input viewer -->
+                <Border Classes="SectionCard">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <controls:SymbolIcon Symbol="Cursor24" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center" />
+                            <TextBlock Classes="SectionTitleText" Text="Live input event monitor and Raw Input viewer" />
+                        </StackPanel>
+                        <TextBlock Margin="0,12,0,0" Classes="MetricValue" Text="{Binding Lab.RawInputSummary}" />
+                        <TextBlock Classes="CaptionText" Margin="0,2,0,0" Text="{Binding Lab.RawInputDetail}" />
+                        <TextBlock Margin="0,8,0,4"
+                                      Classes="InlineEmptyState"
+                                      Text="Live monitor is off. Enable it above to stream redacted input, macro and profile events (last 100 kept in this session only)."
+                                      IsVisible="{Binding Lab.HasLiveEvents, Converter={StaticResource InverseBool}}" />
+                        <ItemsControl ItemsSource="{Binding Lab.LiveEvents}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Margin="0,2,0,0"
+                                                  FontFamily="{StaticResource MonoFontFamily}"
+                                                  FontSize="11.5"
+                                                  TextWrapping="Wrap"
+                                                  Text="{Binding Text}" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
+                <!-- 30.2 Device enumeration and controller output viewers -->
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="16" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.Column="0" VerticalAlignment="Top" Classes="SectionCard">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <controls:SymbolIcon Symbol="UsbStick24" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                <TextBlock Classes="SectionTitleText" Text="Device enumeration" />
+                            </StackPanel>
+                            <TextBlock Margin="0,8,0,0"
+                                          Classes="EmptyState"
+                                          Text="No physical or virtual devices are reported by the active input monitor yet."
+                                          IsVisible="{Binding Lab.HasDevices, Converter={StaticResource InverseBool}}" />
+                            <ItemsControl Margin="0,12,0,0" ItemsSource="{Binding Lab.Devices}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                BorderThickness="0,1,0,0"
+                                                Padding="0,10">
+                                            <StackPanel>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock FontWeight="SemiBold" Text="{Binding Name}" TextWrapping="Wrap" />
+                                                    <TextBlock Grid.Column="1"  FontSize="11.5" Text="{Binding Kind}"  Classes="SecondaryText"/>
+                                                </Grid>
+                                                <TextBlock Margin="0,2,0,0"  FontSize="11.5" Text="{Binding Detail}" TextWrapping="Wrap"  Classes="SecondaryText"/>
+                                                <TextBlock Margin="0,2,0,0" FontFamily="{StaticResource MonoFontFamily}" FontSize="11" Text="{Binding DeviceKey}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="2" VerticalAlignment="Top" Classes="SectionCard">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <controls:SymbolIcon Symbol="Games24" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                <TextBlock Classes="SectionTitleText" Text="Controller output viewer" />
+                            </StackPanel>
+                            <TextBlock Margin="0,8,0,0"
+                                          Classes="EmptyState"
+                                          Text="No emulation slots configured."
+                                          IsVisible="{Binding Lab.HasControllerOutputs, Converter={StaticResource InverseBool}}" />
+                            <ItemsControl Margin="0,12,0,0" ItemsSource="{Binding Lab.ControllerOutputs}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                BorderThickness="0,1,0,0"
+                                                Padding="0,10">
+                                            <StackPanel>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock FontWeight="SemiBold" Text="{Binding SlotNumber, StringFormat=Slot {0}}" />
+                                                    <TextBlock Grid.Column="1"  FontSize="11.5"
+                                                                  Text="{Binding ConnectedText}"  Classes="SecondaryText"/>
+                                                </Grid>
+                                                <TextBlock Margin="0,2,0,0"  FontSize="11.5" Text="{Binding GamepadName}" TextWrapping="Wrap"  Classes="SecondaryText"/>
+                                                <TextBlock Margin="0,4,0,0" FontSize="12" Text="{Binding ButtonsText, StringFormat=Buttons: {0}}" TextWrapping="Wrap" />
+                                                <TextBlock Margin="0,2,0,0" FontSize="12" Text="{Binding DpadText, StringFormat=D-pad: {0}}" />
+                                                <TextBlock Margin="0,2,0,0" FontSize="12" Text="{Binding TriggerText}" />
+                                                <TextBlock Margin="0,2,0,0" FontFamily="{StaticResource MonoFontFamily}" FontSize="11.5" Text="{Binding AxisText}" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- 30.3 Pipeline visualization + 30.9 health monitors -->
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="16" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.Column="0" VerticalAlignment="Top" Classes="SectionCard">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <controls:SymbolIcon Symbol="ArrowRouting24" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                <TextBlock Classes="SectionTitleText" Text="Input pipeline visualization" />
+                            </StackPanel>
+                            <ItemsControl Margin="0,12,0,0" ItemsSource="{Binding Lab.PipelineStages}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                BorderThickness="0,1,0,0"
+                                                Padding="0,10">
+                                            <StackPanel>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock FontWeight="SemiBold" Text="{Binding Name}" TextWrapping="Wrap" />
+                                                    <TextBlock Grid.Column="1" FontWeight="SemiBold" Text="{Binding Status}" />
+                                                </Grid>
+                                                <TextBlock Margin="0,2,0,0"  FontSize="11.5" Text="{Binding Detail}" TextWrapping="Wrap"  Classes="SecondaryText"/>
+                                                <TextBlock Margin="0,2,0,0"  FontSize="11" Text="{Binding Count, StringFormat=count {0}}"  Classes="SecondaryText"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="2" VerticalAlignment="Top" Classes="SectionCard">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <controls:SymbolIcon Symbol="Shield24" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                <TextBlock Classes="SectionTitleText" Text="Driver and masking health monitors" />
+                            </StackPanel>
+                            <TextBlock Margin="0,8,0,0"
+                                          Classes="EmptyState"
+                                          Text="No health readings yet."
+                                          IsVisible="{Binding Lab.HasHealthMonitors, Converter={StaticResource InverseBool}}" />
+                            <ItemsControl Margin="0,12,0,0" ItemsSource="{Binding Lab.HealthMonitors}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                BorderThickness="0,1,0,0"
+                                                Padding="0,10">
+                                            <StackPanel>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock FontWeight="SemiBold" Text="{Binding Name}" TextWrapping="Wrap" />
+                                                    <TextBlock Grid.Column="1" FontWeight="SemiBold" Text="{Binding Status}" />
+                                                </Grid>
+                                                <TextBlock Margin="0,2,0,0" FontSize="12" Text="{Binding Summary}" TextWrapping="Wrap" />
+                                                <TextBlock Margin="0,2,0,0"  FontSize="11.5" Text="{Binding Detail}" TextWrapping="Wrap"  Classes="SecondaryText"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- 30.4 Queue utilization and latency graphs -->
+                <Border Classes="SectionCard">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <controls:SymbolIcon Symbol="DataHistogram24" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center" />
+                            <TextBlock Classes="SectionTitleText" Text="Queue utilization and latency graphs" />
+                        </StackPanel>
+                        <TextBlock Classes="CaptionText" Margin="0,8,0,0"
+                                      Text="Samples are collected only while explicit recording is on (bounded in memory for this session). Turn recording on to populate the graphs." />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="16" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Classes="FieldLabel" Text="Queue utilization (0-100%)" />
+                                <Border Height="60" Margin="0,4,0,0" CornerRadius="4" BorderThickness="1"
+                                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                        Background="{DynamicResource ControlFillColorDefaultBrush}">
+                                    <Canvas Width="260" Height="56" ClipToBounds="True">
+                                        <Polyline Points="{Binding Lab.QueueGraphPoints}"
+                                                  Stroke="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                                  StrokeThickness="1.5" />
+                                    </Canvas>
+                                </Border>
+                                <TextBlock Margin="0,4,0,0"  FontSize="11.5" TextWrapping="Wrap"
+                                              Text="{Binding Lab.QueueGraphSummary}"  Classes="SecondaryText"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Classes="FieldLabel" Text="Pipeline latency (ms)" />
+                                <Border Height="60" Margin="0,4,0,0" CornerRadius="4" BorderThickness="1"
+                                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                        Background="{DynamicResource ControlFillColorDefaultBrush}">
+                                    <Canvas Width="260" Height="56" ClipToBounds="True">
+                                        <Polyline Points="{Binding Lab.LatencyGraphPoints}"
+                                                  Stroke="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                                  StrokeThickness="1.5" />
+                                    </Canvas>
+                                </Border>
+                                <TextBlock Margin="0,4,0,0"  FontSize="11.5" TextWrapping="Wrap"
+                                              Text="{Binding Lab.LatencyGraphSummary}"  Classes="SecondaryText"/>
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock Margin="0,8,0,0" FontSize="12" TextWrapping="Wrap" Text="{Binding Lab.PipelineSummaryText}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 30.5 Macro execution viewer + profile switching history -->
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="16" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.Column="0" VerticalAlignment="Top" Classes="SectionCard">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <controls:SymbolIcon Symbol="Flash24" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                <TextBlock Classes="SectionTitleText" Text="Macro execution history" />
+                            </StackPanel>
+                            <TextBlock Margin="0,8,0,0"
+                                          Classes="EmptyState"
+                                          Text="No macro transitions recorded. Start recording, then run a macro to retain its scheduler transitions here."
+                                          IsVisible="{Binding Lab.HasMacroHistory, Converter={StaticResource InverseBool}}" />
+                            <ItemsControl Margin="0,12,0,0" ItemsSource="{Binding Lab.MacroHistory}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Margin="0,2,0,0" FontSize="12" TextWrapping="Wrap">
+                                            <Run Text="{Binding TimestampText, Mode=OneWay}" FontFamily="{StaticResource MonoFontFamily}" />
+                                            <Run Text="  " />
+                                            <Run Text="{Binding Summary, Mode=OneWay}" />
+                                        </TextBlock>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="2" VerticalAlignment="Top" Classes="SectionCard">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <controls:SymbolIcon Symbol="ArrowSwap24" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                <TextBlock Classes="SectionTitleText" Text="Profile switching history" />
+                            </StackPanel>
+                            <TextBlock Margin="0,8,0,0"
+                                          Classes="EmptyState"
+                                          Text="No profile switches recorded. Start recording, then apply or automatically switch a game profile to retain it here."
+                                          IsVisible="{Binding Lab.HasProfileHistory, Converter={StaticResource InverseBool}}" />
+                            <ItemsControl Margin="0,12,0,0" ItemsSource="{Binding Lab.ProfileHistory}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Margin="0,2,0,0" FontSize="12" TextWrapping="Wrap" Text="{Binding Summary}" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- 30.8 Error history and performance metrics -->
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="16" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.Column="0" VerticalAlignment="Top" Classes="SectionCard">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <controls:SymbolIcon Symbol="History24" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                <TextBlock Classes="SectionTitleText" Text="Error and warning history" />
+                            </StackPanel>
+                            <TextBlock Classes="CaptionText" Margin="0,8,0,0"
+                                          Text="Last 200 warning/error entries from the bounded in-memory activity log (redacted)." />
+                            <TextBlock Margin="0,8,0,0"
+                                          Classes="EmptyState"
+                                          Text="No warnings or errors in the activity log."
+                                          IsVisible="{Binding Lab.HasErrors, Converter={StaticResource InverseBool}}" />
+                            <ItemsControl Margin="0,12,0,0" ItemsSource="{Binding Lab.Errors}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="0,0,0,8">
+                                            <TextBlock FontFamily="{StaticResource MonoFontFamily}" FontSize="11"  Classes="SecondaryText">
+                                                <Run Text="{Binding TimestampText, Mode=OneWay}" />
+                                                <Run Text=" " />
+                                                <Run Text="{Binding Source, Mode=OneWay}" />
+                                            </TextBlock>
+                                            <TextBlock FontSize="12" Text="{Binding Message}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="2" VerticalAlignment="Top" Classes="SectionCard">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <controls:SymbolIcon Symbol="TopSpeed24" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                <TextBlock Classes="SectionTitleText" Text="Performance metrics" />
+                            </StackPanel>
+                            <Grid Margin="0,12,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="150" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Grid.Row="0" Classes="MetricLabel" Text="Working set" />
+                                <TextBlock Grid.Row="0" Grid.Column="1" Classes="MetricValue" Text="{Binding Lab.PerformanceWorkingSet}" />
+                                <TextBlock Grid.Row="1" Classes="MetricLabel" Text="Managed memory" />
+                                <TextBlock Grid.Row="1" Grid.Column="1" Classes="MetricValue" Text="{Binding Lab.PerformanceManaged}" />
+                                <TextBlock Grid.Row="2" Classes="MetricLabel" Text="CPU time" />
+                                <TextBlock Grid.Row="2" Grid.Column="1" Classes="MetricValue" Text="{Binding Lab.PerformanceCpu}" />
+                                <TextBlock Grid.Row="3" Classes="MetricLabel" Text="Process uptime" />
+                                <TextBlock Grid.Row="3" Grid.Column="1" Classes="MetricValue" Text="{Binding Lab.PerformanceUptime}" />
+                                <TextBlock Grid.Row="4" Classes="MetricLabel" Text="Threads" />
+                                <TextBlock Grid.Row="4" Grid.Column="1" Classes="MetricValue" Text="{Binding Lab.PerformanceThreads}" />
+                                <TextBlock Grid.Row="5" Classes="MetricLabel" Text="Pipeline events" />
+                                <TextBlock Grid.Row="5" Grid.Column="1" Classes="MetricValue" TextWrapping="Wrap" Text="{Binding Lab.PerformanceEvents}" />
+                                <TextBlock Grid.Row="6" Classes="MetricLabel" Text="Latency" />
+                                <TextBlock Grid.Row="6" Grid.Column="1" Classes="MetricValue" TextWrapping="Wrap" Text="{Binding Lab.PerformanceLatency}" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- 30.7 and 30.10 Compatibility report and developer environment readouts -->
+                <Border Classes="SectionCard">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <controls:SymbolIcon Symbol="Info24" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center" />
+                            <TextBlock Classes="SectionTitleText" Text="Compatibility report" />
+                        </StackPanel>
+                        <TextBlock Margin="0,12,0,0" FontWeight="SemiBold" Text="{Binding Lab.CompatibilityOverall}" />
+                        <TextBlock Classes="CaptionText" Margin="0,4,0,0" Text="{Binding Lab.CompatibilitySummary}" />
+                        <ItemsControl Margin="0,12,0,0" ItemsSource="{Binding Lab.CompatibilityFindings}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="0,1,0,0"
+                                            Padding="0,10">
+                                        <StackPanel>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock FontWeight="SemiBold" Text="{Binding Area}" />
+                                                <TextBlock Grid.Column="1" FontWeight="SemiBold" Text="{Binding Status}" />
+                                            </Grid>
+                                            <TextBlock Margin="0,2,0,0" FontSize="12" Text="{Binding Summary}" TextWrapping="Wrap" />
+                                            <TextBlock Margin="0,2,0,0"  FontSize="11.5" Text="{Binding Detail}" TextWrapping="Wrap"  Classes="SecondaryText"/>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Margin="0,12,0,0" FontFamily="{StaticResource MonoFontFamily}" FontSize="11" 
+                                      TextWrapping="Wrap" Text="{Binding Lab.DeveloperEnvironmentText}"  Classes="SecondaryText"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

@@ -1,0 +1,17 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Bread.Aim.Core</RootNamespace>
+    <AssemblyName>Bread.Aim.Core</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>preview</LangVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Bread.Integrations.Client\Bread.Integrations.Client.csproj" />
+    <ProjectReference Include="..\Bread.Integrations.Protocol\Bread.Integrations.Protocol.csproj" />
+  </ItemGroup>
+
+</Project>

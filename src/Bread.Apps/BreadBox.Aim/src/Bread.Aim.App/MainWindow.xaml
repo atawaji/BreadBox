@@ -1,0 +1,308 @@
+<visuality:BaseDialog x:Class="Bread.Aim.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:aim="clr-namespace:Bread.Aim"
+        xmlns:visuality="clr-namespace:Bread.Aim.UI.Visuality"
+        mc:Ignorable="d"
+        Title="{x:Static aim:ApplicationConstants.ApplicationName}"
+        Height="680"
+        MinHeight="520"
+        Width="1040"
+        MinWidth="880"
+        WindowStyle="None"
+        Topmost="{Binding Config.ToggleState.UITopMost}"
+        ResizeMode="CanResize"
+        WindowStartupLocation="CenterScreen"
+        AllowsTransparency="False"
+        Background="{StaticResource FluentSurface1}"
+        Icon="BreadAim.ico"
+        Loaded="Window_Loaded"
+        Closing="Window_Closing"
+        Closed="Window_Closed">
+    <WindowChrome.WindowChrome>
+        <WindowChrome ResizeBorderThickness="6"
+                      CaptionHeight="0"
+                      GlassFrameThickness="-1"
+                      UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
+    <Grid>
+        <Grid.Resources>
+            <BooleanToVisibilityConverter x:Key="boolToVis" />
+        </Grid.Resources>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Border x:Name="MainBorder"
+                Background="{StaticResource FluentSurface1}"
+                BorderBrush="{StaticResource FluentStroke}"
+                BorderThickness="0">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="48" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- ================= TITLE BAR ================= -->
+                <Grid x:Name="Topbar"
+                      Grid.Row="0"
+                      MouseLeftButtonDown="Window_MouseLeftButtonDown"
+                      Background="{StaticResource FluentSurface1}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Left cluster: logo + app name + config menu -->
+                    <StackPanel Grid.Column="0"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Center"
+                                Margin="14,0,0,0">
+                        <Image x:Name="AppLogo"
+                               Source="/BreadAim.png"
+                               Width="24"
+                               Height="24"
+                               Stretch="Uniform"
+                               RenderOptions.BitmapScalingMode="HighQuality" />
+                        <TextBlock Text="{x:Static aim:ApplicationConstants.ApplicationName}"
+                                   VerticalAlignment="Center"
+                                   Margin="10,0,8,0"
+                                   FontFamily="Segoe UI Variable Display"
+                                   FontWeight="SemiBold"
+                                   FontSize="13"
+                                   Foreground="{StaticResource FluentTextPrimary}" />
+                        <Label x:Name="Build"
+                               Content="{x:Static aim:ApplicationConstants.BuildVariant}"
+                               Padding="0"
+                               Margin="5,0,0,0"
+                               VerticalAlignment="Center"
+                               FontFamily="Segoe UI Variable Small"
+                               FontWeight="SemiBold"
+                               FontSize="12"
+                               Foreground="{StaticResource FluentTextSecondary}" />
+                        <Menu Cursor="Hand"
+                              Background="Transparent"
+                              VerticalAlignment="Center"
+                              Margin="4,0,0,0">
+                            <MenuItem Header="&#xE712;"
+                                      FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
+                                      FontSize="14"
+                                      Foreground="{StaticResource FluentTextSecondary}"
+                                      Padding="6,4,6,4"
+                                      Background="Transparent"
+                                      ToolTip="Config">
+                                <MenuItem Header="Quick save config" Click="MenuItem_OnClick" />
+                                <MenuItem Header="Save config as..." Click="MenuItemSaveAs_OnClick" />
+                                <Separator />
+                                <MenuItem x:Name="MenuItemOpenCfg" Header="Open quick config" />
+                                <MenuItem Header="Open other config..." Click="OpenConfig_Click" />
+                            </MenuItem>
+                        </Menu>
+                    </StackPanel>
+
+                    <!-- Center cluster: capture source + Global Active + auto-pause chip -->
+                    <Border Grid.Column="1"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            CornerRadius="10"
+                            Padding="8,5,8,5"
+                            MinWidth="420"
+                            MinHeight="38"
+                            BorderThickness="1"
+                            BorderBrush="{StaticResource FluentStroke}"
+                            Background="{StaticResource FluentSurface2}">
+                        <StackPanel Orientation="Horizontal"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    x:Name="TopCenterGrid" />
+                    </Border>
+
+                    <!-- Right cluster: Bread status pill + window controls -->
+                    <StackPanel Grid.Column="2"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Center"
+                                Margin="0,0,6,0">
+                        <Border x:Name="BreadStatusPill"
+                                CornerRadius="10"
+                                Padding="10,4,12,4"
+                                Margin="0,0,8,0"
+                                BorderThickness="1"
+                                BorderBrush="{StaticResource FluentStroke}"
+                                Background="{StaticResource FluentSurface2}"
+                                VerticalAlignment="Center"
+                                ToolTip="Bread integration status">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Ellipse x:Name="BreadStatusDot"
+                                         Width="8"
+                                         Height="8"
+                                         Margin="0,0,7,0"
+                                         VerticalAlignment="Center"
+                                         Fill="#FFD23F31" />
+                                <TextBlock x:Name="BreadStatusText"
+                                           Text="Bread: —"
+                                           VerticalAlignment="Center"
+                                           FontFamily="Segoe UI Variable Small"
+                                           FontWeight="SemiBold"
+                                           FontSize="11"
+                                           Foreground="{StaticResource FluentTextSecondary}" />
+                            </StackPanel>
+                        </Border>
+                        <Button x:Name="RestartAsAdminButton"
+                                Content="&#xE7EF;"
+                                FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
+                                FontSize="14"
+                                Width="36" Height="36"
+                                Padding="0"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                ToolTip="Restart as administrator"
+                                Foreground="{StaticResource FluentTextSecondary}"
+                                WindowChrome.IsHitTestVisibleInChrome="True"
+                                Click="RestartAsAdminButton_Click"
+                                Margin="0,0,2,0" />
+                        <Button x:Name="MinimizeButton"
+                                Style="{StaticResource FluentIconButton}"
+                                Content="&#xE921;"
+                                ToolTip="Minimize"
+                                WindowChrome.IsHitTestVisibleInChrome="True"
+                                Click="Minimize_Click" />
+                        <Button x:Name="CloseButton"
+                                Style="{StaticResource FluentIconButton}"
+                                Content="&#xE8BB;"
+                                ToolTip="Close"
+                                WindowChrome.IsHitTestVisibleInChrome="True"
+                                Click="Exit_Click" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- ================= SIDEBAR + CONTENT ================= -->
+                <Grid Grid.Row="1">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="188" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border x:Name="Sidebar"
+                            Grid.Column="0"
+                            Background="{StaticResource FluentSurface2}"
+                            BorderBrush="{StaticResource FluentStroke}"
+                            BorderThickness="0,1,1,0">
+                        <DockPanel LastChildFill="False">
+                            <StackPanel DockPanel.Dock="Top" Margin="6,10,6,0">
+                                <Button Style="{StaticResource NavItemButton}" Tag="Home" Click="Nav_Click">
+                                    <StackPanel Orientation="Horizontal" Margin="12,0,0,0">
+                                        <TextBlock Text="&#xE80F;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="15" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                        <TextBlock Text="Home" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource NavItemButton}" Tag="Aim" Click="Nav_Click">
+                                    <StackPanel Orientation="Horizontal" Margin="12,0,0,0">
+                                        <TextBlock Text="&#xE7C8;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="15" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                        <TextBlock Text="Aim" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource NavItemButton}" Tag="Models" Click="Nav_Click">
+                                    <StackPanel Orientation="Horizontal" Margin="12,0,0,0">
+                                        <TextBlock Text="&#xE7B8;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="15" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                        <TextBlock Text="Models" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource NavItemButton}" Tag="Settings" Click="Nav_Click">
+                                    <StackPanel Orientation="Horizontal" Margin="12,0,0,0">
+                                        <TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="15" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                        <TextBlock Text="Settings" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource NavItemButton}" Tag="Logs" Click="Nav_Click">
+                                    <StackPanel Orientation="Horizontal" Margin="12,0,0,0">
+                                        <TextBlock Text="&#xE8A1;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="15" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                        <TextBlock Text="Logs" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource NavItemButton}" Tag="About" Click="Nav_Click">
+                                    <StackPanel Orientation="Horizontal" Margin="12,0,0,0">
+                                        <TextBlock Text="&#xE946;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" FontSize="15" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                        <TextBlock Text="About" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                            <Border DockPanel.Dock="Bottom" Margin="12,0,12,12" Padding="10" CornerRadius="8"
+                                    Background="{StaticResource FluentSurface3}" BorderBrush="{StaticResource FluentStroke}" BorderThickness="1">
+                                <StackPanel>
+                                    <TextBlock Text="Output" FontSize="10" Foreground="{StaticResource FluentTextTertiary}" FontFamily="Segoe UI Variable Small" FontWeight="SemiBold" />
+                                    <TextBlock Text="Bread virtual pad" FontSize="12" Margin="0,2,0,0" Foreground="{StaticResource FluentTextSecondary}" />
+                                    <TextBlock x:Name="SidebarRateText" Text="120 Hz" FontSize="11" Margin="0,2,0,0" Foreground="{StaticResource FluentTextTertiary}" />
+                                </StackPanel>
+                            </Border>
+                        </DockPanel>
+                    </Border>
+
+                    <Grid Grid.Column="1" Background="{StaticResource FluentSurface1}">
+                        <ContentControl x:Name="PageHost" Focusable="False" />
+
+                        <!-- In-window profile/trigger editor overlay -->
+                        <Grid x:Name="EditorOverlay" Visibility="Collapsed" Background="{StaticResource FluentSurface1}">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <Border Grid.Row="0" Padding="16,12,16,12" Background="{StaticResource FluentSurface2}"
+                                    BorderBrush="{StaticResource FluentStroke}" BorderThickness="0,0,0,1">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0" Style="{StaticResource FluentSubtleButton}"
+                                            Content="&#xE72B;" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"
+                                            ToolTip="Back" Click="EditorBack_Click" Margin="0,0,10,0" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock x:Name="EditorTitle" FontFamily="Segoe UI Variable Display" FontWeight="SemiBold"
+                                                   FontSize="18" Foreground="{StaticResource FluentTextPrimary}" />
+                                        <TextBlock x:Name="EditorName" Margin="8,0,0,0" FontFamily="Segoe UI Variable Display"
+                                                   FontWeight="SemiBold" FontSize="18" Foreground="{StaticResource FluentAccent}"
+                                                   TextTrimming="CharacterEllipsis" MaxWidth="380" />
+                                        <TextBlock x:Name="EditorDirty" Text=" *" FontFamily="Segoe UI Variable Display"
+                                                   FontWeight="SemiBold" FontSize="18" Foreground="{StaticResource FluentAccent}"
+                                                   Visibility="Collapsed" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal">
+                                        <Button x:Name="EditorCancelButton" Style="{StaticResource FluentStandardButton}"
+                                                Content="Cancel" Click="EditorCancel_Click" Margin="0,0,8,0" />
+                                        <Button x:Name="EditorSaveButton" Style="{StaticResource FluentAccentButton}"
+                                                Content="Save" Click="EditorSave_Click" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                            <ContentControl x:Name="EditorHost" Grid.Row="1" Focusable="False" />
+                        </Grid>
+                    </Grid>
+                </Grid>
+            </Grid>
+        </Border>
+
+        <!-- ================= STATUS STRIP ================= -->
+        <Border Grid.Row="1" Height="26" Background="{StaticResource FluentSurface2}"
+                BorderBrush="{StaticResource FluentStroke}" BorderThickness="0,1,0,0">
+            <Grid Margin="12,0,12,0">
+                <TextBlock x:Name="ModelStatusLabel"
+                           Text="{Binding ModelStatusText}"
+                           VerticalAlignment="Center"
+                           FontFamily="Consolas, Cascadia Mono"
+                           FontSize="11"
+                           Foreground="{StaticResource FluentTextSecondary}" />
+                <TextBlock x:Name="BottomBreadStatus"
+                           HorizontalAlignment="Right"
+                           VerticalAlignment="Center"
+                           FontFamily="Consolas, Cascadia Mono"
+                           FontSize="11"
+                           Foreground="{StaticResource FluentTextSecondary}" />
+            </Grid>
+        </Border>
+    </Grid>
+</visuality:BaseDialog>

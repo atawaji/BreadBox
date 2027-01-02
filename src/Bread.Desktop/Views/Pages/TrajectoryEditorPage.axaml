@@ -1,0 +1,458 @@
+<UserControl x:Class="Bread.Desktop.Views.Pages.TrajectoryEditorPage"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Bread.Desktop.Controls"
+             xmlns:shadui="clr-namespace:ShadUI;assembly=ShadUI"
+             Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+
+    <Grid Margin="{StaticResource PageContentPadding}"
+          MaxWidth="{StaticResource PageContentMaxWidth}"
+          HorizontalAlignment="Stretch">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <StackPanel Classes="PageHeader">
+            <TextBlock Classes="PageTitleText" Text="Trajectories" />
+            <TextBlock Classes="PageSubtitleText"
+                          Text="Author analogue stick trajectories: waypoints, bezier handles, timing, direction, loop mode and key triggers. Saved trajectories play through the Core trajectory engine and the same motion arbiter as the Analog Lab." />
+            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                <TextBlock FontSize="12"
+                              Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
+                              Text="{Binding StatusMessage}" />
+                <TextBlock Margin="8,0,0,0"
+                              FontSize="12"
+                              FontWeight="SemiBold"
+                              Foreground="{DynamicResource SystemFillColorCautionBrush}"
+                              Text="Unsaved changes"
+                              IsVisible="{Binding HasUnsavedChanges}" />
+            </StackPanel>
+            <StackPanel Classes="ActionRow">
+                <Button Content="Test"
+                           Command="{Binding TestCommand}"
+                           shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Play24}"
+                           Margin="0,0,12,0"
+                           ToolTip.Tip="Play the valid draft on the host trajectory engine (emulation must be running)." Classes="Secondary"/>
+                <Button Content="Cancel playback"
+                           Command="{Binding CancelCommand}"
+                           shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Stop24}"
+                           Margin="0,0,12,0" Classes="Secondary"/>
+                <Button Content="Save"
+                           Command="{Binding SaveCommand}"
+                           shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Save24}"
+                           Margin="0,0,12,0" Classes="Primary"/>
+                <Button Content="Delete"
+                           Command="{Binding DeleteCommand}"
+                           shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Delete24}" Classes="Destructive"/>
+            </StackPanel>
+        </StackPanel>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="304" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Left column: saved library and templates -->
+            <ScrollViewer Grid.Column="0"
+                          Margin="0,0,16,0"
+                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                          ScrollViewer.VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="0,0,8,8">
+                    <Border Classes="SectionCard">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <controls:SymbolIcon Symbol="ArrowRouting24"
+                                               FontSize="18"
+                                               Margin="0,0,8,0"
+                                               VerticalAlignment="Center"
+                                               Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                                <TextBlock Classes="SectionTitleText" Text="Saved library" />
+                            </StackPanel>
+                            <TextBlock Classes="CaptionText"
+                                          Margin="0,8,0,0"
+                                          Text="{Binding LibraryStatusText}" />
+                            <StackPanel Orientation="Horizontal" Margin="0,12,0,12">
+                                <Button Content="New"
+                                           Command="{Binding NewCommand}"
+                                           Margin="0,0,12,0" Classes="Secondary"/>
+                                <Button Content="Duplicate"
+                                           Command="{Binding DuplicateCommand}" Classes="Secondary"/>
+                            </StackPanel>
+                            <ListBox ItemsSource="{Binding SavedTrajectories}"
+                                     SelectedItem="{Binding SelectedSaved, Mode=TwoWay}"
+                                     controls:ItemsControlAssist.DisplayMemberPath="Name"
+                                     MinHeight="160"
+                                     MaxHeight="300"
+                                     ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                     ToolTip.Tip="A saved trajectory you select loads into the editor. Unsaved edits trigger a discard prompt." />
+                            <TextBlock Margin="0,8,0,0"
+                                          Classes="CaptionText"
+                                          Text="{Binding SelectedSaved.Summary}"
+                                          IsVisible="{Binding SelectedSaved}" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Classes="SectionCard">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <controls:SymbolIcon Symbol="Flash24"
+                                               FontSize="18"
+                                               Margin="0,0,8,0"
+                                               VerticalAlignment="Center"
+                                               Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                                <TextBlock Classes="SectionTitleText" Text="Templates" />
+                            </StackPanel>
+                            <TextBlock Classes="CaptionText"
+                                          Margin="0,8,0,0"
+                                          Text="Templates load as unsaved drafts. Tune the path, timing and triggers, then save under a new name." />
+                            <ItemsControl ItemsSource="{Binding Templates}" Margin="0,12,0,0">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                BorderThickness="0,1,0,0"
+                                                Padding="0,12">
+                                            <StackPanel>
+                                                <TextBlock FontWeight="SemiBold" Text="{Binding Name}" />
+                                                <TextBlock Margin="0,2,0,8"
+                                                              Classes="CaptionText"
+                                                              Text="{Binding Description}" />
+                                                <Button Content="Load template"
+                                                           HorizontalAlignment="Left"
+                                                           Command="{Binding DataContext.ApplyTemplateCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                           CommandParameter="{Binding}" Classes="Secondary"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- Right column: draft editor and preview -->
+            <ScrollViewer Grid.Column="1"
+                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                          ScrollViewer.VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="0,0,8,8">
+                    <Border Classes="SectionCard">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <controls:SymbolIcon Symbol="Edit24"
+                                               FontSize="18"
+                                               Margin="0,0,8,0"
+                                               VerticalAlignment="Center"
+                                               Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                                <TextBlock Classes="SectionTitleText" Text="Trajectory definition" />
+                                <Border Classes="Badge" Margin="10,0,0,0">
+                                    <TextBlock FontSize="11"
+                                                  Text="{Binding IsDraftValid, Converter={StaticResource FriendlyEnumDisplay}, StringFormat=Valid: {0}}" />
+                                </Border>
+                            </StackPanel>
+
+                            <WrapPanel Margin="0,10,0,0">
+                                <StackPanel Classes="TrajectoryField" Width="300">
+                                    <TextBlock Classes="FieldLabel" Text="Name" />
+                                    <TextBox Text="{Binding DraftName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             ToolTip.Tip="Saved name shown in the library list." />
+                                </StackPanel>
+                                <StackPanel Classes="TrajectoryField" Width="250">
+                                    <TextBlock Classes="FieldLabel" Text="Id (stable identifier)" />
+                                    <TextBox Text="{Binding DraftId, Mode=OneWay}"
+                                             FontFamily="{StaticResource MonoFontFamily}"
+                                             IsReadOnly="True" />
+                                </StackPanel>
+                                <StackPanel Classes="TrajectoryField">
+                                    <TextBlock Classes="FieldLabel" Text="Target stick" />
+                                    <ComboBox Width="120"
+                                              ItemsSource="{Binding StickOptions}"
+                                              SelectedItem="{Binding SelectedStick, Mode=TwoWay}"
+                                              Margin="0,2,0,0" />
+                                </StackPanel>
+                                <StackPanel Classes="TrajectoryField">
+                                    <TextBlock Classes="FieldLabel" Text="Direction" />
+                                    <ComboBox Width="130"
+                                              ItemsSource="{Binding DirectionOptions}"
+                                              SelectedItem="{Binding SelectedDirection, Mode=TwoWay}"
+                                              Margin="0,2,0,0" />
+                                </StackPanel>
+                                <StackPanel Classes="TrajectoryField" VerticalAlignment="Center">
+                                    <TextBlock Classes="FieldLabel" Text="Loop" />
+                                    <CheckBox Margin="0,6,0,0" IsChecked="{Binding Loop, Mode=TwoWay}" />
+                                </StackPanel>
+                            </WrapPanel>
+
+                            <WrapPanel>
+                                <StackPanel Classes="TrajectoryField" Width="230">
+                                    <TextBlock Classes="FieldLabel" Text="Activation key" />
+                                    <ComboBox ItemsSource="{Binding ActivationKeyOptions}"
+                                              controls:ItemsControlAssist.DisplayMemberPath="Label"
+                                              SelectedValueBinding="{Binding Value}"
+                                              SelectedValue="{Binding SelectedActivationKey, Mode=TwoWay}"
+                                              Margin="0,2,0,0" />
+                                </StackPanel>
+                                <StackPanel Classes="TrajectoryField" Width="150">
+                                    <TextBlock Classes="FieldLabel" Text="Trigger mode" />
+                                    <ComboBox ItemsSource="{Binding TriggerModeOptions}"
+                                              SelectedItem="{Binding SelectedTriggerMode, Mode=TwoWay}"
+                                              Margin="0,2,0,0" />
+                                </StackPanel>
+                                <StackPanel Classes="TrajectoryField" Width="190">
+                                    <TextBlock Classes="FieldLabel" Text="Interrupt key" />
+                                    <ComboBox ItemsSource="{Binding OptionalKeyOptions}"
+                                              controls:ItemsControlAssist.DisplayMemberPath="Label"
+                                              SelectedValueBinding="{Binding Value}"
+                                              SelectedValue="{Binding SelectedInterruptKey, Mode=TwoWay}"
+                                              Margin="0,2,0,0" />
+                                </StackPanel>
+                                <StackPanel Classes="TrajectoryField" Width="190">
+                                    <TextBlock Classes="FieldLabel" Text="Cancel key" />
+                                    <ComboBox ItemsSource="{Binding OptionalKeyOptions}"
+                                              controls:ItemsControlAssist.DisplayMemberPath="Label"
+                                              SelectedValueBinding="{Binding Value}"
+                                              SelectedValue="{Binding SelectedCancelKey, Mode=TwoWay}"
+                                              Margin="0,2,0,0" />
+                                </StackPanel>
+                            </WrapPanel>
+
+                            <WrapPanel>
+                                <StackPanel Classes="TrajectoryField" Width="320">
+                                    <TextBlock Classes="FieldLabel" Text="Profile binding (optional)" />
+                                    <TextBox Text="{Binding ProfileBindingText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             ToolTip.Tip="Leave blank to bind to every authored mapping profile. Otherwise the key trigger only fires while this mapping profile is active." />
+                                </StackPanel>
+                                <StackPanel Classes="TrajectoryField">
+                                    <TextBlock Classes="FieldLabel" Text="Playback now" />
+                                    <TextBlock Margin="0,4,0,0"
+                                                  FontFamily="{StaticResource MonoFontFamily}"
+                                                  FontSize="12"
+                                                  Text="{Binding ActivePlaybackText}" />
+                                </StackPanel>
+                            </WrapPanel>
+
+                            <Border Classes="SectionDivider" />
+                            <StackPanel Margin="0,16,0,0">
+                                <WrapPanel>
+                                    <StackPanel Classes="TrajectoryField">
+                                        <TextBlock Classes="FieldLabel" Text="Scale X" />
+                                        <TextBox Classes="TrajectoryNumberBox"
+                                                 Text="{Binding ScaleX, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                    </StackPanel>
+                                    <StackPanel Classes="TrajectoryField">
+                                        <TextBlock Classes="FieldLabel" Text="Scale Y" />
+                                        <TextBox Classes="TrajectoryNumberBox"
+                                                 Text="{Binding ScaleY, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                    </StackPanel>
+                                    <Button Content="Apply scale"
+                                               Command="{Binding ApplyScaleCommand}"
+                                               Margin="0,4,12,0" Classes="Secondary"/>
+                                    <StackPanel Classes="TrajectoryField">
+                                        <TextBlock Classes="FieldLabel" Text="Rotate degrees" />
+                                        <TextBox Classes="TrajectoryNumberBox"
+                                                 Text="{Binding RotationDegrees, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                    </StackPanel>
+                                    <Button Content="Apply rotation"
+                                               Command="{Binding ApplyRotationCommand}"
+                                               Margin="0,4,12,0" Classes="Secondary"/>
+                                    <Button Content="Mirror X"
+                                               Command="{Binding MirrorXCommand}"
+                                               Margin="0,4,8,0" Classes="Secondary"/>
+                                    <Button Content="Mirror Y"
+                                               Command="{Binding MirrorYCommand}"
+                                               Margin="0,4,12,0" Classes="Secondary"/>
+                                    <StackPanel Classes="TrajectoryField">
+                                        <TextBlock Classes="FieldLabel" Text="Target duration (s)" />
+                                        <TextBox Classes="TrajectoryNumberBox"
+                                                 Text="{Binding TargetDurationSeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                    </StackPanel>
+                                    <Button Content="Set duration"
+                                               Command="{Binding SetDurationCommand}"
+                                               Margin="0,4,0,0" Classes="Secondary"/>
+                                </WrapPanel>
+                                <TextBlock Classes="CaptionText"
+                                              Margin="0,8,0,0"
+                                              Text="Transforms rewrite the waypoints in place. Scaling, rotation and mirroring clamp to the stick's unit circle; setting duration rescales every waypoint time evenly." />
+                            </StackPanel>
+
+                            <ItemsControl ItemsSource="{Binding ValidationErrors}" Margin="0,8,0,0">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                                                      FontSize="12"
+                                                      TextWrapping="Wrap"
+                                                      Text="{Binding StringFormat=• {0}}" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Classes="SectionCard">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Orientation="Horizontal">
+                                    <controls:SymbolIcon Symbol="ArrowRouting24"
+                                                   FontSize="18"
+                                                   Margin="0,0,8,0"
+                                                   VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                                    <TextBlock Classes="SectionTitleText" Text="Waypoints and preview" />
+                                </StackPanel>
+                                <Button Grid.Column="1"
+                                           Content="Add waypoint"
+                                           Command="{Binding AddWaypointCommand}" Classes="Secondary"/>
+                            </Grid>
+                            <TextBlock Classes="CaptionText"
+                                          Margin="0,8,0,0"
+                                          Text="Time is measured in seconds from playback start and must increase between waypoints. Segment controls the curve from a waypoint to the next. In/out handles are relative offsets from the waypoint and only apply to cubic segments." />
+
+                            <Grid Margin="0,16,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0"
+                                        Width="200"
+                                        Height="200"
+                                        HorizontalAlignment="Left"
+                                        CornerRadius="100"
+                                        Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}"
+                                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="2">
+                                    <Canvas Width="200" Height="200">
+                                        <Line
+                                              Stroke="{DynamicResource CardStrokeColorDefaultBrush}"
+                                              StrokeThickness="1"  StartPoint="100,8" EndPoint="100,192"/>
+                                        <Line
+                                              Stroke="{DynamicResource CardStrokeColorDefaultBrush}"
+                                              StrokeThickness="1"  StartPoint="8,100" EndPoint="192,100"/>
+                                        <Ellipse Width="8"
+                                                 Height="8"
+                                                 Canvas.Left="96"
+                                                 Canvas.Top="96"
+                                                 Fill="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        <Polyline Points="{Binding PreviewPathPoints}"
+                                                  Stroke="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                                  StrokeThickness="2"
+                                                  StrokeJoin="Round" />
+                                        <Ellipse Width="14"
+                                                 Height="14"
+                                                 Fill="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                                 Canvas.Left="{Binding PreviewThumbX}"
+                                                 Canvas.Top="{Binding PreviewThumbY}" />
+                                    </Canvas>
+                                </Border>
+                                <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Top">
+                                    <TextBlock Classes="SectionTitleText" Text="Preview" />
+                                    <TextBlock Margin="0,4,0,0"
+                                                  FontFamily="{StaticResource MonoFontFamily}"
+                                                  FontSize="12"
+                                                  TextWrapping="Wrap"
+                                                  Text="{Binding PreviewPositionText}" />
+                                    <TextBlock Margin="0,4,0,0"
+                                                  
+                                                  FontSize="12"
+                                                  TextWrapping="Wrap"
+                                                  Text="{Binding PreviewStatusText}"  Classes="SecondaryText"/>
+                                    <TextBlock Margin="0,10,0,0"
+                                                  
+                                                  FontSize="12"
+                                                  TextWrapping="Wrap"
+                                                  Text="Test plays the draft through the host engine while emulation is running. The local preview updates the canvas thumb from the same sampled timeline."  Classes="SecondaryText"/>
+                                    <TextBlock Margin="0,8,0,0"
+                                                  FontSize="12"
+                                                  TextWrapping="Wrap"
+                                                  Text="{Binding ValidationSummary}" />
+                                </StackPanel>
+                            </Grid>
+
+                            <ItemsControl ItemsSource="{Binding Waypoints}" Margin="0,16,0,0">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                BorderThickness="0,1,0,0"
+                                                Padding="0,14">
+                                            <StackPanel>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock FontWeight="SemiBold" Text="{Binding Header}" VerticalAlignment="Center" />
+                                                    <Button Grid.Column="1"
+                                                               Content="Remove"
+                                                               Command="{Binding DataContext.RemoveWaypointCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                               CommandParameter="{Binding}" Classes="Secondary"/>
+                                                </Grid>
+                                                <WrapPanel Margin="0,6,0,0">
+                                                    <StackPanel Classes="TrajectoryField">
+                                                        <TextBlock Classes="FieldLabel" Text="Time (s)" />
+                                                        <TextBox Classes="TrajectoryNumberBox"
+                                                                 Width="66"
+                                                                 Text="{Binding TimeSeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                                    </StackPanel>
+                                                    <StackPanel Classes="TrajectoryField">
+                                                        <TextBlock Classes="FieldLabel" Text="X (-1 to 1)" />
+                                                        <TextBox Classes="TrajectoryNumberBox"
+                                                                 Width="66"
+                                                                 Text="{Binding X, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                                    </StackPanel>
+                                                    <StackPanel Classes="TrajectoryField">
+                                                        <TextBlock Classes="FieldLabel" Text="Y (-1 to 1)" />
+                                                        <TextBox Classes="TrajectoryNumberBox"
+                                                                 Width="66"
+                                                                 Text="{Binding Y, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                                    </StackPanel>
+                                                    <StackPanel Classes="TrajectoryField">
+                                                        <TextBlock Classes="FieldLabel" Text="Segment to next" />
+                                                        <ComboBox Width="110"
+                                                                  ItemsSource="{Binding SegmentOptions}"
+                                                                  SelectedItem="{Binding Segment, Mode=TwoWay}"
+                                                                  Margin="0,2,0,0" />
+                                                    </StackPanel>
+                                                </WrapPanel>
+                                                <WrapPanel>
+                                                    <StackPanel Classes="TrajectoryField">
+                                                        <TextBlock Classes="FieldLabel" Text="In handle X" />
+                                                        <TextBox Classes="TrajectoryNumberBox"
+                                                                 Width="66"
+                                                                 Text="{Binding InHandleX, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                                    </StackPanel>
+                                                    <StackPanel Classes="TrajectoryField">
+                                                        <TextBlock Classes="FieldLabel" Text="In handle Y" />
+                                                        <TextBox Classes="TrajectoryNumberBox"
+                                                                 Width="66"
+                                                                 Text="{Binding InHandleY, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                                    </StackPanel>
+                                                    <StackPanel Classes="TrajectoryField">
+                                                        <TextBlock Classes="FieldLabel" Text="Out handle X" />
+                                                        <TextBox Classes="TrajectoryNumberBox"
+                                                                 Width="66"
+                                                                 Text="{Binding OutHandleX, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                                    </StackPanel>
+                                                    <StackPanel Classes="TrajectoryField">
+                                                        <TextBlock Classes="FieldLabel" Text="Out handle Y" />
+                                                        <TextBox Classes="TrajectoryNumberBox"
+                                                                 Width="66"
+                                                                 Text="{Binding OutHandleY, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                                    </StackPanel>
+                                                </WrapPanel>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
+</UserControl>

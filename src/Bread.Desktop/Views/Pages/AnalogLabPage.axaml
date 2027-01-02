@@ -1,0 +1,627 @@
+<UserControl x:Class="Bread.Desktop.Views.Pages.AnalogLabPage"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Bread.Desktop.Controls"
+             xmlns:shadui="clr-namespace:ShadUI;assembly=ShadUI"
+             Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+
+    <Grid Margin="{StaticResource PageContentPadding}"
+          MaxWidth="{StaticResource PageContentMaxWidth}"
+          HorizontalAlignment="Stretch">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <StackPanel Classes="PageHeader">
+            <TextBlock Classes="PageTitleText" Text="Analog Lab" />
+            <TextBlock Classes="PageSubtitleText"
+                          Text="Software calibration, response curves, source arbitration and mouse-to-stick tuning. Changes apply live and save into the active mapping profile." />
+            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                <TextBlock FontSize="12"
+                              Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
+                              Text="{Binding StatusMessage}" />
+                <TextBlock Margin="8,0,0,0"
+                              FontSize="12"
+                              FontWeight="SemiBold"
+                              Foreground="{DynamicResource SystemFillColorCautionBrush}"
+                              Text="Unsaved changes"
+                              IsVisible="{Binding HasUnsavedChanges}" />
+            </StackPanel>
+            <StackPanel Classes="ActionRow">
+                <TextBlock Classes="CaptionText"
+                              VerticalAlignment="Center"
+                              Text="{Binding ProfileName, StringFormat=Profile: {0}}" />
+                <Button Content="Save profile"
+                           Command="{Binding SaveProfileCommand}"
+                           shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Save24}"
+                           Margin="16,0,0,0"
+                           ToolTip.Tip="Validate and persist the mapping profile, including all analog settings." Classes="Primary"/>
+            </StackPanel>
+        </StackPanel>
+
+        <ScrollViewer Grid.Row="1"
+                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                      ScrollViewer.VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="0,0,0,8">
+
+                <!-- Live output monitor -->
+                <Border Classes="SectionCard">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <controls:SymbolIcon Symbol="Games24"
+                                           FontSize="18"
+                                           Margin="0,0,8,0"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                            <TextBlock Classes="SectionTitleText" Text="Live stick output" />
+                            <Border Classes="Badge" Margin="10,0,0,0" VerticalAlignment="Center">
+                                <TextBlock FontSize="11" Text="{Binding LiveAdsText}" />
+                            </Border>
+                        </StackPanel>
+                        <TextBlock Classes="CaptionText"
+                                      Margin="0,8,0,0"
+                                      Text="{Binding LiveStatusText}" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,14,0">
+                                <TextBlock FontSize="12" FontWeight="SemiBold" Text="Left stick" />
+                                <Border Width="120"
+                                        Height="120"
+                                        Margin="0,4,0,0"
+                                        CornerRadius="60"
+                                        Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}"
+                                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="2">
+                                    <Canvas Width="120" Height="120">
+                                        <Line
+                                              Stroke="{DynamicResource CardStrokeColorDefaultBrush}"
+                                              StrokeThickness="1"  StartPoint="60,12" EndPoint="60,108"/>
+                                        <Line
+                                              Stroke="{DynamicResource CardStrokeColorDefaultBrush}"
+                                              StrokeThickness="1"  StartPoint="12,60" EndPoint="108,60"/>
+                                        <Ellipse Width="20"
+                                                 Height="20"
+                                                 Fill="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                                 Canvas.Left="{Binding LeftThumbX}"
+                                                 Canvas.Top="{Binding LeftThumbY}" />
+                                    </Canvas>
+                                </Border>
+                            </StackPanel>
+                            <StackPanel Grid.Row="0" Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock FontSize="12" FontWeight="SemiBold" Text="Left stick owner / mode" />
+                                <TextBlock Margin="0,4,0,0"
+                                              FontFamily="{StaticResource MonoFontFamily}"
+                                              FontSize="12"
+                                              TextWrapping="Wrap"
+                                              Text="{Binding LeftOwnerText}" />
+                                <TextBlock Margin="0,8,0,0"
+                                              
+                                              FontSize="12"
+                                              TextWrapping="Wrap"
+                                              Text="{Binding LeftLiveText}"  Classes="SecondaryText"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="0" Grid.Column="2" Margin="14,0,14,0">
+                                <TextBlock FontSize="12" FontWeight="SemiBold" Text="Right stick" />
+                                <Border Width="120"
+                                        Height="120"
+                                        Margin="0,4,0,0"
+                                        CornerRadius="60"
+                                        Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}"
+                                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="2">
+                                    <Canvas Width="120" Height="120">
+                                        <Line
+                                              Stroke="{DynamicResource CardStrokeColorDefaultBrush}"
+                                              StrokeThickness="1"  StartPoint="60,12" EndPoint="60,108"/>
+                                        <Line
+                                              Stroke="{DynamicResource CardStrokeColorDefaultBrush}"
+                                              StrokeThickness="1"  StartPoint="12,60" EndPoint="108,60"/>
+                                        <Ellipse Width="20"
+                                                 Height="20"
+                                                 Fill="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                                 Canvas.Left="{Binding RightThumbX}"
+                                                 Canvas.Top="{Binding RightThumbY}" />
+                                    </Canvas>
+                                </Border>
+                            </StackPanel>
+                            <StackPanel Grid.Row="0" Grid.Column="3" VerticalAlignment="Center">
+                                <TextBlock FontSize="12" FontWeight="SemiBold" Text="Right stick owner / mode" />
+                                <TextBlock Margin="0,4,0,0"
+                                              FontFamily="{StaticResource MonoFontFamily}"
+                                              FontSize="12"
+                                              TextWrapping="Wrap"
+                                              Text="{Binding RightOwnerText}" />
+                                <TextBlock Margin="0,8,0,0"
+                                              
+                                              FontSize="12"
+                                              TextWrapping="Wrap"
+                                              Text="{Binding RightLiveText}"  Classes="SecondaryText"/>
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Calibration laboratory -->
+                <Border Classes="SectionCard">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <controls:SymbolIcon Symbol="Options24"
+                                           FontSize="18"
+                                           Margin="0,0,8,0"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                            <TextBlock Classes="SectionTitleText" Text="Software calibration" />
+                        </StackPanel>
+                        <TextBlock Classes="CaptionText"
+                                      Margin="0,8,0,0"
+                                      Text="{Binding CalibrationScopeNote}" />
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,12">
+                            <Button Content="Reset target"
+                                       Command="{Binding ResetCalibrationCommand}"
+                                       Margin="0,0,12,0" Classes="Secondary"/>
+                            <Button Content="Remove backend override"
+                                       Command="{Binding ClearBackendOverrideCommand}" Classes="Secondary"/>
+                        </StackPanel>
+
+                        <StackPanel Orientation="Horizontal">
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Calibration scope" />
+                                <ComboBox Width="190"
+                                          ItemsSource="{Binding AvailableBackends}"
+                                          SelectedItem="{Binding SelectedBackend, Mode=TwoWay}"
+                                          Margin="0,2,0,0" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Axis / trigger" />
+                                <ComboBox Width="190"
+                                          ItemsSource="{Binding CalibrationTargets}"
+                                          controls:ItemsControlAssist.DisplayMemberPath="Label"
+                                          SelectedValueBinding="{Binding Value}"
+                                          SelectedValue="{Binding SelectedTarget, Mode=TwoWay}"
+                                          Margin="0,2,0,0" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <WrapPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Center" />
+                                <TextBox Classes="LabNumberBox"
+                                         Text="{Binding AxisCenter, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Range min" />
+                                <TextBox Classes="LabNumberBox"
+                                         Text="{Binding AxisRangeMin, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Range max" />
+                                <TextBox Classes="LabNumberBox"
+                                         Text="{Binding AxisRangeMax, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Deadzone" />
+                                <TextBox Classes="LabNumberBox"
+                                         Text="{Binding AxisDeadzone, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Anti-deadzone" />
+                                <TextBox Classes="LabNumberBox"
+                                         Text="{Binding AxisAntiDeadzone, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Sensitivity" />
+                                <TextBox Classes="LabNumberBox"
+                                         Text="{Binding AxisSensitivity, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Saturation" />
+                                <TextBox Classes="LabNumberBox"
+                                         Text="{Binding AxisSaturation, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Invert axis" />
+                                <CheckBox Margin="0,6,0,0" IsChecked="{Binding AxisInvert, Mode=TwoWay}" />
+                            </StackPanel>
+                        </WrapPanel>
+
+                        <WrapPanel>
+                            <StackPanel Classes="LabField"
+                                        IsVisible="{Binding IsStickTarget}">
+                                <TextBlock Classes="FieldLabel" Text="Stick radial deadzone" />
+                                <TextBox Classes="LabNumberBox"
+                                         Text="{Binding StickRadialDeadzone, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField"
+                                        IsVisible="{Binding IsStickTarget}">
+                                <TextBlock Classes="FieldLabel" Text="Stick radial anti-deadzone" />
+                                <TextBox Classes="LabNumberBox"
+                                         Text="{Binding StickRadialAntiDeadzone, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField"
+                                        IsVisible="{Binding IsStickTarget}">
+                                <TextBlock Classes="FieldLabel" Text="Boundary shape" />
+                                <ComboBox Width="130"
+                                          ItemsSource="{Binding BoundaryModes}"
+                                          SelectedItem="{Binding StickBoundaryMode, Mode=TwoWay}"
+                                          Margin="0,2,0,0" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField"
+                                        IsVisible="{Binding IsTriggerTarget}">
+                                <TextBlock Classes="FieldLabel" Text="Trigger threshold" />
+                                <TextBox Classes="LabNumberBox"
+                                         Text="{Binding TriggerThreshold, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Response curve" />
+                                <ComboBox Width="130"
+                                          ItemsSource="{Binding CurveKinds}"
+                                          SelectedItem="{Binding CurveKind, Mode=TwoWay}"
+                                          Margin="0,2,0,0" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField" Width="300">
+                                <TextBlock Classes="FieldLabel" Text="Custom points (input,output; ...)" />
+                                <TextBox Text="{Binding CustomCurvePointsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         IsEnabled="{Binding IsCustomCurve}"
+                                         ToolTip.Tip="Only used when the curve kind is Custom. Example: 0,0; 0.5,0.25; 1,1" />
+                            </StackPanel>
+                        </WrapPanel>
+                        <TextBlock 
+                                      FontSize="12"
+                                      Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                                      Text="{Binding CurveValidationMessage}"  Classes="SecondaryText"/>
+                        <TextBlock Margin="0,4,0,0"
+                                      FontFamily="{StaticResource MonoFontFamily}"
+                                      FontSize="11.5"
+                                      TextWrapping="Wrap"
+                                      Text="{Binding CurvePreviewText}" />
+
+                        <Border Classes="SectionDivider" />
+                        <StackPanel Margin="0,16,0,0">
+                            <TextBlock FontSize="14" FontWeight="SemiBold" Text="Calibration laboratory (sample input)" />
+                            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                <StackPanel Classes="LabField">
+                                    <TextBlock Classes="FieldLabel" Text="Raw X" />
+                                    <TextBox Classes="LabNumberBox"
+                                             Text="{Binding LabRawX, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                </StackPanel>
+                                <StackPanel Classes="LabField">
+                                    <TextBlock Classes="FieldLabel" Text="Raw Y (stick targets)" />
+                                    <TextBox Classes="LabNumberBox"
+                                             IsEnabled="{Binding IsStickTarget}"
+                                             Text="{Binding LabRawY, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                </StackPanel>
+                                <StackPanel Classes="LabField" VerticalAlignment="Center">
+                                    <TextBlock Classes="FieldLabel" Text="Normalized input" />
+                                    <TextBlock FontFamily="{StaticResource MonoFontFamily}" FontSize="12">
+                                        <Run Text="X " /><Run Text="{Binding LabNormalizedX, StringFormat=0.000, Mode=OneWay}" />
+                                        <Run Text="   Y " /><Run Text="{Binding LabNormalizedY, StringFormat=0.000, Mode=OneWay}" />
+                                    </TextBlock>
+                                </StackPanel>
+                            </StackPanel>
+                            <TextBlock FontFamily="{StaticResource MonoFontFamily}"
+                                          FontSize="11.5"
+                                          TextWrapping="Wrap"
+                                          Text="{Binding LabCircularOutput, StringFormat=Circular boundary: {0}}" />
+                            <TextBlock Margin="0,2,0,0"
+                                          FontFamily="{StaticResource MonoFontFamily}"
+                                          FontSize="11.5"
+                                          TextWrapping="Wrap"
+                                          Text="{Binding LabSquareOutput, StringFormat=Square boundary:   {0}}" />
+                            <TextBlock Margin="0,4,0,0"
+                                          FontFamily="{StaticResource MonoFontFamily}"
+                                          FontSize="11.5"
+                                          TextWrapping="Wrap"
+                                          Text="{Binding LabSelectedOutput, StringFormat=Selected boundary: {0}}" />
+                            <TextBlock Margin="0,4,0,0"
+                                          FontFamily="{StaticResource MonoFontFamily}"
+                                          FontSize="11.5"
+                                          TextWrapping="Wrap"
+                                          Text="{Binding LabTriggerOutput}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Mouse to stick -->
+                <Border Classes="SectionCard">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <controls:SymbolIcon Symbol="Cursor24"
+                                           FontSize="18"
+                                           Margin="0,0,8,0"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                            <TextBlock Classes="SectionTitleText" Text="Mouse to stick" />
+                        </StackPanel>
+                        <TextBlock Classes="CaptionText"
+                                      Margin="0,8,0,0"
+                                      Text="{Binding MouseProfileDescription}" />
+
+                        <StackPanel Orientation="Horizontal">
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Configuration scope" />
+                                <ComboBox Width="190"
+                                          ItemsSource="{Binding MouseProfileOptions}"
+                                          SelectedItem="{Binding SelectedMouseProfile, Mode=TwoWay}"
+                                          Margin="0,2,0,0" />
+                            </StackPanel>
+                            <Button Content="Remove game override"
+                                       Command="{Binding ClearMouseOverrideCommand}"
+                                       Margin="0,4,12,0" Classes="Secondary"/>
+                            <Button Content="Reset mouse settings"
+                                       Command="{Binding ResetMouseProfileCommand}"
+                                       Margin="0,4,0,0" Classes="Secondary"/>
+                        </StackPanel>
+
+                        <WrapPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Enabled" />
+                                <CheckBox Margin="0,6,0,0" IsChecked="{Binding MouseEnabled, Mode=TwoWay}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Mode" />
+                                <ComboBox Width="130"
+                                          ItemsSource="{Binding MouseModes}"
+                                          SelectedItem="{Binding MouseMode, Mode=TwoWay}"
+                                          Margin="0,2,0,0" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Target stick" />
+                                <ComboBox Width="120"
+                                          ItemsSource="{Binding StickIds}"
+                                          SelectedItem="{Binding MouseTargetStick, Mode=TwoWay}"
+                                          Margin="0,2,0,0" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Sensitivity X" />
+                                <TextBox Classes="LabNumberBox"
+                                         Text="{Binding MouseSensitivityX, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Sensitivity Y" />
+                                <TextBox Classes="LabNumberBox"
+                                         Text="{Binding MouseSensitivityY, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Multiplier X" />
+                                <TextBox Classes="LabNumberBox"
+                                         Text="{Binding MouseMultiplierX, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Multiplier Y" />
+                                <TextBox Classes="LabNumberBox"
+                                         Text="{Binding MouseMultiplierY, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Invert X" />
+                                <CheckBox Margin="0,6,0,0" IsChecked="{Binding MouseInvertX, Mode=TwoWay}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Invert Y" />
+                                <CheckBox Margin="0,6,0,0" IsChecked="{Binding MouseInvertY, Mode=TwoWay}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Deadzone (px)" />
+                                <TextBox Classes="LabNumberBox"
+                                         Text="{Binding MouseDeadzone, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Anti-deadzone" />
+                                <TextBox Classes="LabNumberBox"
+                                         Text="{Binding MouseAntiDeadzone, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Saturation" />
+                                <TextBox Classes="LabNumberBox"
+                                         Text="{Binding MouseSaturation, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                        </WrapPanel>
+
+                        <WrapPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Response curve" />
+                                <ComboBox Width="130"
+                                          ItemsSource="{Binding MouseCurveKinds}"
+                                          SelectedItem="{Binding MouseCurveKind, Mode=TwoWay}"
+                                          Margin="0,2,0,0" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField" Width="300">
+                                <TextBlock Classes="FieldLabel" Text="Custom points (input,output; ...)" />
+                                <TextBox Text="{Binding MouseCurvePointsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         IsEnabled="{Binding IsMouseCustomCurve}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField" Width="260">
+                                <TextBlock Classes="FieldLabel" Text="Curve preview" />
+                                <TextBlock FontFamily="{StaticResource MonoFontFamily}"
+                                              FontSize="11"
+                                              TextWrapping="Wrap"
+                                              Text="{Binding MouseCurvePreviewText}" />
+                            </StackPanel>
+                        </WrapPanel>
+                        <TextBlock 
+                                      FontSize="12"
+                                      Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                                      Text="{Binding MouseCurveValidationMessage}"  Classes="SecondaryText"/>
+
+                        <WrapPanel Margin="0,4,0,0">
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Acceleration" />
+                                <CheckBox Margin="0,6,0,0" IsChecked="{Binding MouseAccelerationEnabled, Mode=TwoWay}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Accel rate" />
+                                <TextBox Classes="LabNumberBox"
+                                         Text="{Binding MouseAccelerationRate, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Accel exponent" />
+                                <TextBox Classes="LabNumberBox"
+                                         Text="{Binding MouseAccelerationExponent, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Max accel multiplier" />
+                                <TextBox Classes="LabNumberBox"
+                                         Text="{Binding MouseMaxAccelerationMultiplier, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Accel curve" />
+                                <ComboBox Width="130"
+                                          ItemsSource="{Binding MouseCurveKinds}"
+                                          SelectedItem="{Binding MouseAccelerationCurveKind, Mode=TwoWay}"
+                                          Margin="0,2,0,0" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField" Width="260">
+                                <TextBlock Classes="FieldLabel" Text="Accel custom points" />
+                                <TextBox Text="{Binding MouseAccelerationPointsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         IsEnabled="{Binding IsMouseAccelerationCustomCurve}" />
+                            </StackPanel>
+                        </WrapPanel>
+                        <TextBlock 
+                                      FontSize="12"
+                                      Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                                      Text="{Binding MouseAccelerationValidationMessage}"  Classes="SecondaryText"/>
+
+                        <WrapPanel Margin="0,4,0,0">
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Smoothing" />
+                                <TextBox Classes="LabNumberBox"
+                                         Text="{Binding MouseSmoothing, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Max speed X" />
+                                <TextBox Classes="LabNumberBox"
+                                         Text="{Binding MouseMaxSpeedX, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Max speed Y" />
+                                <TextBox Classes="LabNumberBox"
+                                         Text="{Binding MouseMaxSpeedY, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Center decay" />
+                                <TextBox Classes="LabNumberBox"
+                                         Text="{Binding MouseCenterDecay, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Hip-fire sensitivity" />
+                                <TextBox Classes="LabNumberBox"
+                                         Text="{Binding MouseHipFireSensitivity, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="ADS sensitivity" />
+                                <TextBox Classes="LabNumberBox"
+                                         Text="{Binding MouseAdsSensitivity, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                        </WrapPanel>
+
+                        <Border Classes="SectionDivider" />
+                        <StackPanel Margin="0,16,0,0">
+                            <TextBlock FontSize="14" FontWeight="SemiBold" Text="Live ADS / temporary sensitivity" />
+                            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                <CheckBox Content="Simulate ADS (aim down sights)"
+                                          IsChecked="{Binding AdsSimulationActive, Mode=TwoWay}"
+                                          VerticalAlignment="Center"
+                                          Margin="0,0,16,0" />
+                                <TextBlock Classes="FieldLabel" Text="Multiplier" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <TextBox Width="72"
+                                         Margin="0,0,12,0"
+                                         Text="{Binding TemporarySensitivity, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                <TextBlock Classes="FieldLabel" Text="Seconds (0 = until cleared)" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <TextBox Width="72"
+                                         Margin="0,0,12,0"
+                                         Text="{Binding TemporarySensitivitySeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                <Button Content="Apply"
+                                           Command="{Binding ApplyTemporarySensitivityCommand}"
+                                           Margin="0,0,12,0" Classes="Secondary"/>
+                                <Button Content="Clear"
+                                           Command="{Binding ClearTemporarySensitivityCommand}" Classes="Secondary"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Source arbitration -->
+                <Border Classes="SectionCard">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <controls:SymbolIcon Symbol="ArrowSwap24"
+                                           FontSize="18"
+                                           Margin="0,0,8,0"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                            <TextBlock Classes="SectionTitleText" Text="Analog source arbitration" />
+                        </StackPanel>
+                        <TextBlock Classes="CaptionText"
+                                      Margin="0,8,0,0"
+                                      Text="Priority mode lets the highest-priority active source own the stick; Blend mode mixes active sources by weight; Exclusive holds the current owner until it releases." />
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                            <Button Content="Reset arbitration"
+                                       Command="{Binding ResetArbitrationCommand}" Classes="Secondary"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                            <StackPanel Classes="LabField">
+                                <TextBlock Classes="FieldLabel" Text="Stick" />
+                                <ComboBox Width="120"
+                                          ItemsSource="{Binding StickIds}"
+                                          SelectedItem="{Binding SelectedArbitrationStick, Mode=TwoWay}"
+                                          Margin="0,2,0,0" />
+                            </StackPanel>
+                            <StackPanel Classes="LabField" Width="160">
+                                <TextBlock Classes="FieldLabel" Text="Arbitration mode" />
+                                <ComboBox ItemsSource="{Binding ArbitrationModes}"
+                                          SelectedItem="{Binding ArbitrationMode, Mode=TwoWay}"
+                                          Margin="0,2,0,0" />
+                            </StackPanel>
+                        </StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="224" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <TextBlock Grid.Row="0" Grid.Column="0" Classes="MetricLabel" Text="Source" />
+                            <TextBlock Grid.Row="0" Grid.Column="1" Margin="16,0,0,6" Classes="MetricLabel" Text="Priority" />
+                            <TextBlock Grid.Row="0" Grid.Column="2" Margin="16,0,0,6" Classes="MetricLabel" Text="Blend weight" />
+
+                            <StackPanel Grid.Row="1" Grid.Column="0">
+                                <TextBlock Margin="0,4,0,0" Text="Trajectory (chords, macros, scripted motion)" />
+                                <TextBlock Margin="0,4,0,0" Text="Keyboard / mapped axes" />
+                                <TextBlock Margin="0,4,0,0" Text="Mouse-to-stick" />
+                                <TextBlock Margin="0,4,0,0" Text="External / plugin" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="1" Grid.Column="1" Margin="16,0,0,0">
+                                <TextBox Width="80" HorizontalAlignment="Left" Margin="0,1,0,4" Text="{Binding TrajectoryPriority, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                <TextBox Width="80" HorizontalAlignment="Left" Margin="0,1,0,4" Text="{Binding KeyboardPriority, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                <TextBox Width="80" HorizontalAlignment="Left" Margin="0,1,0,4" Text="{Binding MousePriority, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                <TextBox Width="80" HorizontalAlignment="Left" Margin="0,1,0,4" Text="{Binding ExternalPriority, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="1" Grid.Column="2" Margin="16,0,0,0">
+                                <TextBox Width="80" HorizontalAlignment="Left" Margin="0,1,0,4" Text="{Binding TrajectoryWeight, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                <TextBox Width="80" HorizontalAlignment="Left" Margin="0,1,0,4" Text="{Binding KeyboardWeight, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                <TextBox Width="80" HorizontalAlignment="Left" Margin="0,1,0,4" Text="{Binding MouseWeight, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                                <TextBox Width="80" HorizontalAlignment="Left" Margin="0,1,0,4" Text="{Binding ExternalWeight, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

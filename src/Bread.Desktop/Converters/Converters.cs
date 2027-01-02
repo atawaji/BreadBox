@@ -1,33 +1,34 @@
 namespace Bread.Desktop.Converters;
 
 using System.Globalization;
-using System.Windows;
-using System.Windows.Data;
-using System.Windows.Media;
+using Avalonia;
+using Avalonia.Data;
+using Avalonia.Data.Converters;
+using Avalonia.Media;
 using Microsoft.Extensions.Logging;
 
 /// <summary>
-/// Converts <see cref="bool"/> to its inverse; useful for <c>IsEnabled</c> bindings.
+/// Converts <see cref="bool"/> to its inverse; useful for <c>IsEnabled</c> and visibility bindings.
 /// </summary>
 public sealed class InverseBooleanConverter : IValueConverter
 {
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         value is bool flag ? !flag : true;
 
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         value is bool flag ? !flag : false;
 }
 
 /// <summary>
-/// Converts <see cref="bool"/> to <see cref="Visibility"/>.
+/// Converts <see cref="bool"/> to visibility for Avalonia's <c>IsVisible</c> property.
 /// </summary>
 public sealed class BooleanToVisibilityConverter : IValueConverter
 {
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        value is bool flag ? Visibility.Visible : Visibility.Collapsed;
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value is bool flag && flag;
 
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        value is Visibility v ? v == Visibility.Visible : false;
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value is bool flag && flag;
 }
 
 /// <summary>
@@ -35,11 +36,11 @@ public sealed class BooleanToVisibilityConverter : IValueConverter
 /// </summary>
 public sealed class InverseBooleanToVisibilityConverter : IValueConverter
 {
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        value is true ? Visibility.Collapsed : Visibility.Visible;
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        !(value is true);
 
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        value is Visibility.Collapsed;
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        !(value is true);
 }
 
 /// <summary>
@@ -47,12 +48,12 @@ public sealed class InverseBooleanToVisibilityConverter : IValueConverter
 /// </summary>
 public sealed class LogLevelToBrushConverter : IValueConverter
 {
-    private static readonly SolidColorBrush InformationBrush = CreateBrush(0xE2, 0xE8, 0xF0);
-    private static readonly SolidColorBrush WarningBrush = CreateBrush(0xFB, 0xBF, 0x24);
-    private static readonly SolidColorBrush ErrorBrush = CreateBrush(0xF8, 0x71, 0x71);
-    private static readonly SolidColorBrush DebugBrush = CreateBrush(0x94, 0xA3, 0xB8);
+    private static readonly IBrush InformationBrush = CreateBrush(0xE2, 0xE8, 0xF0);
+    private static readonly IBrush WarningBrush = CreateBrush(0xFB, 0xBF, 0x24);
+    private static readonly IBrush ErrorBrush = CreateBrush(0xF8, 0x71, 0x71);
+    private static readonly IBrush DebugBrush = CreateBrush(0x94, 0xA3, 0xB8);
 
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         value is LogLevel level
             ? level switch
             {
@@ -63,15 +64,11 @@ public sealed class LogLevelToBrushConverter : IValueConverter
             }
             : InformationBrush;
 
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        Binding.DoNothing;
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        BindingOperations.DoNothing;
 
-    private static SolidColorBrush CreateBrush(byte red, byte green, byte blue)
-    {
-        var brush = new SolidColorBrush(Color.FromRgb(red, green, blue));
-        brush.Freeze();
-        return brush;
-    }
+    private static IBrush CreateBrush(byte red, byte green, byte blue) =>
+        new SolidColorBrush(Color.FromRgb(red, green, blue));
 }
 
 /// <summary>
@@ -80,27 +77,24 @@ public sealed class LogLevelToBrushConverter : IValueConverter
 /// </summary>
 public sealed class InputKeyDisplayConverter : IValueConverter
 {
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         value is Bread.Core.Domain.InputKey key
             ? Bread.Desktop.ViewModels.PresetFormatting.FormatKey(key)
             : value?.ToString() ?? string.Empty;
 
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        Binding.DoNothing;
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        BindingOperations.DoNothing;
 }
 
 /// <summary>
-/// Shows a <see cref="Bread.Core.Preset.SocdMode"/> as spaced words.
-/// </summary>
-/// <summary>
-/// Multi-converter for key visual state: pressed + assigned → color.
+/// Multi-converter for key visual state: pressed + assigned to a highlight brush.
 /// </summary>
 public sealed class BoolToColorConverter : IMultiValueConverter
 {
-    public object Convert(object?[] values, Type targetType, object? parameter, CultureInfo culture)
+    public object? Convert(IList<object?> values, Type targetType, object? parameter, CultureInfo culture)
     {
-        var isPressed = values.Length > 0 && values[0] is bool p && p;
-        var isAssigned = values.Length > 1 && values[1] is bool a && a;
+        var isPressed = values.Count > 0 && values[0] is bool p && p;
+        var isAssigned = values.Count > 1 && values[1] is bool a && a;
 
         Color? color = (isPressed, isAssigned) switch
         {
@@ -112,10 +106,10 @@ public sealed class BoolToColorConverter : IMultiValueConverter
 
         return color is { } c
             ? new SolidColorBrush(c) { Opacity = 0.9 }
-            : Binding.DoNothing;
+            : BindingOperations.DoNothing;
     }
 
-    public object[] ConvertBack(object? value, Type[] targetTypes, object? parameter, CultureInfo culture) =>
+    public object?[] ConvertBack(object? value, Type[] targetTypes, object? parameter, CultureInfo culture) =>
         throw new NotSupportedException();
 }
 
@@ -124,7 +118,7 @@ public sealed class BoolToColorConverter : IMultiValueConverter
 /// </summary>
 public sealed class KeyTypeToFontSizeConverter : IValueConverter
 {
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         value switch
         {
             Bread.Core.Input.KeyboardKeyType.Modifier => 9.0,
@@ -135,8 +129,8 @@ public sealed class KeyTypeToFontSizeConverter : IValueConverter
             _ => 10.5
         };
 
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        Binding.DoNothing;
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        BindingOperations.DoNothing;
 }
 
 /// <summary>
@@ -144,7 +138,7 @@ public sealed class KeyTypeToFontSizeConverter : IValueConverter
 /// </summary>
 public sealed class BooleanToColorConverter : IValueConverter
 {
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
         if (value is bool flag && flag)
         {
@@ -154,8 +148,8 @@ public sealed class BooleanToColorConverter : IValueConverter
         return new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B)); // gray
     }
 
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        Binding.DoNothing;
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        BindingOperations.DoNothing;
 }
 
 /// <summary>
@@ -163,7 +157,7 @@ public sealed class BooleanToColorConverter : IValueConverter
 /// </summary>
 public sealed class DoubleToThicknessConverter : IValueConverter
 {
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
         if (value is double d)
         {
@@ -173,8 +167,8 @@ public sealed class DoubleToThicknessConverter : IValueConverter
         return new Thickness(0);
     }
 
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        Binding.DoNothing;
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        BindingOperations.DoNothing;
 }
 
 /// <summary>
@@ -182,7 +176,7 @@ public sealed class DoubleToThicknessConverter : IValueConverter
 /// </summary>
 public sealed class FriendlyEnumDisplayConverter : IValueConverter
 {
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) => value switch
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) => value switch
     {
         Bread.Core.Analog.CircularDirection direction => direction switch
         {
@@ -218,13 +212,13 @@ public sealed class FriendlyEnumDisplayConverter : IValueConverter
         _ => value?.ToString() ?? string.Empty,
     };
 
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        Binding.DoNothing;
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        BindingOperations.DoNothing;
 }
 
 public sealed class SocdModeDisplayConverter : IValueConverter
 {
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         value is Bread.Core.Preset.SocdMode mode
             ? mode switch
             {
@@ -236,6 +230,65 @@ public sealed class SocdModeDisplayConverter : IValueConverter
             }
             : value?.ToString() ?? string.Empty;
 
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        Binding.DoNothing;
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        BindingOperations.DoNothing;
+}
+
+/// <summary>True when a count/value is zero (also treats null and empty strings as zero).</summary>
+public sealed class IsZeroConverter : IValueConverter
+{
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        if (value is null)
+        {
+            return true;
+        }
+
+        if (value is string text)
+        {
+            return text.Length == 0;
+        }
+
+        try
+        {
+            return System.Convert.ToDouble(value, culture) == 0.0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        BindingOperations.DoNothing;
+}
+
+/// <summary>Compares the bound value's string form with the converter parameter.</summary>
+public sealed class EqualsConverter : IValueConverter
+{
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        string.Equals(value?.ToString(), parameter?.ToString(), StringComparison.OrdinalIgnoreCase);
+
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        BindingOperations.DoNothing;
+}
+
+/// <summary>
+/// Chooses between two text values for a boolean using a <c>false|true</c> parameter.
+/// </summary>
+public sealed class BoolChoiceConverter : IValueConverter
+{
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        var choices = parameter?.ToString()?.Split('|');
+        if (choices is null || choices.Length < 2)
+        {
+            return value?.ToString() ?? string.Empty;
+        }
+
+        return value is true ? choices[1] : choices[0];
+    }
+
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        BindingOperations.DoNothing;
 }

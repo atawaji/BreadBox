@@ -1,7 +1,8 @@
 namespace Bread.Desktop.Services;
 
-using System.Drawing;
-using System.Windows.Forms;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Media.Imaging;
 
 /// <summary>
 /// System tray icon and context menu. Every menu item is wired to a real callback supplied
@@ -11,14 +12,13 @@ public sealed class TrayIconService : IDisposable
 {
     private const int MaxTooltipLength = 63;
 
-    private readonly NotifyIcon _notifyIcon;
-    private readonly ContextMenuStrip _menu;
-    private readonly ToolStripMenuItem _statusItem;
-    private readonly ToolStripMenuItem _startItem;
-    private readonly ToolStripMenuItem _stopItem;
-    private readonly ToolStripMenuItem _pauseItem;
-    private readonly ToolStripMenuItem _emergencyItem;
-    private readonly Icon? _icon;
+    private readonly TrayIcon _trayIcon;
+    private readonly NativeMenu _menu;
+    private readonly NativeMenuItem _statusItem;
+    private readonly NativeMenuItem _startItem;
+    private readonly NativeMenuItem _stopItem;
+    private readonly NativeMenuItem _pauseItem;
+    private readonly NativeMenuItem _emergencyItem;
     private bool _disposed;
 
     public TrayIconService(
@@ -37,14 +37,14 @@ public sealed class TrayIconService : IDisposable
         ArgumentNullException.ThrowIfNull(emergencyStop);
         ArgumentNullException.ThrowIfNull(exit);
 
-        _menu = new ContextMenuStrip();
-        _statusItem = new ToolStripMenuItem("Bread - starting") { Enabled = false };
-        _startItem = new ToolStripMenuItem("Start Emulation");
-        _stopItem = new ToolStripMenuItem("Stop Emulation");
-        _pauseItem = new ToolStripMenuItem("Pause Translation") { CheckOnClick = false };
-        _emergencyItem = new ToolStripMenuItem("Emergency Stop (release controls)");
-        var openItem = new ToolStripMenuItem("Open Bread");
-        var exitItem = new ToolStripMenuItem("Exit");
+        _menu = new NativeMenu();
+        _statusItem = new NativeMenuItem("Bread - starting") { IsEnabled = false };
+        _startItem = new NativeMenuItem("Start Emulation");
+        _stopItem = new NativeMenuItem("Stop Emulation");
+        _pauseItem = new NativeMenuItem("Pause Translation");
+        _emergencyItem = new NativeMenuItem("Emergency Stop (release controls)");
+        var openItem = new NativeMenuItem("Open Bread");
+        var exitItem = new NativeMenuItem("Exit");
 
         openItem.Click += (_, _) => open();
         _startItem.Click += (_, _) => toggleEmulation();
@@ -53,49 +53,45 @@ public sealed class TrayIconService : IDisposable
         _emergencyItem.Click += (_, _) => emergencyStop();
         exitItem.Click += (_, _) => exit();
 
-        _menu.Items.AddRange(new ToolStripItem[]
-        {
-            _statusItem,
-            new ToolStripSeparator(),
-            openItem,
-            _startItem,
-            _stopItem,
-            _pauseItem,
-            _emergencyItem,
-            new ToolStripSeparator(),
-            exitItem,
-        });
+        _menu.Items.Add(_statusItem);
+        _menu.Items.Add(new NativeMenuItemSeparator());
+        _menu.Items.Add(openItem);
+        _menu.Items.Add(_startItem);
+        _menu.Items.Add(_stopItem);
+        _menu.Items.Add(_pauseItem);
+        _menu.Items.Add(_emergencyItem);
+        _menu.Items.Add(new NativeMenuItemSeparator());
+        _menu.Items.Add(exitItem);
 
-        try
+        var icon = UiAssets.LoadWindowIcon("/Assets/app.ico");
+        _trayIcon = new TrayIcon
         {
-            _icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath ?? string.Empty);
-        }
-        catch (Exception)
-        {
-            _icon = null;
-        }
-
-        _notifyIcon = new NotifyIcon
-        {
-            Icon = _icon ?? SystemIcons.Application,
-            Text = Truncate(applicationName),
-            ContextMenuStrip = _menu,
-            Visible = true,
+            Icon = icon,
+            ToolTipText = Truncate(applicationName),
+            Menu = _menu,
+            IsVisible = true,
         };
-        _notifyIcon.DoubleClick += (_, _) => open();
+        _trayIcon.Clicked += (_, _) => open();
+
+        var application = Application.Current;
+        if (application is not null)
+        {
+            TrayIcon.SetIcons(application, new TrayIcons { _trayIcon });
+        }
+
         UpdateState(emulationStarted: false, translationPaused: false);
         UpdateStatus($"{applicationName} - idle");
     }
 
-    public ToolStripMenuItem StatusItem => _statusItem;
+    public NativeMenuItem StatusItem => _statusItem;
 
-    public ToolStripMenuItem StartItem => _startItem;
+    public NativeMenuItem StartItem => _startItem;
 
-    public ToolStripMenuItem StopItem => _stopItem;
+    public NativeMenuItem StopItem => _stopItem;
 
-    public ToolStripMenuItem PauseItem => _pauseItem;
+    public NativeMenuItem PauseItem => _pauseItem;
 
-    public ToolStripMenuItem EmergencyItem => _emergencyItem;
+    public NativeMenuItem EmergencyItem => _emergencyItem;
 
     public void UpdateState(bool emulationStarted, bool translationPaused)
     {
@@ -104,11 +100,11 @@ public sealed class TrayIconService : IDisposable
             return;
         }
 
-        _startItem.Enabled = !emulationStarted;
-        _stopItem.Enabled = emulationStarted;
-        _pauseItem.Enabled = emulationStarted;
-        _pauseItem.Checked = translationPaused;
-        _emergencyItem.Enabled = emulationStarted;
+        _startItem.IsEnabled = !emulationStarted;
+        _stopItem.IsEnabled = emulationStarted;
+        _pauseItem.IsEnabled = emulationStarted;
+        _pauseItem.IsChecked = translationPaused;
+        _emergencyItem.IsEnabled = emulationStarted;
     }
 
     public void UpdateStatus(string status)
@@ -119,51 +115,25 @@ public sealed class TrayIconService : IDisposable
         }
 
         var text = string.IsNullOrWhiteSpace(status) ? "Bread" : status.Trim();
-        // The menu can show the full line; the tray tooltip is capped by the shell.
-        _statusItem.Text = text;
-        _notifyIcon.Text = Truncate(text);
+        _statusItem.Header = text;
+        _trayIcon.ToolTipText = Truncate(text);
     }
 
-    public void ShowCriticalError(string title, string message)
+    public void ShowCriticalError(string title, string message) => ShowNotice(title, message);
+
+    public void ShowUpdateAvailable(string title, string message) => ShowNotice(title, message);
+
+    public void ShowPendingApproval(string title, string message) => ShowNotice(title, message);
+
+    private void ShowNotice(string title, string message)
     {
         if (_disposed)
         {
             return;
         }
 
-        _notifyIcon.ShowBalloonTip(
-            5000,
-            title,
-            message,
-            ToolTipIcon.Error);
-    }
-
-    public void ShowUpdateAvailable(string title, string message)
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _notifyIcon.ShowBalloonTip(
-            8000,
-            title,
-            message,
-            ToolTipIcon.Info);
-    }
-
-    public void ShowPendingApproval(string title, string message)
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _notifyIcon.ShowBalloonTip(
-            8000,
-            title,
-            message,
-            ToolTipIcon.Info);
+        _statusItem.Header = string.IsNullOrWhiteSpace(message) ? title : $"{title}: {message}";
+        _trayIcon.ToolTipText = Truncate(string.IsNullOrWhiteSpace(message) ? title : $"{title} - {message}");
     }
 
     public void Dispose()
@@ -174,10 +144,15 @@ public sealed class TrayIconService : IDisposable
         }
 
         _disposed = true;
-        _notifyIcon.Visible = false;
-        _notifyIcon.Dispose();
-        _menu.Dispose();
-        _icon?.Dispose();
+        _trayIcon.IsVisible = false;
+        var application = Application.Current;
+        if (application is not null)
+        {
+            var icons = TrayIcon.GetIcons(application);
+            icons?.Remove(_trayIcon);
+        }
+
+        _trayIcon.Dispose();
     }
 
     private static string Truncate(string text)

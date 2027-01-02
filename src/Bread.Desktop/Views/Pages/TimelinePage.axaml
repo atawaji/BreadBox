@@ -1,0 +1,232 @@
+<UserControl x:Class="Bread.Desktop.Views.Pages.TimelinePage"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Bread.Desktop.Controls"
+             xmlns:shadui="clr-namespace:ShadUI;assembly=ShadUI"
+             Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+    <Grid Margin="{StaticResource PageContentPadding}"
+          MaxWidth="{StaticResource PageContentMaxWidth}"
+          HorizontalAlignment="Stretch">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <StackPanel Classes="PageHeader">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Classes="PageTitleText" Text="Timeline" />
+                <Border Classes="Badge" Margin="12,0,0,0">
+                    <TextBlock FontSize="11" Text="{Binding RecordingBadgeText}" />
+                </Border>
+            </StackPanel>
+            <TextBlock Classes="PageSubtitleText"
+                          Text="Opt-in motion timeline of input transitions, mouse movement, mapping decisions, requested versus emitted analogue output, controller output and trajectory transitions. Recording only runs after you press Start and never blocks input processing." />
+            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                <TextBlock FontSize="12"
+                              Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
+                              Text="{Binding StatusMessage}" />
+                <TextBlock Margin="8,0,0,0"
+                              FontSize="12"
+                              FontWeight="SemiBold"
+                              Foreground="{DynamicResource SystemFillColorCautionBrush}"
+                              Text="Error"
+                              IsVisible="{Binding IsStatusError}" />
+            </StackPanel>
+            <StackPanel Classes="ActionRow">
+                <Button Content="Start recording"
+                           Command="{Binding StartCommand}"
+                           shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Record24}"
+                           Margin="0,0,12,0"
+                           ToolTip.Tip="Explicitly begin capturing timeline events." Classes="Primary"/>
+                <Button Content="Stop"
+                           Command="{Binding StopCommand}"
+                           shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Stop24}"
+                           Margin="0,0,12,0"
+                           ToolTip.Tip="Stop capturing; captured events stay available for inspection and export." Classes="Secondary"/>
+                <Button Content="Clear"
+                           Command="{Binding ClearCommand}"
+                           shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Delete24}"
+                           ToolTip.Tip="Remove all captured timeline events and counters." Classes="Destructive"/>
+            </StackPanel>
+        </StackPanel>
+
+        <!-- Filters -->
+        <Border Grid.Row="1" Classes="SectionCard">
+            <StackPanel>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="16" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="16" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <StackPanel Grid.Row="0" Grid.Column="0">
+                        <TextBlock Classes="FieldLabel" Text="Category" />
+                        <ComboBox ItemsSource="{Binding CategoryOptions}"
+                                  controls:ItemsControlAssist.DisplayMemberPath="Label"
+                                  SelectedItem="{Binding SelectedCategory, Mode=TwoWay}"
+                                  ToolTip.Tip="Filter events by timeline category." />
+                    </StackPanel>
+                    <StackPanel Grid.Row="0" Grid.Column="2">
+                        <TextBlock Classes="FieldLabel" Text="Device" />
+                        <TextBox Text="{Binding DeviceFilter, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip.Tip="Substring match on device name or id, for example Keyboard or mouse-11." />
+                    </StackPanel>
+                    <StackPanel Grid.Row="0" Grid.Column="4">
+                        <TextBlock Classes="FieldLabel" Text="Input" />
+                        <TextBox Text="{Binding InputFilter, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip.Tip="Substring match on input, for example Key.W or Button." />
+                    </StackPanel>
+                    <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,16,0,0">
+                        <TextBlock Classes="FieldLabel" Text="Virtual control" />
+                        <TextBox Text="{Binding VirtualControlFilter, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip.Tip="Substring match on virtual control, for example Button.A or Right stick." />
+                    </StackPanel>
+                    <StackPanel Grid.Row="1" Grid.Column="2" Margin="0,16,0,0">
+                        <TextBlock Classes="FieldLabel" Text="Profile" />
+                        <TextBox Text="{Binding ProfileFilter, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip.Tip="Substring match on mapping profile id." />
+                    </StackPanel>
+                    <StackPanel Grid.Row="1" Grid.Column="4" Margin="0,16,0,0">
+                        <TextBlock Classes="FieldLabel" Text="Search detail" />
+                        <TextBox Text="{Binding SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip.Tip="Substring search across detail, phase, input and virtual control." />
+                    </StackPanel>
+                </Grid>
+                <Grid Margin="0,16,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock VerticalAlignment="Center"
+                                  Classes="CaptionText"
+                                  Text="{Binding CapacityText}" />
+                    <Button Grid.Column="1"
+                               Content="Refresh"
+                               Command="{Binding RefreshCommand}"
+                               shadui:ButtonAssist.Icon="{controls:SymbolIconExtension ArrowClockwise24}"
+                               Margin="16,0,0,0"
+                               ToolTip.Tip="Rebuild the timeline grid from the host recorder now." Classes="Secondary"/>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- Events and detail/export -->
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="3*" />
+                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="2*" />
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Classes="SectionCard">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <TextBlock Margin="0,0,0,8"
+                                  Classes="CaptionText"
+                                  FontWeight="SemiBold"
+                                  Text="{Binding StatsText}" />
+                    <ListBox Grid.Row="1"
+                             ItemsSource="{Binding Events}"
+                             SelectedItem="{Binding SelectedEvent, Mode=TwoWay}"
+                             SelectionMode="Single"
+                             BorderThickness="0"
+                             Background="Transparent"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Margin="0,2"
+                                              Classes="MonoText"
+                                              TextWrapping="Wrap"
+                                              Text="{Binding SummaryText}" />
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <TextBlock Grid.Row="1"
+                                  HorizontalAlignment="Center"
+                                  VerticalAlignment="Center"
+                                  Classes="EmptyState"
+                                  Text="No timeline events match the current filters. Press Start recording, then generate input, mapping, analogue or trajectory activity."
+                                  IsVisible="{Binding HasEvents, Converter={StaticResource InverseBool}}" />
+                </Grid>
+            </Border>
+
+            <ScrollViewer Grid.Column="2"
+                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                          ScrollViewer.VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <Border Classes="SectionCard">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <controls:SymbolIcon Symbol="History24"
+                                               FontSize="18"
+                                               Margin="0,0,8,0"
+                                               VerticalAlignment="Center"
+                                               Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                                <TextBlock Classes="SectionTitleText" Text="Selected event" />
+                            </StackPanel>
+                            <TextBlock Margin="0,12,0,0"
+                                          Classes="MonoText"
+                                          TextWrapping="Wrap"
+                                          Text="{Binding SelectedEventDetail}" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Classes="SectionCard">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <controls:SymbolIcon Symbol="ArrowDownload24"
+                                               FontSize="18"
+                                               Margin="0,0,8,0"
+                                               VerticalAlignment="Center"
+                                               Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                                <TextBlock Classes="SectionTitleText" Text="Export JSON" />
+                            </StackPanel>
+                            <TextBlock Margin="0,16,0,0"
+                                          Classes="FieldLabel"
+                                          Text="Export file path" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="8" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0"
+                                         Text="{Binding ExportPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         ToolTip.Tip="Destination JSON file. Parent folders are created on export." />
+                                <Button x:Name="BrowseExportButton"
+                                           Grid.Column="2"
+                                           Content="Browse"
+                                           Click="OnBrowseExportClick"
+                                           ToolTip.Tip="Choose the export destination with the Windows save dialog." Classes="Secondary"/>
+                            </Grid>
+                            <CheckBox Margin="0,16,0,0"
+                                      Content="Include raw device identifiers"
+                                      IsChecked="{Binding IncludeDeviceIdentifiers, Mode=TwoWay}"
+                                      ToolTip.Tip="Off by default: device names and ids are replaced by device-1, device-2, ... in the export. Enable only for an explicit raw export." />
+                            <TextBlock Margin="0,8,0,0"
+                                          Classes="CaptionText"
+                                          Text="{Binding ExportRedactionText}" />
+                            <Button Margin="0,16,0,0"
+                                       HorizontalAlignment="Stretch"
+                                       Content="Export filtered timeline"
+                                       Command="{Binding ExportCommand}"
+                                       shadui:ButtonAssist.Icon="{controls:SymbolIconExtension ArrowDownload24}"
+                                       ToolTip.Tip="Write the currently filtered events to the export path as versioned JSON." Classes="Primary"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
+</UserControl>

@@ -1,0 +1,35 @@
+<UserControl x:Class="Bread.Aim.UI.Pages.LogsPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d"
+             d:DesignHeight="600" d:DesignWidth="820">
+    <Grid Margin="20,16,20,16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,10">
+            <TextBlock Text="Application Log" FontFamily="Segoe UI Variable Display" FontWeight="SemiBold"
+                       FontSize="22" Foreground="{StaticResource FluentTextPrimary}" VerticalAlignment="Center" Margin="2,0,16,0" />
+            <Button x:Name="ClearButton" Style="{StaticResource FluentStandardButton}" Content="Clear" Click="Clear_Click" Margin="0,0,8,0" />
+            <Button x:Name="DebugPanelButton" Style="{StaticResource FluentStandardButton}" Content="Debug Log Panel" Click="DebugPanel_Click" Margin="0,0,8,0" />
+            <Button x:Name="OpenFolderButton" Style="{StaticResource FluentStandardButton}" Content="Open Log Folder" Click="OpenFolder_Click" />
+        </StackPanel>
+        <Border Grid.Row="1" Style="{StaticResource FluentCard}" Padding="0">
+            <TextBox x:Name="LogBox"
+                     IsReadOnly="True"
+                     AcceptsReturn="True"
+                     TextWrapping="NoWrap"
+                     VerticalScrollBarVisibility="Auto"
+                     HorizontalScrollBarVisibility="Auto"
+                     BorderThickness="0"
+                     Background="Transparent"
+                     Foreground="{StaticResource FluentTextPrimary}"
+                     FontFamily="Cascadia Mono,Consolas"
+                     FontSize="12"
+                     Padding="10" />
+        </Border>
+    </Grid>
+</UserControl>

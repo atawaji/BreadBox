@@ -1,0 +1,393 @@
+<UserControl x:Class="Bread.Desktop.Views.Pages.ControllerTestingPage"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Bread.Desktop.Controls"
+             xmlns:shadui="clr-namespace:ShadUI;assembly=ShadUI"
+             xmlns:components="clr-namespace:Bread.Desktop.Views.Pages.Components"
+             Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+    <ScrollViewer ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                  ScrollViewer.VerticalScrollBarVisibility="Auto">
+        <StackPanel MaxWidth="{StaticResource PageContentMaxWidth}"
+                    Margin="{StaticResource PageContentPadding}"
+                    HorizontalAlignment="Stretch">
+            <StackPanel Classes="PageHeader">
+                <TextBlock Classes="PageTitleText" Text="Controller Testing" />
+                <TextBlock Classes="PageSubtitleText"
+                              Text="Inspect each virtual controller slot in real time: the 3D controller lights up with live output, raw and normalized axes update continuously, and every virtual control is traced back to the physical input that drove it. Recordings replay only as a simulation and reports export to JSON or Markdown." />
+            </StackPanel>
+
+            <!-- Slot selector, identity and live/simulated badge. -->
+            <Border Classes="SectionCard">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                        <TextBlock Classes="FieldLabel" Text="Slot" />
+                        <ComboBox Width="96"
+                                  ItemsSource="{Binding SlotNumbers}"
+                                  SelectedItem="{Binding SelectedSlotNumber}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Margin="16,0,8,0" VerticalAlignment="Center">
+                        <TextBlock FontWeight="SemiBold"
+                                      Text="{Binding ControllerName}"
+                                      TextTrimming="CharacterEllipsis" />
+                        <TextBlock 
+                                      FontSize="12"
+                                      Text="{Binding ControllerIdentity}"
+                                      TextTrimming="CharacterEllipsis"  Classes="SecondaryText"/>
+                    </StackPanel>
+                    <Border Grid.Column="2" Classes="Badge" Margin="8,0">
+                        <TextBlock FontSize="11" FontWeight="SemiBold" Text="{Binding ModeBadgeText}" />
+                    </Border>
+                    <StackPanel Grid.Column="3" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <TextBlock Classes="MetricLabel"
+                                      Margin="0,0,0,2"
+                                      HorizontalAlignment="Right"
+                                      Text="Update rate" />
+                        <TextBlock Classes="MetricValue"
+                                      Margin="0"
+                                      HorizontalAlignment="Right"
+                                      Text="{Binding UpdateRateText}" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Upper workspace: 3D controller on the left, live readouts on the right. -->
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="16" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Border Grid.Column="0" Classes="SectionCard">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="330" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <StackPanel Grid.Row="0" Margin="0,0,0,12">
+                            <TextBlock Classes="SectionTitleText" Text="{Binding ControllerName}" />
+                            <TextBlock  FontSize="11.5" Text="{Binding LayoutName}"  Classes="SecondaryText"/>
+                        </StackPanel>
+                        <components:ControllerVisualView Grid.Row="1" />
+                        <StackPanel Grid.Row="2" Margin="0,16,0,0">
+                            <TextBlock Classes="FieldLabel" Text="Selected control" />
+                            <TextBlock FontWeight="SemiBold" Text="{Binding SelectedControlTitle}" TextWrapping="Wrap" />
+                            <TextBlock 
+                                          FontSize="12"
+                                          TextWrapping="Wrap"
+                                          Text="{Binding SelectedControlStateText}"  Classes="SecondaryText"/>
+                            <TextBlock 
+                                          FontSize="12"
+                                          TextWrapping="Wrap"
+                                          Margin="0,4,0,0"
+                                          IsVisible="{Binding HasSelectedControl}"
+                                          Text="{Binding SelectedControlAttributionText}"  Classes="SecondaryText"/>
+                        </StackPanel>
+                        <TextBlock Grid.Row="3"
+                                      
+                                      FontSize="11.5"
+                                      Margin="0,8,0,0"
+                                      TextWrapping="Wrap"
+                                      Text="Click a control on the 3D model to inspect its virtual value and physical attribution. Highlights follow the displayed frame."  Classes="SecondaryText"/>
+                    </Grid>
+                </Border>
+
+                <StackPanel Grid.Column="2">
+                    <Border Classes="SectionCard">
+                        <StackPanel>
+                            <TextBlock Classes="SectionTitleText" Text="Connection status" />
+                            <TextBlock FontSize="13" TextWrapping="Wrap" Margin="0,8,0,0" Text="{Binding ConnectionStatusText}" />
+                            <TextBlock 
+                                          FontSize="12"
+                                          TextWrapping="Wrap"
+                                          Margin="0,4,0,0"
+                                          Text="{Binding FrameSourceText}"  Classes="SecondaryText"/>
+                            <TextBlock 
+                                          FontSize="12"
+                                          Margin="0,4,0,0"
+                                          Text="{Binding VirtualMaskSummary}"  Classes="SecondaryText"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Classes="SectionCard">
+                        <StackPanel>
+                            <TextBlock Classes="SectionTitleText" Text="Virtual output" />
+                            <ItemsControl ItemsSource="{Binding VirtualOutputRows}" Margin="0,8,0,0">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,4,0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="1.6*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0"
+                                                          
+                                                          FontSize="12.5"
+                                                          Text="{Binding Control}"  Classes="SecondaryText"/>
+                                            <TextBlock Grid.Column="1"
+                                                          Classes="MonoText"
+                                                          Text="{Binding Value}"
+                                                          TextWrapping="Wrap" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Classes="SectionCard">
+                        <StackPanel>
+                            <TextBlock Classes="SectionTitleText" Text="Stick and trigger axes (raw / normalized)" />
+                            <Grid Margin="0,8,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="1.2*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Classes="CaptionText" Text="Axis" />
+                                <TextBlock Grid.Column="1" Classes="CaptionText" Text="Raw" />
+                                <TextBlock Grid.Column="2" Classes="CaptionText" Text="Normalized" />
+                            </Grid>
+                            <ItemsControl ItemsSource="{Binding AxisRows}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,4,0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="1.2*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0"  FontSize="12.5" Text="{Binding Axis}"  Classes="SecondaryText"/>
+                                            <TextBlock Grid.Column="1" Classes="MonoText" Text="{Binding Raw}" />
+                                            <TextBlock Grid.Column="2" Classes="MonoText" Text="{Binding Normalized}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+
+            <!-- Physical input vs virtual output comparison. -->
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="16" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Border Grid.Column="0" Classes="SectionCard">
+                    <StackPanel>
+                        <TextBlock Classes="SectionTitleText" Text="Active physical inputs" />
+                        <TextBlock Classes="InlineEmptyState"
+                                      Margin="0,8,0,0"
+                                      IsVisible="{Binding HasPhysicalInputs, Converter={StaticResource InverseBool}}"
+                                      Text="No active physical inputs routed to this slot." />
+                        <ItemsControl ItemsSource="{Binding PhysicalInputRows}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel>
+                                        <Border Classes="SectionDivider" />
+                                        <StackPanel Margin="0,12,0,0">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" FontWeight="SemiBold" Text="{Binding Label}" />
+                                                <TextBlock Grid.Column="1" Classes="MonoText" Text="{Binding Value}" />
+                                            </Grid>
+                                            <TextBlock Classes="MonoText"
+                                                          Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                          TextTrimming="CharacterEllipsis"
+                                                          Text="{Binding InputId}" />
+                                            <TextBlock 
+                                                          FontSize="11.5"
+                                                          TextTrimming="CharacterEllipsis"
+                                                          Text="{Binding Device}"  Classes="SecondaryText"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
+                <Border Grid.Column="2" Classes="SectionCard">
+                    <StackPanel>
+                        <TextBlock Classes="SectionTitleText" Text="Physical input vs virtual output" />
+                        <TextBlock Classes="InlineEmptyState"
+                                      Margin="0,8,0,0"
+                                      IsVisible="{Binding HasComparisonRows, Converter={StaticResource InverseBool}}"
+                                      Text="No active virtual outputs on this slot." />
+                        <ItemsControl ItemsSource="{Binding ComparisonRows}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel>
+                                        <Border Classes="SectionDivider" />
+                                        <StackPanel Margin="0,12,0,0">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" FontWeight="SemiBold" Text="{Binding Label}" />
+                                                <TextBlock Grid.Column="1" Classes="MonoText" Text="{Binding VirtualValue}" />
+                                            </Grid>
+                                            <TextBlock 
+                                                          FontSize="12"
+                                                          TextWrapping="Wrap"
+                                                          Text="{Binding PhysicalInputs}"  Classes="SecondaryText"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Physical input attribution per virtual control. -->
+            <Border Classes="SectionCard">
+                <StackPanel>
+                    <TextBlock Classes="SectionTitleText" Text="Physical input attribution per virtual control" />
+                    <TextBlock Classes="InlineEmptyState"
+                                  Margin="0,8,0,0"
+                                  IsVisible="{Binding HasAttributionRows, Converter={StaticResource InverseBool}}"
+                                  Text="No active attributions for this slot." />
+                    <Grid Margin="0,16,0,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.2*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="1.5*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="1.4*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Classes="CaptionText" Text="Virtual control" />
+                        <TextBlock Grid.Column="1" Classes="CaptionText" Text="Physical input" />
+                        <TextBlock Grid.Column="2" Classes="CaptionText" Text="Physical input id" />
+                        <TextBlock Grid.Column="3" Classes="CaptionText" Text="Source" />
+                        <TextBlock Grid.Column="4" Classes="CaptionText" Text="Source id" />
+                        <TextBlock Grid.Column="5" Classes="CaptionText" Text="Device" />
+                    </Grid>
+                    <ItemsControl ItemsSource="{Binding AttributionRows}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,4,0,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="1.2*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="1.5*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="1.4*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" FontWeight="SemiBold" FontSize="12.5" Text="{Binding VirtualControl}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="1" FontSize="12.5" Text="{Binding PhysicalInput}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="2" Classes="MonoText" Text="{Binding PhysicalInputId}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding PhysicalInputId}" />
+                                    <TextBlock Grid.Column="3" FontSize="12.5" Text="{Binding Source}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="4" FontSize="12.5" Text="{Binding SourceId}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SourceId}" />
+                                    <TextBlock Grid.Column="5" Classes="MonoText" Text="{Binding DeviceKey}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding DeviceKey}" />
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <!-- Recording, simulation-only replay and report export. -->
+            <Border Classes="SectionCard">
+                <StackPanel>
+                    <TextBlock Classes="SectionTitleText" Text="Event recording, simulated replay and report export" />
+                    <TextBlock Classes="SectionBodyText"
+                                  Margin="0,4,0,0"
+                                  Text="Recordings stay in memory for the selected slot and are capped. Replay renders a simulated frame for this page only; it never writes to a virtual controller or game." />
+
+                    <StackPanel Classes="ActionRow">
+                        <Button Content="Start recording"
+                                   Command="{Binding StartRecordingCommand}"
+                                   Margin="0,0,8,0" Classes="Primary"/>
+                        <Button Content="Stop recording"
+                                   Command="{Binding StopRecordingCommand}"
+                                   Margin="0,0,8,0" Classes="Secondary"/>
+                        <Button Content="Cancel recording"
+                                   Command="{Binding CancelRecordingCommand}"
+                                   Margin="0,0,8,0" Classes="Secondary"/>
+                        <Button Content="Clear recording"
+                                   Command="{Binding ClearRecordingCommand}" Classes="Secondary"/>
+                    </StackPanel>
+                    <TextBlock FontSize="12.5"
+                                  TextWrapping="Wrap"
+                                  Margin="0,8,0,0"
+                                  Text="{Binding RecordingStatusText}" />
+
+                    <Border Classes="SectionDivider" />
+                    <StackPanel Classes="ActionRow">
+                        <Button Content="Start simulated replay"
+                                   Command="{Binding StartReplayCommand}"
+                                   Margin="0,0,8,0" Classes="Secondary"/>
+                        <Button Content="Stop replay"
+                                   Command="{Binding StopReplayCommand}" Classes="Secondary"/>
+                    </StackPanel>
+                    <TextBlock FontSize="12.5"
+                                  TextWrapping="Wrap"
+                                  Margin="0,8,0,0"
+                                  Text="{Binding ReplayStatusText}" />
+
+                    <Border Classes="SectionDivider" />
+                    <TextBlock Classes="FieldLabel" Margin="0,12,0,4" Text="Export test report (JSON)" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox Grid.Column="0"
+                                 Text="{Binding JsonExportPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip.Tip="Destination JSON report file. Parent folders are created on export." />
+                        <Button Grid.Column="2"
+                                   Content="Browse"
+                                   Click="OnBrowseJsonClick"
+                                   ToolTip.Tip="Choose the JSON report destination with the Windows save dialog." Classes="Secondary"/>
+                        <Button Grid.Column="4"
+                                   Content="Export JSON"
+                                   Command="{Binding ExportJsonCommand}" Classes="Secondary"/>
+                    </Grid>
+
+                    <TextBlock Classes="FieldLabel" Margin="0,16,0,4" Text="Export test report (Markdown)" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox Grid.Column="0"
+                                 Text="{Binding MarkdownExportPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip.Tip="Destination Markdown report file. Parent folders are created on export." />
+                        <Button Grid.Column="2"
+                                   Content="Browse"
+                                   Click="OnBrowseMarkdownClick"
+                                   ToolTip.Tip="Choose the Markdown report destination with the Windows save dialog." Classes="Secondary"/>
+                        <Button Grid.Column="4"
+                                   Content="Export Markdown"
+                                   Command="{Binding ExportMarkdownCommand}" Classes="Secondary"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

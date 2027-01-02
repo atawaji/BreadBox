@@ -1,6 +1,6 @@
 namespace Bread.Desktop.Views.Pages;
 
-using System.Windows.Controls;
+using Avalonia.Controls;
 
 /// <summary>
 /// Install &amp; Update page. All state and commands live on

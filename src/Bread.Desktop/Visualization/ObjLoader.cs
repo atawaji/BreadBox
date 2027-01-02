@@ -2,7 +2,6 @@ namespace Bread.Desktop.Visualization;
 
 using System.Globalization;
 using System.IO;
-using System.Windows.Media.Media3D;
 
 /// <summary>
 /// A triangulated, flat/shared-normal mesh parsed from a Wavefront OBJ file.

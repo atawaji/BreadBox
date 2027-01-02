@@ -4,13 +4,13 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.Windows;
 using Bread.Application;
 using Bread.Application.Integrations;
 using Bread.Application.Settings;
 using Bread.Core.Common;
 using Bread.Core.Settings;
 using Bread.Desktop.Commands;
+using Bread.Desktop.Services;
 
 /// <summary>One currently connected integration client shown on the Integrations page.</summary>
 public sealed class IntegrationConnectionItemViewModel
@@ -340,7 +340,7 @@ public sealed class IntegrationsViewModel : ObservableObject, IDisposable
         _setStatus = setStatus ?? throw new ArgumentNullException(nameof(setStatus));
         _dispatch = dispatch ?? throw new ArgumentNullException(nameof(dispatch));
         _settings = settingsService ?? throw new ArgumentNullException(nameof(settingsService));
-        _clipboardWriter = clipboardWriter ?? Clipboard.SetText;
+        _clipboardWriter = clipboardWriter ?? UiClipboard.SetText;
         _docsOpener = docsOpener ?? OpenWithShell;
 
         ToggleBridgeCommand = new RelayCommand(ToggleBridge, () => !IsBusy);

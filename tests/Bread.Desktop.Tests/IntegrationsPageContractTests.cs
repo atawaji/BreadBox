@@ -7,17 +7,18 @@ using Bread.Desktop.Views;
 using Bread.Desktop.Views.Pages;
 
 /// <summary>
-/// Locks the Integrations page XAML against the design tokens and the view model contract
-/// without loading WPF. Reads the snapshots copied next to the test assembly.
+/// Locks the Integrations page AXAML against the design tokens and the view model contract
+/// without loading the UI stack. Reads the snapshots copied next to the test assembly.
 /// </summary>
 public sealed class IntegrationsPageContractTests
 {
-    private static readonly XNamespace Wpf = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+    private static readonly XNamespace Avalonia = "https://github.com/avaloniaui";
     private static readonly XNamespace Xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
-    private static readonly XNamespace Ui = "http://schemas.lepo.co/wpfui/2022/xaml";
+    private static readonly XNamespace ShadUi = "clr-namespace:ShadUI;assembly=ShadUI";
+    private static readonly XNamespace Controls = "clr-namespace:Bread.Desktop.Controls";
 
-    private static readonly Lazy<XDocument> Page = new(() => Load("IntegrationsPage.xaml"), LazyThreadSafetyMode.ExecutionAndPublication);
-    private static readonly Lazy<XDocument> MainWindow = new(() => Load("MainWindow.xaml"), LazyThreadSafetyMode.ExecutionAndPublication);
+    private static readonly Lazy<XDocument> Page = new(() => Load("IntegrationsPage.axaml"), LazyThreadSafetyMode.ExecutionAndPublication);
+    private static readonly Lazy<XDocument> MainWindow = new(() => Load("MainWindow.axaml"), LazyThreadSafetyMode.ExecutionAndPublication);
 
     private static XDocument Load(string fileName)
     {
@@ -34,8 +35,15 @@ public sealed class IntegrationsPageContractTests
 
     private static string LocalName(XElement element) => element.Name.LocalName;
 
-    private static bool IsUiElement(XElement element, string localName) =>
-        element.Name.Namespace == Ui && element.Name.LocalName == localName;
+    private static bool IsAvaloniaElement(XElement element, string localName) =>
+        element.Name.Namespace == Avalonia && element.Name.LocalName == localName;
+
+    private static IReadOnlyList<string> ElementClasses(XElement element) =>
+        ((string?)element.Attribute("Classes") ?? string.Empty)
+            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+
+    private static bool HasClass(XElement element, string className) =>
+        ElementClasses(element).Contains(className, StringComparer.Ordinal);
 
     /// <summary>
     /// Splits markup-extension arguments on top-level commas only: commas inside nested
@@ -177,7 +185,7 @@ public sealed class IntegrationsPageContractTests
         foreach (var (element, attribute, rawPath) in BindingPaths(document))
         {
             var path = NormalizePath(rawPath);
-            var template = element.Ancestors(Wpf + "DataTemplate").FirstOrDefault();
+            var template = element.Ancestors(Avalonia + "DataTemplate").FirstOrDefault();
             if (path.Length == 0)
             {
                 if (attribute.Name.LocalName != "CommandParameter" || template is null)
@@ -232,7 +240,7 @@ public sealed class IntegrationsPageContractTests
                 continue;
             }
 
-            var itemsControl = template.Ancestors(Wpf + "ItemsControl").FirstOrDefault();
+            var itemsControl = template.Ancestors(Avalonia + "ItemsControl").FirstOrDefault();
             if (itemsControl is null)
             {
                 errors.Add($"Item template binding '{rawPath}' has no enclosing ItemsControl.");
@@ -273,7 +281,7 @@ public sealed class IntegrationsPageContractTests
         Assert.Equal("UserControl", LocalName(Root));
         Assert.Equal("Bread.Desktop.Views.Pages.IntegrationsPage", (string?)Root.Attribute(Xaml + "Class"));
 
-        var grid = Root.Elements(Wpf + "Grid").Single();
+        var grid = Root.Elements(Avalonia + "Grid").Single();
         Assert.Equal("{StaticResource PageContentPadding}", Attr(grid, "Margin"));
         Assert.Equal("{StaticResource PageContentMaxWidth}", Attr(grid, "MaxWidth"));
         Assert.Equal("Stretch", Attr(grid, "HorizontalAlignment"));
@@ -283,13 +291,13 @@ public sealed class IntegrationsPageContractTests
     public void Header_BindsTitleAndSubtitleStyles()
     {
         var title = AllElements().Single(element =>
-            IsUiElement(element, "TextBlock")
-            && Attr(element, "Style") == "{StaticResource PageTitleText}");
+            IsAvaloniaElement(element, "TextBlock")
+            && HasClass(element, "PageTitleText"));
         Assert.Equal("Integrations", Attr(title, "Text"));
 
         var subtitle = AllElements().Single(element =>
-            IsUiElement(element, "TextBlock")
-            && Attr(element, "Style") == "{StaticResource PageSubtitleText}");
+            IsAvaloniaElement(element, "TextBlock")
+            && HasClass(element, "PageSubtitleText"));
         Assert.Contains("named-pipe", Attr(subtitle, "Text"));
     }
 
@@ -382,7 +390,7 @@ public sealed class IntegrationsPageContractTests
     public void Validator_ReportsTypoTemplateBindingBehindNamedArgumentFirst()
     {
         var doc = ParseXaml("""
-            <UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+            <UserControl xmlns="https://github.com/avaloniaui">
               <ItemsControl ItemsSource="{Binding Integrations.PendingRequests}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate>
@@ -403,7 +411,7 @@ public sealed class IntegrationsPageContractTests
     public void Validator_ReportsTypoPageBinding()
     {
         var doc = ParseXaml("""
-            <UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+            <UserControl xmlns="https://github.com/avaloniaui">
               <TextBlock Text="{Binding Integrations.StateTextTypo}" />
             </UserControl>
             """);
@@ -418,14 +426,14 @@ public sealed class IntegrationsPageContractTests
     public void Validator_ReportsBareBindingOutsideCommandParameterAndOutsideTemplate()
     {
         var outsideTemplate = ParseXaml("""
-            <UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+            <UserControl xmlns="https://github.com/avaloniaui">
               <TextBlock Text="{Binding}" />
             </UserControl>
             """);
         Assert.NotEmpty(ValidatePageBindings(outsideTemplate).Errors);
 
         var wrongAttribute = ParseXaml("""
-            <UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+            <UserControl xmlns="https://github.com/avaloniaui">
               <ItemsControl ItemsSource="{Binding Integrations.Grants}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate>
@@ -438,7 +446,7 @@ public sealed class IntegrationsPageContractTests
         Assert.NotEmpty(ValidatePageBindings(wrongAttribute).Errors);
 
         var valid = ParseXaml("""
-            <UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+            <UserControl xmlns="https://github.com/avaloniaui">
               <ItemsControl ItemsSource="{Binding Integrations.Grants}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate>
@@ -461,110 +469,83 @@ public sealed class IntegrationsPageContractTests
     }
 
     [Fact]
-    public void Styles_UseThemeTokensOnTheRightTargets()
+    public void Styles_UseSharedClassesOnTheRightTargets()
     {
-        var textStyles = new HashSet<string>
+        var textClasses = new HashSet<string>
         {
             "PageTitleText", "PageSubtitleText", "SectionTitleText", "SectionBodyText", "CaptionText",
             "FieldLabel", "MonoText", "MetricLabel", "MetricValue", "EmptyState", "InlineEmptyState",
             "StatusPillText",
         };
-        var buttonStyles = new HashSet<string> { "PagePrimaryButton", "PageActionButton", "PageDangerButton" };
-        var allowedButtonStyles = new HashSet<string> { "PagePrimaryButton", "PageActionButton", "PageDangerButton" };
 
         foreach (var element in AllElements())
         {
-            var style = Attr(element, "Style");
-            var targetType = Attr(element, "TargetType");
-            var key = style ?? targetType;
-            if (key is not null
-                && key.StartsWith("{StaticResource ", StringComparison.Ordinal)
-                && key.EndsWith("}", StringComparison.Ordinal))
+            foreach (var cssClass in ElementClasses(element))
             {
-                var resource = key["{StaticResource ".Length..^1];
-                if (textStyles.Contains(resource))
+                if (textClasses.Contains(cssClass))
                 {
                     Assert.True(
-                        IsUiElement(element, "TextBlock"),
-                        $"Text style '{resource}' must only be applied to ui:TextBlock, found on '{LocalName(element)}'.");
+                        IsAvaloniaElement(element, "TextBlock"),
+                        $"Text class '{cssClass}' must only be applied to TextBlock, found on '{LocalName(element)}'.");
                 }
 
-                if (buttonStyles.Contains(resource))
-                {
-                    Assert.True(
-                        IsUiElement(element, "Button"),
-                        $"Button style '{resource}' must only be applied to ui:Button, found on '{LocalName(element)}'.");
-                }
-
-                if (resource == "SectionCard")
+                if (cssClass == "SectionCard" || cssClass == "SectionDivider")
                 {
                     Assert.Equal("Border", LocalName(element));
                 }
 
-                if (resource == "PageHeader" || resource == "ActionRow")
+                if (cssClass == "PageHeader" || cssClass == "ActionRow")
                 {
                     Assert.Equal("StackPanel", LocalName(element));
                 }
-            }
-        }
 
-        // Local styles derived from BasedOn must keep the token style on the right element type.
-        foreach (var style in AllElements().Where(element => element.Name == Wpf + "Style"))
-        {
-            var basedOn = Attr(style, "BasedOn");
-            if (basedOn is null)
-            {
-                continue;
+                if (cssClass is "StatusDot" or "StatusPill" or "Badge")
+                {
+                    Assert.True(
+                        LocalName(element) is "Ellipse" or "Border",
+                        $"Class '{cssClass}' must only be applied to Ellipse or Border, found on '{LocalName(element)}'.");
+                }
             }
 
-            Assert.StartsWith("{StaticResource ", basedOn, StringComparison.Ordinal);
-            if (basedOn == "{StaticResource InlineEmptyState}")
-            {
-                Assert.Equal("{x:Type ui:TextBlock}", Attr(style, "TargetType"));
-            }
-            else if (basedOn == "{StaticResource MetricValue}")
-            {
-                Assert.Equal("{x:Type ui:TextBlock}", Attr(style, "TargetType"));
-            }
+            Assert.Null(Attr(element, "Style"));
         }
     }
 
     [Fact]
-    public void Buttons_UseSharedStylesAndRealCommands()
+    public void Buttons_UseSharedClassesAndRealCommands()
     {
-        var buttons = AllElements().Where(element => IsUiElement(element, "Button")).ToList();
+        var buttons = AllElements().Where(element => IsAvaloniaElement(element, "Button")).ToList();
         Assert.NotEmpty(buttons);
 
-        var allowed = new HashSet<string> { "PagePrimaryButton", "PageActionButton", "PageDangerButton" };
+        var allowed = new HashSet<string> { "Primary", "Secondary", "Destructive", "Outline" };
         foreach (var button in buttons)
         {
-            var style = Attr(button, "Style");
             Assert.True(
-                style is not null && allowed.Contains(style["{StaticResource ".Length..^1]),
-                $"ui:Button '{Attr(button, "Content")}' must use a Page*Button style, found '{style}'.");
+                ElementClasses(button).Any(allowed.Contains),
+                $"Button '{Attr(button, "Content")}' must use a ShadUI button variant class, found '{Attr(button, "Classes")}'.");
             var command = Attr(button, "Command");
             Assert.True(
                 command is not null && command.Contains("Command", StringComparison.Ordinal),
-                $"ui:Button '{Attr(button, "Content")}' must bind a command.");
+                $"Button '{Attr(button, "Content")}' must bind a command.");
         }
 
-        var primaryCount = buttons.Count(button => Attr(button, "Style") == "{StaticResource PagePrimaryButton}");
-        Assert.True(primaryCount >= 2, "Expected the bridge toggle and per-request Approve to use the primary style.");
+        var primaryCount = buttons.Count(button => HasClass(button, "Primary"));
+        Assert.True(primaryCount >= 2, "Expected the bridge toggle and per-request Approve to use the primary class.");
     }
 
     [Fact]
     public void Inputs_AreBoundAndLabelled()
     {
-        var textBox = Assert.Single(AllElements(), element => element.Name == Wpf + "TextBox");
+        var textBox = Assert.Single(AllElements(), element => element.Name == Avalonia + "TextBox");
         Assert.Contains("Integrations.TargetProcess", Attr(textBox, "Text"));
         Assert.Equal("{Binding Integrations.CanEditTargetProcess}", Attr(textBox, "IsEnabled"));
         Assert.False(string.IsNullOrWhiteSpace(Attr(textBox, "AutomationProperties.Name")));
 
-        var checkBox = Assert.Single(AllElements(), element => element.Name == Wpf + "CheckBox");
+        var checkBox = Assert.Single(AllElements(), element => element.Name == Avalonia + "CheckBox");
         Assert.Contains("Integrations.AutoStart", Attr(checkBox, "IsChecked"));
         Assert.Equal("{Binding Integrations.CanEditAutoStart}", Attr(checkBox, "IsEnabled"));
         Assert.False(string.IsNullOrWhiteSpace(Attr(checkBox, "AutomationProperties.Name")));
-        Assert.NotNull(checkBox.Element(Wpf + "TextBlock"));
+        Assert.NotNull(checkBox.Element(Avalonia + "TextBlock"));
     }
 
     [Fact]
@@ -590,7 +571,7 @@ public sealed class IntegrationsPageContractTests
     {
         foreach (var element in AllElements())
         {
-            if (element.Name == Wpf + "Border")
+            if (element.Name == Avalonia + "Border")
             {
                 Assert.Null(Attr(element, "Background"));
             }
@@ -608,7 +589,7 @@ public sealed class IntegrationsPageContractTests
     [Fact]
     public void MainWindow_NavigationListsIntegrationsBetweenMaskingAndDiagnosticsAsExpertOnly()
     {
-        var items = MainWindow.Value.Descendants(Ui + "NavigationViewItem").ToList();
+        var items = MainWindow.Value.Descendants(ShadUi + "SidebarItem").ToList();
         var names = items.Select(item => Attr(item, "Content")).ToList();
         var maskingIndex = names.IndexOf("Masking");
         var integrationsIndex = names.IndexOf("Integrations");
@@ -619,10 +600,9 @@ public sealed class IntegrationsPageContractTests
         Assert.True(diagnosticsIndex == integrationsIndex + 1, "Integrations must precede Diagnostics in the navigation list.");
 
         var item = items[integrationsIndex];
-        Assert.Equal("{x:Type pages:IntegrationsPage}", Attr(item, "TargetPageType"));
-        Assert.Equal("{ui:SymbolIcon PlugConnected24}", Attr(item, "Icon"));
-        Assert.Equal(
-            "{Binding IsExpertMode, Converter={StaticResource BoolToVisibility}}",
-            Attr(item, "Visibility"));
+        Assert.Equal("Integrations", Attr(item, "Tag"));
+        Assert.Equal("{Binding IsExpertMode}", Attr(item, "IsVisible"));
+        var icon = Assert.Single(item.Descendants(Controls + "SymbolIcon"));
+        Assert.Equal("PlugConnected24", Attr(icon, "Symbol"));
     }
 }

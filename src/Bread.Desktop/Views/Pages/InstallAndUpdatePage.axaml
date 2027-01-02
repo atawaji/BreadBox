@@ -1,0 +1,291 @@
+<UserControl x:Class="Bread.Desktop.Views.Pages.InstallAndUpdatePage"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Bread.Desktop.Controls"
+             xmlns:shadui="clr-namespace:ShadUI;assembly=ShadUI"
+             Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+    <ScrollViewer ScrollViewer.VerticalScrollBarVisibility="Auto"
+                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+        <StackPanel MaxWidth="{StaticResource PageContentMaxWidth}"
+                    Margin="{StaticResource PageContentPadding}"
+                    HorizontalAlignment="Stretch">
+            <StackPanel Classes="PageHeader">
+                <TextBlock Classes="PageTitleText" Text="Install &amp; Update" />
+                <TextBlock Classes="PageSubtitleText"
+                              Text="Installation verification, dependency checks, the explicitly consented driver wizard, release-channel updates, rollback and clean uninstall. Configuration is always preserved separately from program files." />
+            </StackPanel>
+
+            <!-- Installation, dependency validation and verification -->
+            <Border Classes="SectionCard">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <controls:SymbolIcon Symbol="Shield24"
+                                       FontSize="18"
+                                       Margin="0,0,8,0"
+                                       VerticalAlignment="Center" />
+                        <TextBlock Classes="SectionTitleText" Text="Installation and dependency verification" />
+                    </StackPanel>
+                    <TextBlock Margin="0,8,0,16"
+                                  Classes="CaptionText"
+                                  Text="Program files live in the install directory; configuration and update downloads live in the config directory. Uninstalling removes only the program files recorded in the manifest." />
+                    <TextBlock Classes="FieldLabel" Text="Install directory" />
+                    <TextBlock Margin="0,0,0,12"
+                                  Classes="MonoText"
+                                  Text="{Binding Updates.InstallDirectory, Mode=OneWay}"
+                                  TextWrapping="Wrap" />
+                    <TextBlock Classes="FieldLabel" Text="Configuration directory" />
+                    <TextBlock Margin="0,0,0,16"
+                                  Classes="MonoText"
+                                  Text="{Binding Updates.ConfigDirectory, Mode=OneWay}"
+                                  TextWrapping="Wrap" />
+                    <TextBlock Margin="0"
+                                  Classes="MetricValue"
+                                  Text="{Binding Updates.InstalledSummary, Mode=OneWay}"
+                                  TextWrapping="Wrap" />
+                    <StackPanel Classes="ActionRow">
+                        <Button
+                                   Content="Refresh state"
+                                   Command="{Binding Updates.RefreshCommand}"
+                                   shadui:ButtonAssist.Icon="{controls:SymbolIconExtension ArrowSync24}" Classes="Secondary" AutomationProperties.Name="Refresh installation state" />
+                        <Button
+                                   Content="Verify installation files"
+                                   Command="{Binding Updates.VerifyInstallationCommand}"
+                                   shadui:ButtonAssist.Icon="{controls:SymbolIconExtension ShieldCheckmark24}"
+                                   Margin="12,0,0,0" Classes="Primary" AutomationProperties.Name="Verify installation files" />
+                    </StackPanel>
+                    <TextBlock Margin="0,16,0,0"
+                                  FontSize="12.5"
+                                  Text="{Binding Updates.VerificationStatus, Mode=OneWay}"
+                                  TextWrapping="Wrap" Classes="CaptionText" Classes.error="{Binding Updates.IsVerificationStatusError}">
+                    </TextBlock>
+                    <TextBlock Margin="0,16,0,0"
+                                  Classes="FieldLabel"
+                                  Text="{Binding Updates.DependencySummary, Mode=OneWay}" />
+                    <ItemsControl ItemsSource="{Binding Updates.Dependencies}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="0,1,0,0"
+                                        Padding="0,10">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Margin="0,0,12,0"
+                                                Padding="8,2"
+                                                CornerRadius="4"
+                                                VerticalAlignment="Top"
+                                                Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}">
+                                            <TextBlock FontSize="11"
+                                                          FontWeight="SemiBold"
+                                                          Text="{Binding StatusText}" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1">
+                                            <TextBlock FontWeight="SemiBold"
+                                                          Text="{Binding Name}"
+                                                          TextWrapping="Wrap" />
+                                            <TextBlock Margin="0,4,0,0"
+                                                          Classes="CaptionText"
+                                                          Text="{Binding Detail}" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Margin="0,16,0,0"
+                                  FontSize="12.5"
+                                  Text="{Binding Updates.InstallationStatus, Mode=OneWay}"
+                                  TextWrapping="Wrap" Classes="CaptionText" Classes.error="{Binding Updates.IsInstallationStatusError}">
+                    </TextBlock>
+                </StackPanel>
+            </Border>
+
+            <!-- Driver installation wizard (explicit consent) -->
+            <Border Classes="SectionCard">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <controls:SymbolIcon Symbol="Wrench24"
+                                       FontSize="18"
+                                       Margin="0,0,8,0"
+                                       VerticalAlignment="Center" />
+                        <TextBlock Classes="SectionTitleText" Text="Driver installation wizard" />
+                    </StackPanel>
+                    <TextBlock Margin="0,8,0,16"
+                                  Classes="CaptionText"
+                                  Text="Step 1: confirm the driver state and dependency checks above. Step 2: read the consent statement. Step 3: only after explicit consent install the HIDMaestro virtual controller driver; Windows asks for administrator approval. Driver removal is never automatic." />
+                    <TextBlock Margin="0,0,0,8"
+                                  Classes="MetricValue"
+                                  Text="{Binding Updates.DriverStateText, Mode=OneWay}"
+                                  TextWrapping="Wrap" />
+                    <CheckBox
+                              IsChecked="{Binding Updates.DriverInstallConsent, Mode=TwoWay}"
+                              IsEnabled="{Binding Updates.IsDriverMissing}" AutomationProperties.Name="Consent to install virtual controller driver">
+                        <TextBlock Text="I understand the virtual controller driver is required for emulation, that it needs administrator approval, and I explicitly consent to installing it now."
+                                   TextWrapping="Wrap" />
+                    </CheckBox>
+                    <StackPanel Classes="ActionRow">
+                        <Button
+                                   Content="Install virtual controller driver"
+                                   Command="{Binding Updates.InstallDriverCommand}"
+                                   shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Shield24}" Classes="Primary" AutomationProperties.Name="Install virtual controller driver" />
+                    </StackPanel>
+                    <TextBlock Margin="0,16,0,0"
+                                  FontSize="12.5"
+                                  Text="{Binding Updates.DriverWizardStatus, Mode=OneWay}"
+                                  TextWrapping="Wrap" Classes="CaptionText" Classes.error="{Binding Updates.IsDriverWizardStatusError}">
+                    </TextBlock>
+                </StackPanel>
+            </Border>
+
+            <!-- Updates -->
+            <Border Classes="SectionCard">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <controls:SymbolIcon Symbol="ArrowDownload24"
+                                       FontSize="18"
+                                       Margin="0,0,8,0"
+                                       VerticalAlignment="Center" />
+                        <TextBlock Classes="SectionTitleText" Text="Release updates" />
+                    </StackPanel>
+                    <TextBlock Margin="0,8,0,16"
+                                  Classes="CaptionText"
+                                  Text="Checking reads the release feed for the channel chosen in Settings > Updates. Downloading is bounded, the package SHA-256 is recorded, and the extracted Bread.exe must pass Authenticode (Valid signature, or explicitly allowed unsigned); invalid signatures are always refused." />
+                    <StackPanel>
+                        <TextBlock Classes="FieldLabel" Text="Installed build / channel" />
+                        <TextBlock FontWeight="SemiBold">
+                            <Run Text="Bread " /><Run Text="{Binding Updates.CurrentVersionText, Mode=OneWay}" /><Run Text=" - " /><Run Text="{Binding Updates.ChannelText, Mode=OneWay}" />
+                        </TextBlock>
+                        <TextBlock Margin="0,4,0,0"
+                                      Classes="CaptionText"
+                                      Text="{Binding Updates.CheckOnStartupText, Mode=OneWay}" />
+                    </StackPanel>
+                    <StackPanel Classes="ActionRow">
+                        <Button
+                                   Content="Check for updates"
+                                   Command="{Binding Updates.CheckForUpdatesCommand}"
+                                   shadui:ButtonAssist.Icon="{controls:SymbolIconExtension ArrowSync24}" Classes="Secondary" AutomationProperties.Name="Check for updates" />
+                    </StackPanel>
+                    <TextBlock Margin="0,16,0,0"
+                                  FontSize="12.5"
+                                  Text="{Binding Updates.UpdateStatus, Mode=OneWay}"
+                                  TextWrapping="Wrap" Classes="CaptionText" Classes.error="{Binding Updates.IsUpdateStatusError}">
+                    </TextBlock>
+                    <Border Classes="SectionDivider" />
+                    <StackPanel Margin="0,16,0,0">
+                        <TextBlock Classes="FieldLabel" Text="Latest release" />
+                        <TextBlock FontWeight="SemiBold"
+                                      Text="{Binding Updates.ReleaseDetailsText, Mode=OneWay}"
+                                      TextWrapping="Wrap" />
+                        <TextBlock Margin="0,4,0,0"
+                                      Classes="CaptionText"
+                                      Text="{Binding Updates.PackageDetailsText, Mode=OneWay}" />
+                        <TextBlock Margin="0,16,0,0"
+                                      Classes="FieldLabel"
+                                      Text="Release notes" />
+                        <TextBlock FontSize="12.5"
+                                      Text="{Binding Updates.ReleaseNotesText, Mode=OneWay}"
+                                      TextWrapping="Wrap" />
+                        <TextBlock Margin="0,8,0,0"
+                                      FontSize="11.5"
+                                      Text="No release notes were published for this release."
+                                      TextWrapping="Wrap"
+                                      Classes="SecondaryText"
+                                      IsVisible="{Binding Updates.HasReleaseNotes, Converter={StaticResource InverseBool}}" />
+                    </StackPanel>
+                    <CheckBox Margin="0,16,0,0"
+                              IsChecked="{Binding Updates.AllowUnsignedPackage, Mode=TwoWay}" AutomationProperties.Name="Allow unsigned package">
+                        <TextBlock Text="Allow a locally built unsigned package (Authenticode NotSigned only; a present but invalid signature is always refused)."
+                                   TextWrapping="Wrap" />
+                    </CheckBox>
+                    <StackPanel Classes="ActionRow">
+                        <Button
+                                   Content="Download, verify and install"
+                                   Command="{Binding Updates.DownloadAndInstallUpdateCommand}"
+                                   shadui:ButtonAssist.Icon="{controls:SymbolIconExtension ArrowDownload24}" Classes="Primary" AutomationProperties.Name="Download and install update" />
+                    </StackPanel>
+                    <ProgressBar Margin="0,16,0,0"
+                                 Height="6"
+                                 Maximum="100"
+                                 Value="{Binding Updates.DownloadProgress, Mode=OneWay}" />
+                    <TextBlock Margin="0,8,0,0"
+                                  Classes="CaptionText"
+                                  Text="{Binding Updates.DownloadProgressText, Mode=OneWay}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Rollback, uninstall and history -->
+            <Border Classes="SectionCard">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <controls:SymbolIcon Symbol="History24"
+                                       FontSize="18"
+                                       Margin="0,0,8,0"
+                                       VerticalAlignment="Center" />
+                        <TextBlock Classes="SectionTitleText" Text="Rollback, clean uninstall and history" />
+                    </StackPanel>
+                    <TextBlock Margin="0,8,0,16"
+                                  Classes="CaptionText"
+                                  Text="Rollback restores the previous version saved by the last upgrade. Uninstall removes only the program files recorded in the manifest and the install metadata; configuration, profiles and update downloads are preserved. Close running Bread instances before rolling back or uninstalling." />
+                    <TextBlock Margin="0,0,0,8"
+                                  Classes="MetricValue"
+                                  Text="{Binding Updates.RollbackSummary, Mode=OneWay}" />
+                    <StackPanel Classes="ActionRow">
+                        <Button
+                                   Content="Roll back to previous version"
+                                   Command="{Binding Updates.RollbackCommand}"
+                                   shadui:ButtonAssist.Icon="{controls:SymbolIconExtension ArrowUndo24}" Classes="Secondary" AutomationProperties.Name="Roll back to previous version" />
+                    </StackPanel>
+                    <CheckBox Margin="0,16,0,0"
+                              IsChecked="{Binding Updates.UninstallConsent, Mode=TwoWay}" AutomationProperties.Name="Confirm uninstall">
+                        <TextBlock Text="I understand uninstall removes the installed Bread program files from the install directory and keeps my configuration."
+                                   TextWrapping="Wrap" />
+                    </CheckBox>
+                    <StackPanel Classes="ActionRow">
+                        <Button
+                                   Content="Uninstall program files"
+                                   Command="{Binding Updates.UninstallCommand}"
+                                   shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Delete24}" Classes="Destructive" AutomationProperties.Name="Uninstall Bread program files" />
+                    </StackPanel>
+                    <TextBlock Margin="0,16,0,0"
+                                  Classes="FieldLabel"
+                                  Text="Install history" />
+                    <TextBlock Classes="InlineEmptyState"
+                                  Text="No install, upgrade, rollback or uninstall history recorded yet."
+                                  IsVisible="{Binding Updates.HasHistory, Converter={StaticResource InverseBool}}" />
+                    <ItemsControl ItemsSource="{Binding Updates.History}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="0,1,0,0"
+                                        Padding="0,10">
+                                    <StackPanel>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock FontWeight="SemiBold" Text="{Binding Action}" />
+                                            <TextBlock Grid.Column="1"
+                                                          Margin="12,0,0,0"
+                                                          Classes="CaptionText"
+                                                          Text="{Binding Channel}" />
+                                            <TextBlock Grid.Column="2"
+                                                          Classes="CaptionText"
+                                                          Text="{Binding TimestampUtc, StringFormat={}{0:yyyy-MM-dd HH:mm} UTC}" />
+                                        </Grid>
+                                        <TextBlock Margin="0,4,0,0"
+                                                      Classes="CaptionText"
+                                                      Text="{Binding Detail}" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

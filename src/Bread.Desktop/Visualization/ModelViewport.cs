@@ -1,15 +1,19 @@
 namespace Bread.Desktop.Visualization;
 
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Media.Media3D;
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Rendering.SceneGraph;
+using Avalonia.Skia;
+using SkiaSharp;
 
 /// <summary>
-/// Interactive WPF <see cref="Viewport3D"/> host with orbit/pan/zoom camera controls and
-/// ray-based part picking. Used by the visual mapper to display real 3D keyboard and
-/// controller models.
+/// Interactive Avalonia model host with orbit/pan/zoom camera controls and ray-based part
+/// picking. Renders the bundled OBJ models through a custom software-projected renderer so
+/// the visual mapper and controller tester keep real 3D keyboard, mouse and controller views.
 /// </summary>
 public sealed class ModelViewport : UserControl
 {
@@ -17,30 +21,19 @@ public sealed class ModelViewport : UserControl
     private const double MinPitchDegrees = 8.0;
     private const double MaxPitchDegrees = 86.0;
     private const double OrbitSensitivity = 0.32;
+    private const double NearPlane = 0.01;
 
-    private readonly Viewport3D _viewport = new() { ClipToBounds = true };
-    private readonly PerspectiveCamera _camera = new()
-    {
-        FieldOfView = FieldOfViewDegrees,
-        NearPlaneDistance = 0.01,
-        FarPlaneDistance = 100.0,
-    };
+    private static readonly Cursor ArrowCursor = new(StandardCursorType.Arrow);
+    private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
+    private static readonly Cursor SizeAllCursor = new(StandardCursorType.SizeAll);
 
-    private readonly ModelVisual3D _modelHost = new();
-    private readonly AmbientLight _ambientLight = new(Color.FromRgb(0x38, 0x3A, 0x42));
-    private readonly DirectionalLight _keyLight = new(Color.FromRgb(0xD0, 0xD2, 0xDA), new Vector3D(0, -1, -0.5));
-    private readonly DirectionalLight _fillLight = new(Color.FromRgb(0x58, 0x66, 0x82), new Vector3D(-0.4, -0.45, -0.8));
+    private static readonly Vector3D FillLightDirection = Normalize(new Vector3D(-0.4, -0.45, -0.8));
 
-    private readonly TextBlock _hoverText = new()
-    {
-        Foreground = Brushes.White,
-        FontSize = 12,
-        FontWeight = FontWeights.SemiBold,
-    };
-
+    private readonly ModelSurface _surface;
     private readonly Border _hoverBadge;
+    private readonly TextBlock _hoverText;
     private readonly TextBlock _messageText;
-    private readonly Dictionary<GeometryModel3D, VisualModelPart> _partLookup = new();
+    private readonly Button _resetButton;
 
     private VisualModel? _model;
     private double _defaultYaw;
@@ -51,26 +44,32 @@ public sealed class ModelViewport : UserControl
     private Point3D _target;
     private bool _hasUserView;
 
+    private Vector3D _cameraPosition;
+    private Vector3D _look = new(0, 0, -1);
+    private Vector3D _right = new(1, 0, 0);
+    private Vector3D _up = new(0, 1, 0);
+    private Vector3D _keyLightDirection = new(0, -1, -0.5);
+
     private VisualModelPart? _hoveredPart;
     private bool _leftDown;
     private bool _leftDragging;
     private Point _leftDownPosition;
     private Point _lastMousePosition;
     private MouseButton? _panButton;
+    private double _lastLeftPressTimestamp;
+    private Point _lastLeftPressPosition;
 
     public ModelViewport()
     {
         ClipToBounds = true;
         Focusable = false;
 
-        _viewport.Camera = _camera;
-        var sceneRoot = new ModelVisual3D();
-        sceneRoot.Children.Add(new ModelVisual3D { Content = _ambientLight });
-        sceneRoot.Children.Add(new ModelVisual3D { Content = _keyLight });
-        sceneRoot.Children.Add(new ModelVisual3D { Content = _fillLight });
-        sceneRoot.Children.Add(_modelHost);
-        _viewport.Children.Add(sceneRoot);
-
+        _hoverText = new TextBlock
+        {
+            Foreground = Brushes.White,
+            FontSize = 12,
+            FontWeight = FontWeight.SemiBold,
+        };
         _hoverBadge = new Border
         {
             Background = new SolidColorBrush(Color.FromArgb(0xEB, 0x1B, 0x24, 0x33)),
@@ -82,13 +81,13 @@ public sealed class ModelViewport : UserControl
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, 10, 0, 0),
             IsHitTestVisible = false,
-            Visibility = Visibility.Collapsed,
+            IsVisible = false,
             Child = _hoverText,
         };
 
         var hintText = new TextBlock
         {
-            Text = "Drag: orbit  ·  Right-drag: pan  ·  Scroll: zoom  ·  Double-click: reset",
+            Text = "Drag: orbit  \u00b7  Right-drag: pan  \u00b7  Scroll: zoom  \u00b7  Double-click: reset",
             Foreground = new SolidColorBrush(Color.FromRgb(0xDC, 0xE2, 0xEC)),
             FontSize = 11,
             TextAlignment = TextAlignment.Center,
@@ -105,26 +104,22 @@ public sealed class ModelViewport : UserControl
             Child = hintText,
         };
 
-        var resetLabel = new TextBlock
+        _resetButton = new Button
         {
-            Text = "Reset view",
+            Content = "Reset view",
             Foreground = Brushes.White,
-            FontSize = 11,
-        };
-        var resetButton = new Border
-        {
             Background = new SolidColorBrush(Color.FromArgb(0xE6, 0x22, 0x2D, 0x3E)),
             BorderBrush = new SolidColorBrush(Color.FromArgb(0x80, 0x7A, 0x8A, 0xA4)),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(10, 5, 10, 5),
+            FontSize = 11,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, 10, 10, 0),
-            Cursor = Cursors.Hand,
-            Child = resetLabel,
+            Cursor = HandCursor,
         };
-        resetButton.MouseLeftButtonDown += (_, e) =>
+        _resetButton.Click += (_, e) =>
         {
             ResetView();
             e.Handled = true;
@@ -140,24 +135,35 @@ public sealed class ModelViewport : UserControl
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             IsHitTestVisible = false,
-            Visibility = Visibility.Collapsed,
+            IsVisible = false,
         };
 
-        var root = new Grid { Background = Brushes.Transparent };
-        root.Children.Add(_viewport);
-        root.Children.Add(_messageText);
-        root.Children.Add(hintBar);
-        root.Children.Add(_hoverBadge);
-        root.Children.Add(resetButton);
-        Content = root;
-
-        Loaded += (_, _) =>
+        _surface = new ModelSurface(this);
+        _surface.SizeChanged += (_, _) =>
         {
-            if (_model is not null && !_hasUserView)
+            if (_model is null)
+            {
+                return;
+            }
+
+            if (_hasUserView)
+            {
+                UpdateCamera();
+                _surface.InvalidateVisual();
+            }
+            else
             {
                 ResetView();
             }
         };
+
+        var root = new Grid { Background = Brushes.Transparent };
+        root.Children.Add(_surface);
+        root.Children.Add(_messageText);
+        root.Children.Add(hintBar);
+        root.Children.Add(_hoverBadge);
+        root.Children.Add(_resetButton);
+        Content = root;
     }
 
     /// <summary>Raised when an interactive part is clicked; <see langword="null"/> means empty space.</summary>
@@ -175,17 +181,23 @@ public sealed class ModelViewport : UserControl
     /// </summary>
     public void SetModel(VisualModel? model, double defaultYawDegrees, double defaultPitchDegrees)
     {
+        if (_model is not null)
+        {
+            foreach (var part in _model.Parts)
+            {
+                part.Changed -= OnPartChanged;
+            }
+        }
+
         _model = model;
         _defaultYaw = defaultYawDegrees;
         _defaultPitch = defaultPitchDegrees;
-        _modelHost.Content = model?.Root;
 
-        _partLookup.Clear();
-        if (model is not null)
+        if (_model is not null)
         {
-            foreach (var part in model.Parts)
+            foreach (var part in _model.Parts)
             {
-                _partLookup[part.Geometry] = part;
+                part.Changed += OnPartChanged;
             }
         }
 
@@ -200,12 +212,12 @@ public sealed class ModelViewport : UserControl
         if (string.IsNullOrEmpty(message))
         {
             _messageText.Text = string.Empty;
-            _messageText.Visibility = Visibility.Collapsed;
+            _messageText.IsVisible = false;
         }
         else
         {
             _messageText.Text = message;
-            _messageText.Visibility = Visibility.Visible;
+            _messageText.IsVisible = true;
         }
     }
 
@@ -214,13 +226,13 @@ public sealed class ModelViewport : UserControl
     {
         if (string.IsNullOrEmpty(text))
         {
-            _hoverBadge.Visibility = Visibility.Collapsed;
+            _hoverBadge.IsVisible = false;
             _hoverText.Text = string.Empty;
             return;
         }
 
         _hoverText.Text = text;
-        _hoverBadge.Visibility = Visibility.Visible;
+        _hoverBadge.IsVisible = true;
     }
 
     /// <summary>Restores the fitted default camera view.</summary>
@@ -229,6 +241,7 @@ public sealed class ModelViewport : UserControl
         if (_model is null)
         {
             UpdateCamera();
+            _surface.InvalidateVisual();
             return;
         }
 
@@ -238,90 +251,85 @@ public sealed class ModelViewport : UserControl
         _pitch = _defaultPitch;
         _hasUserView = false;
         UpdateCamera();
+        _surface.InvalidateVisual();
     }
 
-    protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
-        base.OnRenderSizeChanged(sizeInfo);
+        base.OnPointerPressed(e);
         if (_model is null)
         {
             return;
         }
 
-        if (_hasUserView)
-        {
-            UpdateCamera();
-        }
-        else
-        {
-            ResetView();
-        }
-    }
+        var point = e.GetCurrentPoint(_surface);
+        var position = point.Position;
 
-    protected override void OnMouseDown(MouseButtonEventArgs e)
-    {
-        base.OnMouseDown(e);
-        if (_model is null)
+        if (point.Properties.IsLeftButtonPressed)
         {
-            return;
-        }
-
-        var position = e.GetPosition(_viewport);
-
-        if (e.ChangedButton == MouseButton.Left)
-        {
-            if (e.ClickCount >= 2)
+            var now = Stopwatch.GetTimestamp();
+            var elapsed = (now - _lastLeftPressTimestamp) / (double)Stopwatch.Frequency;
+            var repeated = elapsed <= 0.4
+                && Math.Abs(position.X - _lastLeftPressPosition.X) < 4.0
+                && Math.Abs(position.Y - _lastLeftPressPosition.Y) < 4.0;
+            if (repeated)
             {
+                _lastLeftPressTimestamp = 0;
                 ResetView();
                 e.Handled = true;
                 return;
             }
 
+            _lastLeftPressTimestamp = now;
+            _lastLeftPressPosition = position;
             _leftDown = true;
             _leftDragging = false;
             _leftDownPosition = position;
             _lastMousePosition = position;
-            CaptureMouse();
+            e.Pointer.Capture(this);
             e.Handled = true;
         }
-        else if (e.ChangedButton is MouseButton.Right or MouseButton.Middle)
+        else if (point.Properties.IsRightButtonPressed || point.Properties.IsMiddleButtonPressed)
         {
-            _panButton = e.ChangedButton;
+            _panButton = point.Properties.IsRightButtonPressed ? MouseButton.Right : MouseButton.Middle;
             _lastMousePosition = position;
-            CaptureMouse();
+            e.Pointer.Capture(this);
             UpdateCursor();
             e.Handled = true;
         }
     }
 
-    protected override void OnMouseMove(MouseEventArgs e)
+    protected override void OnPointerMoved(PointerEventArgs e)
     {
-        base.OnMouseMove(e);
+        base.OnPointerMoved(e);
         if (_model is null)
         {
             return;
         }
 
-        var position = e.GetPosition(_viewport);
+        var position = e.GetPosition(_surface);
 
         if (_panButton is not null)
         {
-            var delta = position - _lastMousePosition;
+            var deltaX = position.X - _lastMousePosition.X;
+            var deltaY = position.Y - _lastMousePosition.Y;
             _lastMousePosition = position;
-            PanBy(delta);
+            PanBy(deltaX, deltaY);
             e.Handled = true;
             return;
         }
 
         if (_leftDown)
         {
-            var delta = position - _lastMousePosition;
+            var deltaX = position.X - _lastMousePosition.X;
+            var deltaY = position.Y - _lastMousePosition.Y;
             _lastMousePosition = position;
 
             if (!_leftDragging)
             {
-                var moved = position - _leftDownPosition;
-                if (Math.Abs(moved.X) < 4.0 && Math.Abs(moved.Y) < 4.0)
+                var movedX = position.X - _leftDownPosition.X;
+                var movedY = position.Y - _leftDownPosition.Y;
+                if (Math.Abs(movedX) < 4.0 && Math.Abs(movedY) < 4.0)
                 {
                     return;
                 }
@@ -331,10 +339,11 @@ public sealed class ModelViewport : UserControl
                 UpdateCursor();
             }
 
-            _yaw -= delta.X * OrbitSensitivity;
-            _pitch = Math.Clamp(_pitch + (delta.Y * OrbitSensitivity), MinPitchDegrees, MaxPitchDegrees);
+            _yaw -= deltaX * OrbitSensitivity;
+            _pitch = Math.Clamp(_pitch + (deltaY * OrbitSensitivity), MinPitchDegrees, MaxPitchDegrees);
             _hasUserView = true;
             UpdateCamera();
+            _surface.InvalidateVisual();
             e.Handled = true;
             return;
         }
@@ -342,18 +351,19 @@ public sealed class ModelViewport : UserControl
         UpdateHover(position);
     }
 
-    protected override void OnMouseUp(MouseButtonEventArgs e)
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
-        var position = e.GetPosition(_viewport);
+        base.OnPointerReleased(e);
+        var position = e.GetPosition(_surface);
 
-        if (e.ChangedButton == MouseButton.Left && _leftDown)
+        if (e.InitialPressMouseButton == MouseButton.Left && _leftDown)
         {
             var wasDragging = _leftDragging;
             _leftDown = false;
             _leftDragging = false;
-            if (IsMouseCaptured)
+            if (e.Pointer.Captured == this)
             {
-                ReleaseMouseCapture();
+                e.Pointer.Capture(null);
             }
 
             _lastMousePosition = position;
@@ -368,70 +378,73 @@ public sealed class ModelViewport : UserControl
             return;
         }
 
-        if (_panButton is not null && e.ChangedButton == _panButton.Value)
+        if (_panButton is not null && e.InitialPressMouseButton == _panButton.Value)
         {
             _panButton = null;
-            if (IsMouseCaptured)
+            if (e.Pointer.Captured == this)
             {
-                ReleaseMouseCapture();
+                e.Pointer.Capture(null);
             }
 
             UpdateHover(position);
             e.Handled = true;
         }
-
-        base.OnMouseUp(e);
     }
 
-    protected override void OnMouseLeave(MouseEventArgs e)
+    protected override void OnPointerExited(PointerEventArgs e)
     {
-        base.OnMouseLeave(e);
+        base.OnPointerExited(e);
         if (_panButton is null && !_leftDown)
         {
             SetHoveredPart(null);
         }
     }
 
-    protected override void OnLostMouseCapture(MouseEventArgs e)
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
-        base.OnLostMouseCapture(e);
+        base.OnPointerCaptureLost(e);
         _leftDown = false;
         _leftDragging = false;
         _panButton = null;
         UpdateCursor();
     }
 
-    protected override void OnMouseWheel(MouseWheelEventArgs e)
+    protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
+        base.OnPointerWheelChanged(e);
         if (_model is null)
         {
-            base.OnMouseWheel(e);
             return;
         }
 
         var fit = ComputeFitDistance();
-        var factor = Math.Pow(0.88, e.Delta / 120.0);
+        var notches = e.Delta.Y;
+        var factor = Math.Pow(0.88, notches);
         _distance = Math.Clamp(_distance * factor, Math.Max(0.2, fit * 0.28), fit * 4.5);
         _hasUserView = true;
         UpdateCamera();
+        _surface.InvalidateVisual();
         e.Handled = true;
     }
 
-    private void PanBy(Vector delta)
+    private void OnPartChanged() => _surface.InvalidateVisual();
+
+    private void PanBy(double deltaX, double deltaY)
     {
-        if (delta.LengthSquared < 1e-6)
+        if ((deltaX * deltaX) + (deltaY * deltaY) < 1e-6)
         {
             return;
         }
 
         GetCameraBasis(out _, out var right, out var up);
-        var viewportHeight = Math.Max(1.0, _viewport.ActualHeight);
+        var viewportHeight = Math.Max(1.0, _surface.Bounds.Height);
         var worldPerPixel = 2.0 * _distance * Math.Tan(FieldOfViewDegrees * Math.PI / 360.0) / viewportHeight;
 
-        _target -= right * (delta.X * worldPerPixel);
-        _target += up * (delta.Y * worldPerPixel);
+        _target -= right * (deltaX * worldPerPixel);
+        _target += up * (deltaY * worldPerPixel);
         _hasUserView = true;
         UpdateCamera();
+        _surface.InvalidateVisual();
     }
 
     private void UpdateHover(Point position)
@@ -457,48 +470,105 @@ public sealed class ModelViewport : UserControl
     {
         if (_leftDragging || _panButton is not null)
         {
-            Cursor = Cursors.SizeAll;
+            Cursor = SizeAllCursor;
         }
         else if (_hoveredPart is not null)
         {
-            Cursor = Cursors.Hand;
+            Cursor = HandCursor;
         }
         else
         {
-            Cursor = Cursors.Arrow;
+            Cursor = ArrowCursor;
         }
     }
 
     private VisualModelPart? HitTestPart(Point position)
     {
-        if (_model is null || ActualWidth <= 0 || ActualHeight <= 0)
+        if (_model is null || _surface.Bounds.Width <= 0 || _surface.Bounds.Height <= 0)
         {
             return null;
         }
 
+        var width = _surface.Bounds.Width;
+        var height = _surface.Bounds.Height;
+        var focal = (height * 0.5) / Math.Tan(FieldOfViewDegrees * Math.PI / 360.0);
+        var ndcX = (position.X - (width * 0.5)) / focal;
+        var ndcY = -((position.Y - (height * 0.5)) / focal);
+        var direction = _look + (_right * ndcX) + (_up * ndcY);
+        direction.Normalize();
+        var origin = _cameraPosition;
+
         VisualModelPart? best = null;
         var bestDistance = double.MaxValue;
 
-        VisualTreeHelper.HitTest(
-            _viewport,
-            null,
-            result =>
+        foreach (var part in _model.Parts)
+        {
+            if (!part.IsVisible || part.Geometry.Material is null)
             {
-                if (result is RayMeshGeometry3DHitTestResult ray &&
-                    ray.ModelHit is GeometryModel3D geometry &&
-                    _partLookup.TryGetValue(geometry, out var part) &&
-                    part.IsVisible &&
-                    ray.DistanceToRayOrigin < bestDistance)
-                {
-                    best = part;
-                    bestDistance = ray.DistanceToRayOrigin;
-                }
+                continue;
+            }
 
-                return HitTestResultBehavior.Continue;
-            },
-            new PointHitTestParameters(position));
+            if (!part.FullMatrix.TryInvert(out var inverse))
+            {
+                continue;
+            }
+
+            var localOrigin = inverse.Transform(origin);
+            var localDirection = inverse.TransformNormal(direction);
+            var mesh = part.Mesh;
+            var indices = mesh.TriangleIndices;
+            for (var i = 0; i < indices.Length; i += 3)
+            {
+                var v0 = mesh.Positions[indices[i]];
+                var v1 = mesh.Positions[indices[i + 1]];
+                var v2 = mesh.Positions[indices[i + 2]];
+                if (TryRayTriangle(localOrigin, localDirection, v0, v1, v2, out var distance)
+                    && distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    best = part;
+                }
+            }
+        }
 
         return best;
+    }
+
+    private static bool TryRayTriangle(
+        Vector3D origin,
+        Vector3D direction,
+        Point3D v0,
+        Point3D v1,
+        Point3D v2,
+        out double distance)
+    {
+        distance = 0;
+        var edge1 = new Vector3D(v1.X - v0.X, v1.Y - v0.Y, v1.Z - v0.Z);
+        var edge2 = new Vector3D(v2.X - v0.X, v2.Y - v0.Y, v2.Z - v0.Z);
+        var pvec = Vector3D.CrossProduct(direction, edge2);
+        var det = Vector3D.DotProduct(edge1, pvec);
+        if (Math.Abs(det) < 1e-10)
+        {
+            return false;
+        }
+
+        var invDet = 1.0 / det;
+        var tvec = new Vector3D(origin.X - v0.X, origin.Y - v0.Y, origin.Z - v0.Z);
+        var u = Vector3D.DotProduct(tvec, pvec) * invDet;
+        if (u < 0.0 || u > 1.0)
+        {
+            return false;
+        }
+
+        var qvec = Vector3D.CrossProduct(tvec, edge1);
+        var v = Vector3D.DotProduct(direction, qvec) * invDet;
+        if (v < 0.0 || (u + v) > 1.0)
+        {
+            return false;
+        }
+
+        distance = Vector3D.DotProduct(edge2, qvec) * invDet;
+        return distance > 0.0;
     }
 
     private double ComputeFitDistance()
@@ -508,8 +578,8 @@ public sealed class ModelViewport : UserControl
             return 4.0;
         }
 
-        var width = ActualWidth > 1.0 ? ActualWidth : 600.0;
-        var height = ActualHeight > 1.0 ? ActualHeight : 600.0;
+        var width = _surface.Bounds.Width > 1.0 ? _surface.Bounds.Width : 600.0;
+        var height = _surface.Bounds.Height > 1.0 ? _surface.Bounds.Height : 600.0;
         var aspect = width / height;
         var halfVerticalFov = FieldOfViewDegrees * Math.PI / 360.0;
         var tanHalfVertical = Math.Tan(halfVerticalFov);
@@ -550,15 +620,236 @@ public sealed class ModelViewport : UserControl
 
         GetCameraBasis(out var look, out var right, out var up);
         var offsetDirection = -look;
-
-        _camera.Position = _target + (offsetDirection * _distance);
-        _camera.LookDirection = look * _distance;
-        _camera.UpDirection = up;
-        _camera.NearPlaneDistance = Math.Max(0.01, _distance - (_model.Radius * 2.6));
-        _camera.FarPlaneDistance = _distance + (_model.Radius * 5.0) + 1.0;
+        _look = look;
+        _right = right;
+        _up = up;
+        _cameraPosition = _target + (offsetDirection * _distance);
 
         var keyDirection = look + (right * 0.35) - (up * 0.60);
         keyDirection.Normalize();
-        _keyLight.Direction = keyDirection;
+        _keyLightDirection = keyDirection;
+    }
+
+    private void RenderSurface(DrawingContext context, Rect bounds)
+    {
+        if (_model is null)
+        {
+            return;
+        }
+
+        var width = bounds.Width;
+        var height = bounds.Height;
+        if (width <= 0.0 || height <= 0.0)
+        {
+            return;
+        }
+
+        UpdateCamera();
+
+        var focal = (height * 0.5) / Math.Tan(FieldOfViewDegrees * Math.PI / 360.0);
+        var centerX = width * 0.5;
+        var centerY = height * 0.5;
+        var triangles = new List<SceneTriangle>(4096);
+
+        foreach (var part in _model.Parts)
+        {
+            if (!part.IsVisible)
+            {
+                continue;
+            }
+
+            var material = part.Geometry.Material;
+            if (material is null)
+            {
+                continue;
+            }
+
+            var mesh = part.Mesh;
+            var matrix = part.FullMatrix;
+            var indices = mesh.TriangleIndices;
+            var positions = mesh.Positions;
+            var normals = mesh.Normals;
+            var baseColor = material.Color;
+
+            for (var i = 0; i < indices.Length; i += 3)
+            {
+                var index0 = indices[i];
+                var index1 = indices[i + 1];
+                var index2 = indices[i + 2];
+
+                var world0 = matrix.Transform(positions[index0]);
+                var world1 = matrix.Transform(positions[index1]);
+                var world2 = matrix.Transform(positions[index2]);
+
+                var rel0 = world0 - _cameraPosition;
+                var rel1 = world1 - _cameraPosition;
+                var rel2 = world2 - _cameraPosition;
+                var depth0 = Vector3D.DotProduct(rel0, _look);
+                var depth1 = Vector3D.DotProduct(rel1, _look);
+                var depth2 = Vector3D.DotProduct(rel2, _look);
+                if (depth0 <= NearPlane || depth1 <= NearPlane || depth2 <= NearPlane)
+                {
+                    continue;
+                }
+
+                var sx0 = centerX + (Vector3D.DotProduct(rel0, _right) * focal / depth0);
+                var sy0 = centerY - (Vector3D.DotProduct(rel0, _up) * focal / depth0);
+                var sx1 = centerX + (Vector3D.DotProduct(rel1, _right) * focal / depth1);
+                var sy1 = centerY - (Vector3D.DotProduct(rel1, _up) * focal / depth1);
+                var sx2 = centerX + (Vector3D.DotProduct(rel2, _right) * focal / depth2);
+                var sy2 = centerY - (Vector3D.DotProduct(rel2, _up) * focal / depth2);
+
+                var minX = Math.Min(sx0, Math.Min(sx1, sx2));
+                var maxX = Math.Max(sx0, Math.Max(sx1, sx2));
+                var minY = Math.Min(sy0, Math.Min(sy1, sy2));
+                var maxY = Math.Max(sy0, Math.Max(sy1, sy2));
+                if (maxX < 0.0 || minX > width || maxY < 0.0 || minY > height)
+                {
+                    continue;
+                }
+
+                var faceNormal = Vector3D.CrossProduct(world1 - world0, world2 - world0);
+                var faceLength = faceNormal.Length;
+                if (faceLength < 1e-12)
+                {
+                    continue;
+                }
+
+                faceNormal = faceNormal / faceLength;
+                var viewDirection = _cameraPosition - (Vector3D)world0;
+                viewDirection.Normalize();
+                if (Vector3D.DotProduct(faceNormal, viewDirection) < 0.0)
+                {
+                    faceNormal = new Vector3D(-faceNormal.X, -faceNormal.Y, -faceNormal.Z);
+                }
+
+                var intensity = 0.0;
+                intensity += ShadeNormal(matrix.TransformNormal(normals[index0]), viewDirection);
+                intensity += ShadeNormal(matrix.TransformNormal(normals[index1]), viewDirection);
+                intensity += ShadeNormal(matrix.TransformNormal(normals[index2]), viewDirection);
+                intensity /= 3.0;
+
+                var half = (-_keyLightDirection) + viewDirection;
+                half.Normalize();
+                var specular = Math.Pow(Math.Max(0.0, Vector3D.DotProduct(faceNormal, half)), 36.0)
+                    * material.SpecularStrength * 1.6;
+
+                var red = ClampByte((baseColor.R * intensity) + (255.0 * specular));
+                var green = ClampByte((baseColor.G * intensity) + (255.0 * specular));
+                var blue = ClampByte((baseColor.B * intensity) + (255.0 * specular));
+
+                triangles.Add(new SceneTriangle(
+                    sx0, sy0,
+                    sx1, sy1,
+                    sx2, sy2,
+                    (depth0 + depth1 + depth2) / 3.0,
+                    new SKColor(red, green, blue)));
+            }
+        }
+
+        triangles.Sort(static (left, right) => right.Depth.CompareTo(left.Depth));
+
+        context.Custom(new SceneDrawOperation(
+            new Rect(0, 0, width, height),
+            triangles.ToArray()));
+    }
+
+    private double ShadeNormal(Vector3D normal, Vector3D viewDirection)
+    {
+        if (normal.LengthSquared < 1e-20)
+        {
+            return 0.3;
+        }
+
+        normal.Normalize();
+        if (Vector3D.DotProduct(normal, viewDirection) < 0.0)
+        {
+            normal = -normal;
+        }
+
+        const double ambient = 0.30;
+        var key = Math.Max(0.0, Vector3D.DotProduct(normal, -_keyLightDirection)) * 0.70;
+        var fill = Math.Max(0.0, Vector3D.DotProduct(normal, -FillLightDirection)) * 0.20;
+        return ambient + key + fill;
+    }
+
+    private static byte ClampByte(double value) =>
+        (byte)Math.Clamp(Math.Round(value), 0.0, 255.0);
+
+    private static Vector3D Normalize(Vector3D value)
+    {
+        value.Normalize();
+        return value;
+    }
+
+    private sealed class ModelSurface : Control
+    {
+        private readonly ModelViewport _owner;
+
+        public ModelSurface(ModelViewport owner)
+        {
+            _owner = owner;
+            ClipToBounds = true;
+            Focusable = false;
+        }
+
+        public override void Render(DrawingContext context) =>
+            _owner.RenderSurface(context, new Rect(Bounds.Size));
+    }
+
+    private readonly record struct SceneTriangle(
+        double X0, double Y0,
+        double X1, double Y1,
+        double X2, double Y2,
+        double Depth,
+        SKColor Color);
+
+    private sealed class SceneDrawOperation : ICustomDrawOperation
+    {
+        private readonly SceneTriangle[] _triangles;
+
+        public SceneDrawOperation(Rect bounds, SceneTriangle[] triangles)
+        {
+            Bounds = bounds;
+            _triangles = triangles;
+        }
+
+        public Rect Bounds { get; }
+
+        public void Dispose()
+        {
+        }
+
+        public bool HitTest(Point p) => Bounds.Contains(p);
+
+        public bool Equals(ICustomDrawOperation? other) => false;
+
+        public void Render(ImmediateDrawingContext context)
+        {
+            var leaseFeature = context.TryGetFeature<ISkiaSharpApiLeaseFeature>();
+            if (leaseFeature is null)
+            {
+                return;
+            }
+
+            using var lease = leaseFeature.Lease();
+            var canvas = lease.SkCanvas;
+            using var paint = new SKPaint
+            {
+                Style = SKPaintStyle.Fill,
+                IsAntialias = true,
+            };
+            using var path = new SKPath();
+            foreach (var triangle in _triangles)
+            {
+                path.Reset();
+                path.MoveTo((float)triangle.X0, (float)triangle.Y0);
+                path.LineTo((float)triangle.X1, (float)triangle.Y1);
+                path.LineTo((float)triangle.X2, (float)triangle.Y2);
+                path.Close();
+                paint.Color = triangle.Color;
+                canvas.DrawPath(path, paint);
+            }
+        }
     }
 }

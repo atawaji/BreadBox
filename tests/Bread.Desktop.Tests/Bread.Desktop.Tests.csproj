@@ -2,7 +2,6 @@
 
   <PropertyGroup>
     <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
-    <UseWPF>true</UseWPF>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
     <Platforms>x64;ARM64</Platforms>
@@ -11,6 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Avalonia.Headless" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
@@ -26,9 +26,11 @@
 
   <ItemGroup>
     <Compile Include="..\Bread.Application.Tests\HostTestDoubles.cs" Link="HostTestDoubles.cs" />
-    <Content Include="..\..\src\Bread.Desktop\Themes\Theme.xaml" Link="UiSnapshot\Theme.xaml" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="..\..\src\Bread.Desktop\Views\Pages\IntegrationsPage.xaml" Link="UiSnapshot\IntegrationsPage.xaml" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="..\..\src\Bread.Desktop\Views\MainWindow.xaml" Link="UiSnapshot\MainWindow.xaml" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\src\Bread.Desktop\Themes\Theme.axaml" Link="UiSnapshot\Theme.axaml" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\src\Bread.Desktop\Themes\Styles.axaml" Link="UiSnapshot\Styles.axaml" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\src\Bread.Desktop\App.axaml" Link="UiSnapshot\App.axaml" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\src\Bread.Desktop\Views\Pages\IntegrationsPage.axaml" Link="UiSnapshot\IntegrationsPage.axaml" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\src\Bread.Desktop\Views\MainWindow.axaml" Link="UiSnapshot\MainWindow.axaml" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

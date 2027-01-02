@@ -1,0 +1,211 @@
+<UserControl x:Class="Bread.Desktop.Views.Pages.ControllersPage"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Bread.Desktop.Controls"
+             xmlns:shadui="clr-namespace:ShadUI;assembly=ShadUI"
+             Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+    <Grid Margin="{StaticResource PageContentPadding}"
+          MaxWidth="{StaticResource PageContentMaxWidth}"
+          HorizontalAlignment="Stretch">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Classes="PageHeader">
+            <TextBlock Classes="PageTitleText" Text="Controllers" />
+            <TextBlock Classes="PageSubtitleText"
+                          Text="Assign one keyboard and mouse to each virtual Xbox 360 controller. Devices can only be changed while emulation is stopped." />
+            <StackPanel Classes="ActionRow">
+                <Button Content="Auto-assign"
+                           Command="{Binding AutoAssignDevicesCommand}"
+                           shadui:ButtonAssist.Icon="{controls:SymbolIconExtension ArrowSync24}"
+                           Margin="0,0,12,0"
+                           ToolTip.Tip="Assign connected keyboards and mice that are not used by another slot to empty slots." Classes="Secondary"/>
+                <Button Content="Remove slot"
+                           Command="{Binding RemoveSlotCommand}"
+                           shadui:ButtonAssist.Icon="{controls:SymbolIconExtension SubtractCircle24}"
+                           Margin="0,0,12,0"
+                           ToolTip.Tip="Remove the last slot (at least one slot is kept)." Classes="Destructive"/>
+                <Button Content="Add slot"
+                           Command="{Binding AddSlotCommand}"
+                           shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Add24}"
+                           ToolTip.Tip="Add another virtual controller slot (up to four)." Classes="Primary"/>
+            </StackPanel>
+        </StackPanel>
+
+        <ScrollViewer Grid.Row="1"
+                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                      ScrollViewer.VerticalScrollBarVisibility="Auto">
+            <ItemsControl ItemsSource="{Binding Slots}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <WrapPanel />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Width="350"
+                                Margin="0,0,16,16"
+                                VerticalAlignment="Top"
+                                Classes="SectionCard">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Classes="SectionTitleText"
+                                                      Text="{Binding SlotTitle}" />
+                                        <TextBlock Margin="0,4,0,0"
+                                                      
+                                                      FontSize="12"
+                                                      TextTrimming="CharacterEllipsis"
+                                                      Text="{Binding DeviceSummary}"
+                                                      ToolTip.Tip="{Binding DeviceSummary}"  Classes="SecondaryText"/>
+                                    </StackPanel>
+                                    <Border Grid.Column="1"
+                                            Margin="8,0,0,0"
+                                            Classes="SlotStatusBadge">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Ellipse Width="6"
+                                                     Height="6"
+                                                     Margin="0,0,5,0"
+                                                     VerticalAlignment="Center"
+                                                     Classes="StatusDot"
+                                                     Classes.Ok="{Binding IsInvalidated, Converter={StaticResource InverseBool}}"
+                                                     Classes.Warn="{Binding IsInvalidated}" />
+                                            <TextBlock Classes="SlotStatusText"
+                                                          Text="{Binding StatusText}" />
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+
+                                <StackPanel Margin="0,16,0,0">
+                                    <StackPanel>
+                                        <TextBlock Classes="FieldLabel"
+                                                      Text="Keyboard" />
+                                        <ComboBox ItemsSource="{Binding AvailableKeyboards}"
+                                                  SelectedItem="{Binding SelectedKeyboard}"
+                                                  controls:ItemsControlAssist.DisplayMemberPath="FriendlyName"
+                                                  IsEnabled="{Binding CanEditDevices}"
+                                                  ToolTip.Tip="Keyboard assigned to this slot." />
+                                    </StackPanel>
+                                    <StackPanel Margin="0,12,0,0">
+                                        <TextBlock Classes="FieldLabel"
+                                                      Text="Mouse" />
+                                        <ComboBox ItemsSource="{Binding AvailableMice}"
+                                                  SelectedItem="{Binding SelectedMouse}"
+                                                  controls:ItemsControlAssist.DisplayMemberPath="FriendlyName"
+                                                  IsEnabled="{Binding CanEditDevices}"
+                                                  ToolTip.Tip="Mouse assigned to this slot." />
+                                    </StackPanel>
+                                    <StackPanel Margin="0,12,0,0">
+                                        <TextBlock Classes="FieldLabel"
+                                                      Text="Preset" />
+                                        <ComboBox ItemsSource="{Binding AvailablePresets}"
+                                                  SelectedItem="{Binding SelectedPreset}"
+                                                  controls:ItemsControlAssist.DisplayMemberPath="Name"
+                                                  ToolTip.Tip="Preset that maps keys from this slot's devices to controller inputs." />
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <!-- Per-stick circular-motion state and live emitted position preview. -->
+                                <Border Classes="SectionDivider" Margin="0,16,0,12" />
+                                <TextBlock Classes="FieldLabel" Text="Stick preview and circular motion" />
+                                <UniformGrid Columns="2" Margin="0,8,0,0">
+                                    <StackPanel Margin="0,0,6,0">
+                                        <TextBlock FontSize="12" FontWeight="SemiBold" Text="Left stick" />
+                                        <Border Width="100"
+                                                Height="100"
+                                                Margin="0,4,0,0"
+                                                HorizontalAlignment="Left"
+                                                CornerRadius="50"
+                                                Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}"
+                                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                BorderThickness="2">
+                                            <Canvas Width="100" Height="100">
+                                                <Line
+                                                      Stroke="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                      StrokeThickness="1"  StartPoint="50,10" EndPoint="50,90"/>
+                                                <Line
+                                                      Stroke="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                      StrokeThickness="1"  StartPoint="10,50" EndPoint="90,50"/>
+                                                <Ellipse Width="18"
+                                                         Height="18"
+                                                         Fill="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                                         Canvas.Left="{Binding LeftStickMarkerX}"
+                                                         Canvas.Top="{Binding LeftStickMarkerY}" />
+                                            </Canvas>
+                                        </Border>
+                                        <TextBlock Margin="0,6,0,0"
+                                                      Classes="CaptionText"
+                                                      Text="{Binding LeftCircularStateText}" />
+                                    </StackPanel>
+                                    <StackPanel Margin="6,0,0,0">
+                                        <TextBlock FontSize="12" FontWeight="SemiBold" Text="Right stick" />
+                                        <Border Width="100"
+                                                Height="100"
+                                                Margin="0,4,0,0"
+                                                HorizontalAlignment="Left"
+                                                CornerRadius="50"
+                                                Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}"
+                                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                BorderThickness="2">
+                                            <Canvas Width="100" Height="100">
+                                                <Line
+                                                      Stroke="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                      StrokeThickness="1"  StartPoint="50,10" EndPoint="50,90"/>
+                                                <Line
+                                                      Stroke="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                      StrokeThickness="1"  StartPoint="10,50" EndPoint="90,50"/>
+                                                <Ellipse Width="18"
+                                                         Height="18"
+                                                         Fill="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                                         Canvas.Left="{Binding RightStickMarkerX}"
+                                                         Canvas.Top="{Binding RightStickMarkerY}" />
+                                            </Canvas>
+                                        </Border>
+                                        <TextBlock Margin="0,6,0,0"
+                                                      Classes="CaptionText"
+                                                      Text="{Binding RightCircularStateText}" />
+                                    </StackPanel>
+                                </UniformGrid>
+
+                                <!-- Output test is only useful while emulating, so it appears then. -->
+                                <StackPanel Margin="0,16,0,0"
+                                            IsVisible="{Binding CanTestOutput}">
+                                    <Border Classes="SectionDivider" Margin="0,0,0,12" />
+                                    <TextBlock Classes="FieldLabel"
+                                                  Text="Controller output test" />
+                                    <ComboBox ItemsSource="{Binding TestPatternDescriptions}"
+                                              SelectedIndex="{Binding SelectedTestPatternIndex}"
+                                              IsEnabled="{Binding CanTestOutput}" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                        <Button Content="Apply test"
+                                                   Command="{Binding ApplyOutputPatternCommand}"
+                                                   Margin="0,0,12,0" Classes="Primary"/>
+                                        <Button Content="Release all"
+                                                   Command="{Binding ResetOutputTestCommand}" Classes="Secondary"/>
+                                    </StackPanel>
+                                    <TextBlock Margin="0,8,0,0"
+                                                  Classes="CaptionText">
+                                        <Run Text="Selected: " /><Run Text="{Binding SelectedTestPatternDescription, Mode=OneWay}" />
+                                    </TextBlock>
+                                </StackPanel>
+
+                                <Button Content="Reset slot"
+                                           Command="{Binding ResetSlotCommand}"
+                                           shadui:ButtonAssist.Icon="{controls:SymbolIconExtension ArrowCounterclockwise24}"
+                                           HorizontalAlignment="Right"
+                                           Margin="0,16,0,0"
+                                           ToolTip.Tip="Recreate the slot's controller and clear transient state. Only available while emulation is stopped." Classes="Secondary"/>
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

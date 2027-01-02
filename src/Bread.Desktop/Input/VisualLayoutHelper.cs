@@ -1,12 +1,8 @@
 namespace Bread.Desktop.Input;
 
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Windows;
-using System.Windows.Media;
 using System.Xml.Linq;
-using Bread.Core.Input;
+using Avalonia;
+using Avalonia.Media;
 
 /// <summary>
 /// Helper for laying out overlay items around controller elements.
@@ -89,7 +85,7 @@ public interface IControllerVisualLoader
 /// </summary>
 public sealed class AlignedVisualLayout
 {
-    public ImageSource Image { get; set; } = null!;
+    public IImage? Image { get; set; }
     public Size Viewport { get; set; }
     public Transform? InteractionLayerTransform { get; set; }
     public XElement? SvgRoot { get; set; }

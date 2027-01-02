@@ -1,0 +1,8 @@
+<Project>
+  <!--
+    BreadBox Aim lives inside the BreadBox repository (src/Bread.Apps/BreadBox.Aim) but keeps its
+    own build settings. This local file intentionally stops MSBuild from importing the BreadBox
+    root Directory.Build.props (bread-wide Version, Product, Company, TreatWarningsAsErrors), so the
+    app's project files stay self-contained.
+  -->
+</Project>

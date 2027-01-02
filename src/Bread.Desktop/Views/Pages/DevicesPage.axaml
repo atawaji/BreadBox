@@ -1,0 +1,259 @@
+<UserControl x:Class="Bread.Desktop.Views.Pages.DevicesPage"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Bread.Desktop.Controls"
+             xmlns:shadui="clr-namespace:ShadUI;assembly=ShadUI"
+             Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+    <ScrollViewer ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                  ScrollViewer.VerticalScrollBarVisibility="Auto">
+        <StackPanel DataContext="{Binding Devices}"
+                    MaxWidth="{StaticResource PageContentMaxWidth}"
+                    Margin="{StaticResource PageContentPadding}"
+                    HorizontalAlignment="Stretch">
+            <StackPanel Classes="PageHeader">
+                <TextBlock Classes="PageTitleText" Text="Devices" />
+                <TextBlock Classes="PageSubtitleText"
+                              Text="Assign multiple keyboards and mice to each virtual controller. Enable or disable a binding independently of presets, mark it shared to use it across slots, and layer a device-specific mapping profile over the slot preset." />
+            </StackPanel>
+
+            <!-- Add a connected or previously known physical device to a slot. -->
+            <Border Classes="SectionCard">
+                <StackPanel>
+                    <TextBlock Classes="SectionTitleText" Text="Add a device to a slot" />
+                    <Grid Margin="0,16,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="16" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <StackPanel Grid.Row="0" Grid.Column="0">
+                            <TextBlock Classes="FieldLabel" Text="Slot" />
+                            <ComboBox ItemsSource="{Binding SlotNumbers}"
+                                      SelectedItem="{Binding SelectedAddSlot}" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="0" Grid.Column="2">
+                            <TextBlock Classes="FieldLabel" Text="Device" />
+                            <ComboBox ItemsSource="{Binding KnownDevices}"
+                                      SelectedItem="{Binding SelectedAddDevice}"
+                                      controls:ItemsControlAssist.DisplayMemberPath="DisplayName" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,12,0,0">
+                            <TextBlock Classes="FieldLabel" Text="Layer" />
+                            <ComboBox ItemsSource="{Binding LayerOptions}"
+                                      SelectedItem="{Binding SelectedAddLayer}"
+                                      controls:ItemsControlAssist.DisplayMemberPath="DisplayName" />
+                        </StackPanel>
+
+                        <CheckBox Grid.Row="1" Grid.Column="2" Margin="0,12,0,0"
+                                  VerticalAlignment="Bottom"
+                                  Content="Shareable"
+                                  IsChecked="{Binding AddDeviceShared}"
+                                  ToolTip.Tip="Allow this device to be assigned to another slot as well." />
+                    </Grid>
+                    <StackPanel Classes="ActionRow">
+                        <Button Content="Add device"
+                                   Command="{Binding AddDeviceCommand}" Classes="Primary"/>
+                    </StackPanel>
+                    <TextBlock Classes="InlineEmptyState"
+                                  IsVisible="{Binding HasKnownDevices, Converter={StaticResource InverseBool}}"
+                                  Text="No keyboards or mice are known yet. Start input capture on the Controllers tab first." />
+                </StackPanel>
+            </Border>
+
+            <!-- Per-slot bindings showing exclusive/shared state, enabled state and layer. -->
+            <TextBlock Classes="SectionTitleText"
+                          Margin="0,8,0,12"
+                          Text="Slot assignments" />
+            <ItemsControl ItemsSource="{Binding Slots}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <WrapPanel />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Width="470" Margin="0,0,16,16" VerticalAlignment="Top" Classes="SectionCard">
+                            <StackPanel>
+                                <TextBlock Classes="SectionTitleText" Text="{Binding SlotTitle}" />
+                                <TextBlock Classes="SectionBodyText" Margin="0,4,0,0" Text="{Binding Summary}" />
+                                <ItemsControl ItemsSource="{Binding Bindings}" Margin="0,4,0,0">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel>
+                                                <Border Classes="SectionDivider" />
+                                                <Grid Margin="0,12,0,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel>
+                                                        <TextBlock FontWeight="SemiBold" Text="{Binding DeviceName}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock  FontSize="11.5" Text="{Binding KindText}"  Classes="SecondaryText"/>
+                                                    </StackPanel>
+                                                    <Border Grid.Column="1" Margin="8,0,0,0" Classes="Badge">
+                                                        <TextBlock FontSize="11.5" Text="{Binding SharingStateText}" />
+                                                    </Border>
+                                                </Grid>
+                                                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                                    <CheckBox Content="Enabled" IsChecked="{Binding Enabled, Mode=TwoWay}" Margin="0,0,16,0"
+                                                              ToolTip.Tip="Gate this binding's routing independently of the slot preset." />
+                                                    <CheckBox Content="Shared" IsChecked="{Binding Shared, Mode=TwoWay}"
+                                                              ToolTip.Tip="Mark the binding shareable across slots or exclusive to this slot." />
+                                                </StackPanel>
+                                                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                                    <TextBlock Classes="FieldLabel" VerticalAlignment="Center" Margin="0,0,8,0" Text="Layer" />
+                                                    <ComboBox Width="280"
+                                                              ItemsSource="{Binding LayerOptions}"
+                                                              SelectedItem="{Binding SelectedLayer}"
+                                                              controls:ItemsControlAssist.DisplayMemberPath="DisplayName" />
+                                                </StackPanel>
+                                                <StackPanel Classes="ActionRow">
+                                                    <Button Content="Remove"
+                                                               Command="{Binding RemoveCommand}" Classes="Secondary"/>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock Classes="InlineEmptyState"
+                                              IsVisible="{Binding HasBindings, Converter={StaticResource InverseBool}}"
+                                              Text="No devices assigned to this slot yet." />
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <!-- Reusable device groups. -->
+            <Border Classes="SectionCard">
+                <StackPanel>
+                    <TextBlock Classes="SectionTitleText" Text="Device groups" />
+                    <TextBlock Classes="SectionBodyText" Margin="0,4,0,0"
+                                  Text="Save a named set of devices and assign the whole group to a slot atomically. Devices not marked shared refuse a second slot." />
+                    <StackPanel Margin="0,16,0,0" MaxWidth="420" HorizontalAlignment="Left">
+                        <TextBlock Classes="FieldLabel" Text="Group name" />
+                        <TextBox Text="{Binding NewGroupName, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip.Tip="Group name" />
+                    </StackPanel>
+                    <StackPanel Classes="ActionRow">
+                        <Button Content="Save group" Command="{Binding SaveGroupCommand}" Classes="Primary"/>
+                    </StackPanel>
+                    <ItemsControl ItemsSource="{Binding GroupDeviceOptions}" Margin="0,16,0,0">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <CheckBox Content="{Binding DisplayName}" IsChecked="{Binding IsSelected, Mode=TwoWay}" Margin="0,0,16,8" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                        <TextBlock Classes="FieldLabel" VerticalAlignment="Center" Margin="0,0,8,0" Text="Assign groups to slot" />
+                        <ComboBox Width="90" ItemsSource="{Binding SlotNumbers}" SelectedItem="{Binding SelectedTargetSlot}" />
+                    </StackPanel>
+                    <ItemsControl ItemsSource="{Binding Groups}" Margin="0,4,0,0">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel>
+                                    <Border Classes="SectionDivider" />
+                                    <Grid Margin="0,12,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,12,0">
+                                            <TextBlock FontWeight="SemiBold" Text="{Binding Name}" />
+                                            <TextBlock  FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" Text="{Binding DeviceSummary}"  Classes="SecondaryText"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button Content="Assign"
+                                                       Command="{Binding DataContext.AssignGroupCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                       CommandParameter="{Binding}"
+                                                       Margin="0,0,8,0" Classes="Secondary"/>
+                                            <Button Content="Remove"
+                                                       Command="{Binding DataContext.RemoveGroupCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                       CommandParameter="{Binding}" Classes="Secondary"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Classes="InlineEmptyState"
+                                  IsVisible="{Binding HasGroups, Converter={StaticResource InverseBool}}"
+                                  Text="No device groups saved." />
+                </StackPanel>
+            </Border>
+
+            <!-- Reusable slot assignment configurations. -->
+            <Border Classes="SectionCard">
+                <StackPanel>
+                    <TextBlock Classes="SectionTitleText" Text="Reusable assignment configurations" />
+                    <TextBlock Classes="SectionBodyText" Margin="0,4,0,0"
+                                  Text="Capture the current device bindings of selected slots as a named configuration and reapply them later after sharing validation." />
+                    <StackPanel Margin="0,16,0,0" MaxWidth="420" HorizontalAlignment="Left">
+                        <TextBlock Classes="FieldLabel" Text="Configuration name" />
+                        <TextBox Text="{Binding NewConfigurationName, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip.Tip="Configuration name" />
+                    </StackPanel>
+                    <StackPanel Classes="ActionRow">
+                        <Button Content="Capture configuration" Command="{Binding SaveConfigurationCommand}" Classes="Primary"/>
+                    </StackPanel>
+                    <ItemsControl ItemsSource="{Binding ConfigurationSlotOptions}" Margin="0,16,0,0">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <CheckBox Content="{Binding Label}" IsChecked="{Binding IsSelected, Mode=TwoWay}" Margin="0,0,16,8" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <ItemsControl ItemsSource="{Binding Configurations}" Margin="0,4,0,0">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel>
+                                    <Border Classes="SectionDivider" />
+                                    <Grid Margin="0,12,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,12,0">
+                                            <TextBlock FontWeight="SemiBold" Text="{Binding Name}" />
+                                            <TextBlock  FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" Text="{Binding Summary}"  Classes="SecondaryText"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button Content="Apply"
+                                                       Command="{Binding DataContext.ApplyConfigurationCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                       CommandParameter="{Binding}"
+                                                       Margin="0,0,8,0" Classes="Secondary"/>
+                                            <Button Content="Remove"
+                                                       Command="{Binding DataContext.RemoveConfigurationCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                       CommandParameter="{Binding}" Classes="Secondary"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Classes="InlineEmptyState"
+                                  IsVisible="{Binding HasConfigurations, Converter={StaticResource InverseBool}}"
+                                  Text="No assignment configurations saved." />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

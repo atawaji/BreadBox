@@ -9,6 +9,7 @@ using Bread.Core.Domain;
 using Bread.Core.Input;
 using Bread.Core.Preset;
 using Bread.Desktop.Commands;
+using Bread.Desktop.Services;
 using Bread.Desktop.Visualization;
 
 /// <summary>Which stick axis a mapper click targets when a stick control is selected.</summary>
@@ -800,6 +801,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IControllerVisualS
             if (SetProperty(ref _mouseVectorX, value))
             {
                 OnPropertyChanged(nameof(MouseVectorEndX));
+                OnPropertyChanged(nameof(MouseVectorEndPoint));
                 OnPropertyChanged(nameof(MouseVectorReadout));
             }
         }
@@ -813,6 +815,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IControllerVisualS
             if (SetProperty(ref _mouseVectorY, value))
             {
                 OnPropertyChanged(nameof(MouseVectorEndY));
+                OnPropertyChanged(nameof(MouseVectorEndPoint));
                 OnPropertyChanged(nameof(MouseVectorReadout));
             }
         }
@@ -820,6 +823,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IControllerVisualS
 
     public double MouseVectorEndX => 80.0 + (MouseVectorX * 58.0);
     public double MouseVectorEndY => 80.0 + (MouseVectorY * 58.0);
+    public Avalonia.Point MouseVectorEndPoint => new(MouseVectorEndX, MouseVectorEndY);
 
     public bool IsMouseMoving
     {
@@ -3090,17 +3094,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IControllerVisualS
     }
 
     // Input handling
-    private static void RunOnUiThread(Action action)
-    {
-        var dispatcher = System.Windows.Application.Current?.Dispatcher;
-        if (dispatcher is null || dispatcher.CheckAccess())
-        {
-            action();
-            return;
-        }
-
-        dispatcher.BeginInvoke(action);
-    }
+    private static void RunOnUiThread(Action action) => UiThread.InvokeOrPost(action);
 
     private void OnInputActivity(object? sender, InputEventArgs e)
     {

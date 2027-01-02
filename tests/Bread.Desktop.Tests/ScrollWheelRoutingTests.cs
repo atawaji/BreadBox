@@ -1,68 +1,86 @@
 namespace Bread.Desktop.Tests;
 
-using System.Runtime.ExceptionServices;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Input;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Bread.Desktop.Services;
 
 /// <summary>
 /// Verifies the wheel routing helpers that keep pages scrollable over ComboBoxes and inside
-/// nested scroll areas. WPF controls need an STA thread; the visual tree is measured and
-/// arranged offscreen without showing a window.
+/// nested scroll areas, using real Avalonia controls laid out in a headless window.
 /// </summary>
 public sealed class ScrollWheelRoutingTests
 {
-    private static void RunOnSta(Action action)
+    private static readonly HeadlessUnitTestSession Session =
+        HeadlessUnitTestSession.GetOrStartForAssembly(typeof(ScrollWheelRoutingTests).Assembly);
+
+    private static void RunOnUi(Action action) =>
+        Session.Dispatch(action, CancellationToken.None).GetAwaiter().GetResult();
+
+    private sealed class TestWindow : IDisposable
     {
-        Exception? failure = null;
-        var thread = new Thread(() =>
+        public TestWindow(Control content)
         {
-            try
+            Window = new Window
             {
-                action();
-            }
-            catch (Exception exception)
-            {
-                failure = exception;
-            }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "STA test did not finish in time.");
-        if (failure is not null)
+                Width = 480,
+                Height = 320,
+                WindowDecorations = WindowDecorations.None,
+                Content = content,
+            };
+            Window.Show();
+            Pump(Window);
+        }
+
+        public Window Window { get; }
+
+        public void Dispose()
         {
-            ExceptionDispatchInfo.Capture(failure).Throw();
+            Window.Close();
+            Dispatcher.UIThread.RunJobs();
         }
     }
+
+    private static void Pump(Window window)
+    {
+        window.UpdateLayout();
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static double ScrollableHeight(ScrollViewer viewer) =>
+        Math.Max(0, viewer.Extent.Height - viewer.Viewport.Height);
+
+    private static double ScrollableWidth(ScrollViewer viewer) =>
+        Math.Max(0, viewer.Extent.Width - viewer.Viewport.Width);
 
     /// <summary>
-    /// Raises the wheel the way WPF input does: the preview event tunnels root-to-source first,
-    /// and the bubbling event is only raised when the preview was not handled.
+    /// Raises one or more mouse wheel notches the way Avalonia input does: a single routed
+    /// pointer-wheel event that tunnels from the root down to the source and then bubbles.
     /// </summary>
-    private static bool RaiseWheelLikeInput(UIElement source, int delta)
+    private static bool RaiseWheelLikeInput(TestWindow host, Interactive source, int delta)
     {
-        var preview = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, delta)
+        var args = new PointerWheelEventArgs(
+            source,
+            new Pointer(1, PointerType.Mouse, isPrimary: true),
+            host.Window,
+            new Point(10, 10),
+            timestamp: 0,
+            new PointerPointProperties(),
+            KeyModifiers.None,
+            new Vector(0, delta / 120.0))
         {
-            RoutedEvent = UIElement.PreviewMouseWheelEvent,
-            Source = source,
+            RoutedEvent = InputElement.PointerWheelChangedEvent,
         };
-        source.RaiseEvent(preview);
-        if (preview.Handled)
-        {
-            return true;
-        }
-
-        var bubble = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, delta)
-        {
-            RoutedEvent = UIElement.MouseWheelEvent,
-            Source = source,
-        };
-        source.RaiseEvent(bubble);
-        return preview.Handled || bubble.Handled;
+        source.RaiseEvent(args);
+        Pump(host.Window);
+        return args.Handled;
     }
 
-    private static (ComboBox Combo, ScrollViewer Viewer) BuildComboBoxInScrollViewer()
+    private static (ComboBox Combo, ScrollViewer Viewer, TestWindow Host) BuildComboBoxInScrollViewer()
     {
         var combo = new ComboBox
         {
@@ -80,25 +98,24 @@ public sealed class ScrollWheelRoutingTests
             Height = 150,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         };
-        viewer.Measure(new Size(300, 150));
-        viewer.Arrange(new Rect(0, 0, 300, 150));
-        viewer.UpdateLayout();
-        return (combo, viewer);
+        var host = new TestWindow(viewer);
+        return (combo, viewer, host);
     }
 
     [Fact]
     public void ClosedComboBox_RoutesWheelToAncestorScrollViewer_WithoutChangingSelection()
     {
-        RunOnSta(() =>
+        RunOnUi(() =>
         {
-            var (combo, viewer) = BuildComboBoxInScrollViewer();
-            Assert.True(viewer.ScrollableHeight > 0, "Test setup: the ScrollViewer must be scrollable.");
+            var (combo, viewer, host) = BuildComboBoxInScrollViewer();
+            using var _ = host;
+            Assert.True(ScrollableHeight(viewer) > 0, "Test setup: the ScrollViewer must be scrollable.");
 
             var handled = ComboBoxWheelRouter.Route(combo, -120);
-            viewer.UpdateLayout();
+            Pump(host.Window);
 
             Assert.True(handled);
-            Assert.True(viewer.VerticalOffset > 0, "Expected the ancestor ScrollViewer to move down.");
+            Assert.True(viewer.Offset.Y > 0, "Expected the ancestor ScrollViewer to move down.");
             Assert.Equal(1, combo.SelectedIndex);
         });
     }
@@ -106,32 +123,28 @@ public sealed class ScrollWheelRoutingTests
     [Fact]
     public void ClosedComboBox_PreviewWheelEvent_IsConsumedBeforeSelectionCanChange()
     {
-        RunOnSta(() =>
+        RunOnUi(() =>
         {
             ComboBoxWheelRouter.Register();
-            var (combo, viewer) = BuildComboBoxInScrollViewer();
-            Assert.True(viewer.ScrollableHeight > 0, "Test setup: the ScrollViewer must be scrollable.");
+            var (combo, viewer, host) = BuildComboBoxInScrollViewer();
+            using var _ = host;
+            Assert.True(ScrollableHeight(viewer) > 0, "Test setup: the ScrollViewer must be scrollable.");
 
-            var args = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, -120)
-            {
-                RoutedEvent = UIElement.PreviewMouseWheelEvent,
-                Source = combo,
-            };
-            combo.RaiseEvent(args);
-            viewer.UpdateLayout();
+            var handled = RaiseWheelLikeInput(host, combo, -120);
 
-            Assert.True(args.Handled);
+            Assert.True(handled);
             Assert.Equal(1, combo.SelectedIndex);
-            Assert.True(viewer.VerticalOffset > 0, "Expected the wheel to scroll the ancestor ScrollViewer.");
+            Assert.True(viewer.Offset.Y > 0, "Expected the wheel to scroll the ancestor ScrollViewer.");
         });
     }
 
     [Fact]
     public void WheelRouter_IgnoresZeroDelta()
     {
-        RunOnSta(() =>
+        RunOnUi(() =>
         {
-            var (combo, _) = BuildComboBoxInScrollViewer();
+            var (combo, _, host) = BuildComboBoxInScrollViewer();
+            using var __ = host;
             Assert.False(ComboBoxWheelRouter.Route(combo, 0));
         });
     }
@@ -139,7 +152,7 @@ public sealed class ScrollWheelRoutingTests
     [Fact]
     public void NestedScroll_ChainsWheelToOuterPage_WhenInnerViewerIsAtItsEnd()
     {
-        RunOnSta(() =>
+        RunOnUi(() =>
         {
             ComboBoxWheelRouter.Register();
             ScrollViewerWheelChaining.Register();
@@ -165,37 +178,32 @@ public sealed class ScrollWheelRoutingTests
                 Width = 300,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             };
-            outer.Measure(new Size(300, 150));
-            outer.Arrange(new Rect(0, 0, 300, 150));
-            outer.UpdateLayout();
+            using var host = new TestWindow(outer);
 
-            Assert.True(inner.ScrollableHeight > 0, "Test setup: inner ScrollViewer must be scrollable.");
-            Assert.True(outer.ScrollableHeight > 0, "Test setup: outer ScrollViewer must be scrollable.");
+            Assert.True(ScrollableHeight(inner) > 0, "Test setup: inner ScrollViewer must be scrollable.");
+            Assert.True(ScrollableHeight(outer) > 0, "Test setup: outer ScrollViewer must be scrollable.");
 
             // With room left, the inner viewer keeps the wheel.
-            var firstNotchHandled = RaiseWheelLikeInput((UIElement)innerContent.Children[1], -120);
-            inner.UpdateLayout();
-            outer.UpdateLayout();
+            var firstNotchHandled = RaiseWheelLikeInput(host, innerContent.Children[1], -120);
             Assert.True(firstNotchHandled);
-            Assert.True(inner.VerticalOffset > 0, "Expected the inner ScrollViewer to scroll first.");
-            Assert.Equal(0, outer.VerticalOffset);
+            Assert.True(inner.Offset.Y > 0, "Expected the inner ScrollViewer to scroll first.");
+            Assert.Equal(0, outer.Offset.Y);
 
             // Once the inner viewer is at its end, the next notch moves the page instead.
-            inner.ScrollToVerticalOffset(inner.ScrollableHeight);
-            inner.UpdateLayout();
-            var boundaryNotchHandled = RaiseWheelLikeInput((UIElement)innerContent.Children[1], -120);
-            outer.UpdateLayout();
+            inner.Offset = new Vector(inner.Offset.X, ScrollableHeight(inner));
+            Pump(host.Window);
+            var boundaryNotchHandled = RaiseWheelLikeInput(host, innerContent.Children[1], -120);
             Assert.True(boundaryNotchHandled);
             Assert.True(
-                outer.VerticalOffset > 0,
-                $"Expected the wheel to chain to the outer ScrollViewer. outerOffset={outer.VerticalOffset} outerScrollable={outer.ScrollableHeight} innerOffset={inner.VerticalOffset} innerScrollable={inner.ScrollableHeight} innerCanScroll={ScrollViewerWheelChaining.CanScroll(inner, -120)} outerCanScroll={ScrollViewerWheelChaining.CanScroll(outer, -120)}");
+                outer.Offset.Y > 0,
+                $"Expected the wheel to chain to the outer ScrollViewer. outerOffset={outer.Offset.Y} outerScrollable={ScrollableHeight(outer)} innerOffset={inner.Offset.Y} innerScrollable={ScrollableHeight(inner)} innerCanScroll={ScrollViewerWheelChaining.CanScroll(inner, -120)} outerCanScroll={ScrollViewerWheelChaining.CanScroll(outer, -120)}");
         });
     }
 
     [Fact]
     public void ClosedComboBox_InNestedViewerAtBoundary_ChainsWheelToOuterPage()
     {
-        RunOnSta(() =>
+        RunOnUi(() =>
         {
             ComboBoxWheelRouter.Register();
             ScrollViewerWheelChaining.Register();
@@ -227,33 +235,28 @@ public sealed class ScrollWheelRoutingTests
                 Width = 300,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             };
-            outer.Measure(new Size(300, 150));
-            outer.Arrange(new Rect(0, 0, 300, 150));
-            outer.UpdateLayout();
+            using var host = new TestWindow(outer);
 
-            Assert.True(inner.ScrollableHeight > 0, "Test setup: inner ScrollViewer must be scrollable.");
-            Assert.True(outer.ScrollableHeight > 0, "Test setup: outer ScrollViewer must be scrollable.");
+            Assert.True(ScrollableHeight(inner) > 0, "Test setup: inner ScrollViewer must be scrollable.");
+            Assert.True(ScrollableHeight(outer) > 0, "Test setup: outer ScrollViewer must be scrollable.");
 
             // With room left in the inner viewer, the wheel over the closed ComboBox scrolls the
             // inner list and leaves the selection and page alone.
-            var firstHandled = RaiseWheelLikeInput(combo, -120);
-            inner.UpdateLayout();
-            outer.UpdateLayout();
+            var firstHandled = RaiseWheelLikeInput(host, combo, -120);
             Assert.True(firstHandled);
-            Assert.True(inner.VerticalOffset > 0, "Expected the inner ScrollViewer to scroll first.");
-            Assert.Equal(0, outer.VerticalOffset);
+            Assert.True(inner.Offset.Y > 0, "Expected the inner ScrollViewer to scroll first.");
+            Assert.Equal(0, outer.Offset.Y);
             Assert.Equal(1, combo.SelectedIndex);
 
             // Once the inner viewer is at its end, the wheel over the ComboBox moves the outer page
             // instead of being swallowed by the ComboBox or the finished inner list.
-            inner.ScrollToVerticalOffset(inner.ScrollableHeight);
-            inner.UpdateLayout();
-            var boundaryHandled = RaiseWheelLikeInput(combo, -120);
-            outer.UpdateLayout();
+            inner.Offset = new Vector(inner.Offset.X, ScrollableHeight(inner));
+            Pump(host.Window);
+            var boundaryHandled = RaiseWheelLikeInput(host, combo, -120);
             Assert.True(boundaryHandled);
             Assert.True(
-                outer.VerticalOffset > 0,
-                $"Expected the ComboBox wheel to chain to the outer ScrollViewer. outerOffset={outer.VerticalOffset} outerScrollable={outer.ScrollableHeight} innerOffset={inner.VerticalOffset} innerScrollable={inner.ScrollableHeight} innerCanScroll={ScrollViewerWheelChaining.CanScroll(inner, -120)} outerCanScroll={ScrollViewerWheelChaining.CanScroll(outer, -120)}");
+                outer.Offset.Y > 0,
+                $"Expected the ComboBox wheel to chain to the outer ScrollViewer. outerOffset={outer.Offset.Y} outerScrollable={ScrollableHeight(outer)} innerOffset={inner.Offset.Y} innerScrollable={ScrollableHeight(inner)} innerCanScroll={ScrollViewerWheelChaining.CanScroll(inner, -120)} outerCanScroll={ScrollViewerWheelChaining.CanScroll(outer, -120)}");
             Assert.Equal(1, combo.SelectedIndex);
         });
     }
@@ -261,7 +264,7 @@ public sealed class ScrollWheelRoutingTests
     [Fact]
     public void ClosedComboBox_WithoutScrollableAncestor_ConsumesWheelWithoutChangingSelection()
     {
-        RunOnSta(() =>
+        RunOnUi(() =>
         {
             var combo = new ComboBox
             {
@@ -271,9 +274,7 @@ public sealed class ScrollWheelRoutingTests
             };
             var panel = new StackPanel { Width = 200 };
             panel.Children.Add(combo);
-            panel.Measure(new Size(200, 100));
-            panel.Arrange(new Rect(0, 0, 200, 100));
-            panel.UpdateLayout();
+            using var host = new TestWindow(panel);
 
             var handled = ComboBoxWheelRouter.Route(combo, -120);
 
@@ -285,30 +286,30 @@ public sealed class ScrollWheelRoutingTests
     [Fact]
     public void Register_CanBeCalledRepeatedly_WithoutDoubleScrolling()
     {
-        RunOnSta(() =>
+        RunOnUi(() =>
         {
             ComboBoxWheelRouter.Register();
             ComboBoxWheelRouter.Register();
             ScrollViewerWheelChaining.Register();
             ScrollViewerWheelChaining.Register();
-            var (combo, viewer) = BuildComboBoxInScrollViewer();
-            Assert.True(viewer.ScrollableHeight > 0, "Test setup: the ScrollViewer must be scrollable.");
+            var (combo, viewer, host) = BuildComboBoxInScrollViewer();
+            using var _ = host;
+            Assert.True(ScrollableHeight(viewer) > 0, "Test setup: the ScrollViewer must be scrollable.");
 
-            var handled = RaiseWheelLikeInput(combo, -120);
-            viewer.UpdateLayout();
+            var handled = RaiseWheelLikeInput(host, combo, -120);
 
             Assert.True(handled);
             Assert.Equal(1, combo.SelectedIndex);
             // One notch moves exactly one router step (max(48, viewportHeight * 0.12) = 48),
             // proving repeated Register calls did not stack duplicate handlers.
-            Assert.Equal(48, viewer.VerticalOffset, 1);
+            Assert.Equal(48, viewer.Offset.Y, 1);
         });
     }
 
     [Fact]
     public void ScrollChaining_HorizontalOnlyViewer_IsNeverReportedAsVerticallyScrollable()
     {
-        RunOnSta(() =>
+        RunOnUi(() =>
         {
             var viewer = new ScrollViewer
             {
@@ -318,12 +319,10 @@ public sealed class ScrollWheelRoutingTests
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             };
-            viewer.Measure(new Size(120, 80));
-            viewer.Arrange(new Rect(0, 0, 120, 80));
-            viewer.UpdateLayout();
+            using var host = new TestWindow(viewer);
 
-            Assert.True(viewer.ScrollableWidth > 0, "Test setup: horizontal scrolling expected.");
-            Assert.Equal(0, viewer.ScrollableHeight);
+            Assert.True(ScrollableWidth(viewer) > 0, "Test setup: horizontal scrolling expected.");
+            Assert.Equal(0, ScrollableHeight(viewer));
             Assert.False(ScrollViewerWheelChaining.CanScroll(viewer, -120));
             Assert.False(ScrollViewerWheelChaining.CanScroll(viewer, 120));
         });
@@ -332,17 +331,18 @@ public sealed class ScrollWheelRoutingTests
     [Fact]
     public void ScrollChaining_OnlyReportsMovementWhenTheViewerHasRoom()
     {
-        RunOnSta(() =>
+        RunOnUi(() =>
         {
-            var (_, viewer) = BuildComboBoxInScrollViewer();
-            Assert.True(viewer.ScrollableHeight > 0, "Test setup: the ScrollViewer must be scrollable.");
+            var (_, viewer, host) = BuildComboBoxInScrollViewer();
+            using var _ = host;
+            Assert.True(ScrollableHeight(viewer) > 0, "Test setup: the ScrollViewer must be scrollable.");
 
             // At the top: wheel down can move, wheel up cannot.
             Assert.True(ScrollViewerWheelChaining.CanScroll(viewer, -120));
             Assert.False(ScrollViewerWheelChaining.CanScroll(viewer, 120));
 
-            viewer.ScrollToVerticalOffset(viewer.ScrollableHeight);
-            viewer.UpdateLayout();
+            viewer.Offset = new Vector(viewer.Offset.X, ScrollableHeight(viewer));
+            Pump(host.Window);
 
             // At the bottom: wheel up can move, wheel down cannot and should chain out.
             Assert.True(ScrollViewerWheelChaining.CanScroll(viewer, 120));

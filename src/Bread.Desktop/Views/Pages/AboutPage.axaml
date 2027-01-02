@@ -1,0 +1,244 @@
+<UserControl x:Class="Bread.Desktop.Views.Pages.AboutPage"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Bread.Desktop.Controls"
+             xmlns:shadui="clr-namespace:ShadUI;assembly=ShadUI"
+             Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+    <ScrollViewer ScrollViewer.VerticalScrollBarVisibility="Auto"
+                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+        <StackPanel MaxWidth="{StaticResource PageContentMaxWidth}"
+                    Margin="{StaticResource PageContentPadding}"
+                    HorizontalAlignment="Stretch">
+            <StackPanel Classes="PageHeader">
+                <TextBlock Classes="PageTitleText" Text="About" />
+                <StackPanel Margin="0,8,0,0" Orientation="Horizontal">
+                    <TextBlock VerticalAlignment="Center"
+                                  FontWeight="SemiBold"
+                                  Text="{Binding About.AppName}" />
+                    <Border Margin="8,0,0,0"
+                            Classes="Badge"
+                            VerticalAlignment="Center">
+                        <TextBlock FontSize="10.5"
+                                      FontWeight="SemiBold"
+                                      Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                                      Text="{Binding About.ReleaseLabel}" />
+                    </Border>
+                    <TextBlock Margin="12,0,0,0"
+                                  VerticalAlignment="Center"
+                                  Classes="CaptionText"
+                                  Text="Build version" />
+                    <TextBlock Margin="8,0,0,0"
+                                  VerticalAlignment="Center"
+                                  FontWeight="SemiBold"
+                                  Text="{Binding About.BuildVersion}" />
+                </StackPanel>
+            </StackPanel>
+
+            <!-- App identity and click-only default-browser links -->
+            <Border Classes="SectionCard">
+                <StackPanel>
+                    <TextBlock Classes="SectionTitleText" Text="Bread" />
+                    <TextBlock Margin="0,8,0,0"
+                                  Classes="SectionBodyText"
+                                  Text="Virtual controllers for Windows 11. A clean-room .NET 10 rewrite inspired by the original Keyboard Splitter. This is a pre-release build; links open in your default browser only when you click them." />
+                    <WrapPanel Margin="0,16,0,0">
+                        <StackPanel Margin="0,0,16,8">
+                            <TextBlock Classes="FieldLabel" Text="Author on GitHub" />
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="Open https://github.com/atawaji"
+                                           Command="{Binding About.OpenAuthorCommand}"
+                                           shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Link24}"
+                                           ToolTip.Tip="Open the author's GitHub profile in the default browser." Classes="Secondary"/>
+                            </StackPanel>
+                        </StackPanel>
+                        <StackPanel Margin="0,0,0,8">
+                            <TextBlock Classes="FieldLabel" Text="Project repository" />
+                            <Button Content="Open project repository"
+                                       Command="{Binding About.OpenRepositoryCommand}"
+                                       shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Link24}"
+                                       ToolTip.Tip="{Binding About.RepositoryUrl}" Classes="Secondary"/>
+                            <TextBlock Margin="0,8,0,0"
+                                          Classes="CaptionText"
+                                          Text="{Binding About.RepositoryUrl}" />
+                        </StackPanel>
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- 3D model credits -->
+            <Border Classes="SectionCard">
+                <StackPanel>
+                    <TextBlock Classes="SectionTitleText" Text="3D model credits" />
+                    <TextBlock Margin="0,8,0,0"
+                                  Classes="SectionBodyText"
+                                  Text="Each bundled model keeps its original author credit in its info.json under Assets\Models." />
+                    <ItemsControl ItemsSource="{Binding About.ModelCredits}" Margin="0,8,0,0">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="0,1,0,0"
+                                        Padding="0,10">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <TextBlock FontWeight="SemiBold" Text="{Binding Name}" />
+                                            <TextBlock Margin="0,4,0,0"
+                                                          FontSize="12.5"
+                                                          Text="{Binding Credit}" />
+                                            <TextBlock Margin="0,4,0,0"
+                                                          Classes="CaptionText"
+                                                          Text="{Binding License}" />
+                                            <TextBlock Margin="0,4,0,0"
+                                                          Classes="CaptionText"
+                                                          Text="{Binding Summary}" />
+                                        </StackPanel>
+                                        <Button Grid.Column="1"
+                                                   Margin="16,0,0,0"
+                                                   VerticalAlignment="Top"
+                                                   Content="Source"
+                                                   Command="{Binding DataContext.About.OpenCreditCommand, RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}"
+                                                   CommandParameter="{Binding}"
+                                                   shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Link24}"
+                                                   ToolTip.Tip="{Binding Url}" Classes="Secondary"/>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <!-- Reference projects -->
+            <Border Classes="SectionCard">
+                <StackPanel>
+                    <TextBlock Classes="SectionTitleText" Text="Reference projects" />
+                    <TextBlock Margin="0,8,0,0"
+                                  Classes="SectionBodyText"
+                                  Text="Projects studied for research, architecture, UI and interaction. See the repository README for the full acknowledgements." />
+                    <ItemsControl ItemsSource="{Binding About.ReferenceCredits}" Margin="0,8,0,0">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="0,1,0,0"
+                                        Padding="0,10">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <TextBlock FontWeight="SemiBold" Text="{Binding Name}" />
+                                            <TextBlock Margin="0,4,0,0"
+                                                          FontSize="12.5"
+                                                          Text="{Binding Credit}" />
+                                            <TextBlock Margin="0,4,0,0"
+                                                          Classes="CaptionText"
+                                                          Text="{Binding License}" />
+                                            <TextBlock Margin="0,4,0,0"
+                                                          Classes="CaptionText"
+                                                          Text="{Binding Summary}" />
+                                        </StackPanel>
+                                        <Button Grid.Column="1"
+                                                   Margin="16,0,0,0"
+                                                   VerticalAlignment="Top"
+                                                   Content="Open"
+                                                   Command="{Binding DataContext.About.OpenCreditCommand, RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}"
+                                                   CommandParameter="{Binding}"
+                                                   shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Link24}"
+                                                   ToolTip.Tip="{Binding Url}" Classes="Secondary"/>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <!-- Runtime and build dependencies -->
+            <Border Classes="SectionCard">
+                <StackPanel>
+                    <TextBlock Classes="SectionTitleText" Text="Runtime and build dependencies" />
+                    <TextBlock Margin="0,8,0,0"
+                                  Classes="SectionBodyText"
+                                  Text="Licenses for bundled and optional third-party components." />
+                    <ItemsControl ItemsSource="{Binding About.RuntimeCredits}" Margin="0,8,0,0">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="0,1,0,0"
+                                        Padding="0,10">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <TextBlock FontWeight="SemiBold" Text="{Binding Name}" />
+                                            <TextBlock Margin="0,4,0,0"
+                                                          FontSize="12.5"
+                                                          Text="{Binding Credit}" />
+                                            <TextBlock Margin="0,4,0,0"
+                                                          Classes="CaptionText"
+                                                          Text="{Binding License}" />
+                                            <TextBlock Margin="0,4,0,0"
+                                                          Classes="CaptionText"
+                                                          Text="{Binding Summary}" />
+                                        </StackPanel>
+                                        <Button Grid.Column="1"
+                                                   Margin="16,0,0,0"
+                                                   VerticalAlignment="Top"
+                                                   Content="Open"
+                                                   Command="{Binding DataContext.About.OpenCreditCommand, RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}"
+                                                   CommandParameter="{Binding}"
+                                                   shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Link24}"
+                                                   ToolTip.Tip="{Binding Url}" Classes="Secondary"/>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <!-- Offline third-party notices -->
+            <Border Classes="SectionCard">
+                <StackPanel>
+                    <TextBlock Classes="SectionTitleText" Text="Third-party notices (offline)" />
+                    <TextBlock Margin="0,8,0,0"
+                                  Classes="SectionBodyText"
+                                  Text="The HIDMaestro license and its bundled usbip-win2 / DsHidMini notices ship next to Bread.exe under HIDMaestro and are reproduced below so they stay readable without a network connection." />
+                    <Expander Margin="0,16,0,0" Header="HIDMaestro — MIT License" IsExpanded="False">
+                        <TextBox Margin="0,6,0,0"
+                                 MaxHeight="240"
+                                 IsReadOnly="True"
+                                 TextWrapping="Wrap"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 FontFamily="{StaticResource MonoFontFamily}"
+                                 FontSize="11.5"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 Text="{Binding About.HidMaestroLicense, Mode=OneWay}" />
+                    </Expander>
+                    <Expander Margin="0,8,0,0" Header="HIDMaestro third-party notices — usbip-win2, DsHidMini" IsExpanded="False">
+                        <TextBox Margin="0,6,0,0"
+                                 MaxHeight="300"
+                                 IsReadOnly="True"
+                                 TextWrapping="Wrap"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 FontFamily="{StaticResource MonoFontFamily}"
+                                 FontSize="11.5"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 Text="{Binding About.ThirdPartyNotices, Mode=OneWay}" />
+                    </Expander>
+                    <TextBlock Margin="0,16,0,0"
+                                  Classes="CaptionText"
+                                  Text="Avalonia, ShadUI, Microsoft.Extensions.* and xUnit are consumed as NuGet packages; their license files are restored with the solution under the NuGet package cache." />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

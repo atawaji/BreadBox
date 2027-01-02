@@ -1,0 +1,429 @@
+<shadui:Window x:Class="Bread.Desktop.Views.MainWindow"
+              xmlns="https://github.com/avaloniaui"
+              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+              xmlns:controls="clr-namespace:Bread.Desktop.Controls"
+              xmlns:views="clr-namespace:Bread.Desktop.Views.Controls"
+              xmlns:shadui="clr-namespace:ShadUI;assembly=ShadUI"
+              x:Name="Root"
+              Title="Bread - Virtual controllers for Windows 11 (pre-release)"
+              Width="1180"
+              Height="820"
+              MinWidth="1000"
+              MinHeight="680"
+              Icon="/Assets/app.ico"
+              WindowStartupLocation="CenterScreen"
+              Background="{DynamicResource ApplicationBackgroundBrush}"
+              Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+    <shadui:Window.LogoContent>
+        <controls:SymbolIcon Symbol="Games24"
+                             FontSize="16"
+                             Margin="8,0,0,0"
+                             VerticalAlignment="Center" />
+    </shadui:Window.LogoContent>
+
+    <shadui:Window.Hosts>
+        <views:SetupWizardView DataContext="{Binding Setup}"
+                               IsVisible="{Binding IsOpen}"
+                               HorizontalAlignment="Stretch"
+                               VerticalAlignment="Stretch" />
+    </shadui:Window.Hosts>
+
+    <Grid Background="{DynamicResource ApplicationBackgroundBrush}"
+          ColumnDefinitions="Auto,*">
+        <shadui:Sidebar x:Name="RootSidebar"
+                        Grid.Column="0"
+                        Width="220"
+                        MinWidth="60"
+                        MaxWidth="260"
+                        Padding="8,8"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="0,0,1,0"
+                        Expanded="{Binding #SidebarToggler.IsChecked}">
+            <shadui:Sidebar.Header>
+                <ToggleButton x:Name="SidebarToggler"
+                              IsChecked="True"
+                              Width="32"
+                              Height="32"
+                              Padding="0"
+                              HorizontalAlignment="Left"
+                              Theme="{DynamicResource SideTogglerTheme}"
+                              ToolTip.Tip="Toggle navigation pane">
+                    <TextBlock Text="&#9776;" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </ToggleButton>
+            </shadui:Sidebar.Header>
+
+            <StackPanel x:Name="NavItemsPanel" Spacing="2">
+                <shadui:SidebarItem Content="Home"
+                                    Tag="Home"
+                                    IsVisible="{Binding IsSimpleMode}"
+                                    Click="OnNavItemClick">
+                    <shadui:SidebarItem.Icon>
+                        <controls:SymbolIcon Symbol="Home24" FontSize="18" />
+                    </shadui:SidebarItem.Icon>
+                </shadui:SidebarItem>
+                <shadui:SidebarItem Content="Controllers"
+                                    Tag="Controllers"
+                                    IsVisible="{Binding IsExpertMode}"
+                                    Click="OnNavItemClick">
+                    <shadui:SidebarItem.Icon>
+                        <controls:SymbolIcon Symbol="Games24" FontSize="18" />
+                    </shadui:SidebarItem.Icon>
+                </shadui:SidebarItem>
+                <shadui:SidebarItem Content="Devices"
+                                    Tag="Devices"
+                                    Click="OnNavItemClick">
+                    <shadui:SidebarItem.Icon>
+                        <controls:SymbolIcon Symbol="UsbStick24" FontSize="18" />
+                    </shadui:SidebarItem.Icon>
+                </shadui:SidebarItem>
+                <shadui:SidebarItem Content="Controller Testing"
+                                    Tag="ControllerTesting"
+                                    Click="OnNavItemClick">
+                    <shadui:SidebarItem.Icon>
+                        <controls:SymbolIcon Symbol="Joystick20" FontSize="18" />
+                    </shadui:SidebarItem.Icon>
+                </shadui:SidebarItem>
+                <shadui:SidebarItem Content="Presets"
+                                    Tag="Presets"
+                                    Click="OnNavItemClick">
+                    <shadui:SidebarItem.Icon>
+                        <controls:SymbolIcon Symbol="DocumentText24" FontSize="18" />
+                    </shadui:SidebarItem.Icon>
+                </shadui:SidebarItem>
+                <shadui:SidebarItem Content="Game Profiles"
+                                    Tag="GameProfiles"
+                                    IsVisible="{Binding IsExpertMode}"
+                                    Click="OnNavItemClick">
+                    <shadui:SidebarItem.Icon>
+                        <controls:SymbolIcon Symbol="Apps24" FontSize="18" />
+                    </shadui:SidebarItem.Icon>
+                </shadui:SidebarItem>
+                <shadui:SidebarItem Content="Masking"
+                                    Tag="Masking"
+                                    IsVisible="{Binding IsExpertMode}"
+                                    Click="OnNavItemClick">
+                    <shadui:SidebarItem.Icon>
+                        <controls:SymbolIcon Symbol="Shield24" FontSize="18" />
+                    </shadui:SidebarItem.Icon>
+                </shadui:SidebarItem>
+                <shadui:SidebarItem Content="Integrations"
+                                    Tag="Integrations"
+                                    IsVisible="{Binding IsExpertMode}"
+                                    Click="OnNavItemClick">
+                    <shadui:SidebarItem.Icon>
+                        <controls:SymbolIcon Symbol="PlugConnected24" FontSize="18" />
+                    </shadui:SidebarItem.Icon>
+                </shadui:SidebarItem>
+                <shadui:SidebarItem Content="Diagnostics"
+                                    Tag="Diagnostics"
+                                    IsVisible="{Binding IsExpertMode}"
+                                    Click="OnNavItemClick">
+                    <shadui:SidebarItem.Icon>
+                        <controls:SymbolIcon Symbol="Pulse24" FontSize="18" />
+                    </shadui:SidebarItem.Icon>
+                </shadui:SidebarItem>
+                <shadui:SidebarItem Content="Diagnostics Lab"
+                                    Tag="DiagnosticsLab"
+                                    IsVisible="{Binding ShowDiagnosticsLab}"
+                                    Click="OnNavItemClick">
+                    <shadui:SidebarItem.Icon>
+                        <controls:SymbolIcon Symbol="Wrench24" FontSize="18" />
+                    </shadui:SidebarItem.Icon>
+                </shadui:SidebarItem>
+                <shadui:SidebarItem Content="Visual Mapper"
+                                    Tag="VisualMapper"
+                                    IsVisible="{Binding IsExpertMode}"
+                                    Click="OnNavItemClick">
+                    <shadui:SidebarItem.Icon>
+                        <controls:SymbolIcon Symbol="Keyboard24" FontSize="18" />
+                    </shadui:SidebarItem.Icon>
+                </shadui:SidebarItem>
+                <shadui:SidebarItem Content="Analog Lab"
+                                    Tag="AnalogLab"
+                                    IsVisible="{Binding IsExpertMode}"
+                                    Click="OnNavItemClick">
+                    <shadui:SidebarItem.Icon>
+                        <controls:SymbolIcon Symbol="Options24" FontSize="18" />
+                    </shadui:SidebarItem.Icon>
+                </shadui:SidebarItem>
+                <shadui:SidebarItem Content="Trajectories"
+                                    Tag="Trajectories"
+                                    IsVisible="{Binding IsExpertMode}"
+                                    Click="OnNavItemClick">
+                    <shadui:SidebarItem.Icon>
+                        <controls:SymbolIcon Symbol="ArrowRouting24" FontSize="18" />
+                    </shadui:SidebarItem.Icon>
+                </shadui:SidebarItem>
+                <shadui:SidebarItem Content="Timeline"
+                                    Tag="Timeline"
+                                    IsVisible="{Binding IsExpertMode}"
+                                    Click="OnNavItemClick">
+                    <shadui:SidebarItem.Icon>
+                        <controls:SymbolIcon Symbol="History24" FontSize="18" />
+                    </shadui:SidebarItem.Icon>
+                </shadui:SidebarItem>
+                <shadui:SidebarItem Content="Macros"
+                                    Tag="Macros"
+                                    IsVisible="{Binding IsExpertMode}"
+                                    Click="OnNavItemClick">
+                    <shadui:SidebarItem.Icon>
+                        <controls:SymbolIcon Symbol="Flash24" FontSize="18" />
+                    </shadui:SidebarItem.Icon>
+                </shadui:SidebarItem>
+                <shadui:SidebarItem Content="Install &amp; Update"
+                                    Tag="InstallAndUpdate"
+                                    Click="OnNavItemClick">
+                    <shadui:SidebarItem.Icon>
+                        <controls:SymbolIcon Symbol="ArrowDownload24" FontSize="18" />
+                    </shadui:SidebarItem.Icon>
+                </shadui:SidebarItem>
+                <shadui:SidebarItem Content="Settings"
+                                    Tag="Settings"
+                                    Click="OnNavItemClick">
+                    <shadui:SidebarItem.Icon>
+                        <controls:SymbolIcon Symbol="Settings24" FontSize="18" />
+                    </shadui:SidebarItem.Icon>
+                </shadui:SidebarItem>
+                <shadui:SidebarItem Content="About"
+                                    Tag="About"
+                                    IsVisible="{Binding IsExpertMode}"
+                                    Click="OnNavItemClick">
+                    <shadui:SidebarItem.Icon>
+                        <controls:SymbolIcon Symbol="Info24" FontSize="18" />
+                    </shadui:SidebarItem.Icon>
+                </shadui:SidebarItem>
+            </StackPanel>
+
+            <shadui:Sidebar.Footer>
+                <StackPanel Margin="8,8,8,8">
+                    <TextBlock Classes="FieldLabel" Text="View" />
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton Content="Simple"
+                                     GroupName="UiMode"
+                                     Margin="0,0,16,0"
+                                     IsChecked="{Binding IsSimpleMode, Mode=OneWay}"
+                                     Command="{Binding SetUiModeCommand}"
+                                     CommandParameter="Simple"
+                                     ToolTip.Tip="Everyday pages only." />
+                        <RadioButton Content="Expert"
+                                     GroupName="UiMode"
+                                     IsChecked="{Binding IsExpertMode, Mode=OneWay}"
+                                     Command="{Binding SetUiModeCommand}"
+                                     CommandParameter="Expert"
+                                     ToolTip.Tip="Show every page, including the advanced editors." />
+                    </StackPanel>
+                </StackPanel>
+            </shadui:Sidebar.Footer>
+        </shadui:Sidebar>
+
+        <Grid Grid.Column="1" RowDefinitions="Auto,*,Auto,Auto">
+            <!-- Shell header: status pills, capture/emulation actions and driver notice. -->
+            <Border Grid.Row="0"
+                    Padding="24,12"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="0,0,0,1">
+                <StackPanel>
+                    <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border Classes="StatusPill"
+                                    Margin="0,0,8,0"
+                                    ToolTip.Tip="Raw Input capture state">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse Width="7"
+                                             Height="7"
+                                             Margin="0,0,6,0"
+                                             VerticalAlignment="Center"
+                                             Classes="StatusDot"
+                                             Classes.Ok="{Binding IsInputRunning}" />
+                                    <TextBlock Classes="StatusPillText"
+                                               Text="{Binding IsInputRunning, Converter={StaticResource BoolChoice}, ConverterParameter='Capture off|Capture on'}" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Classes="StatusPill"
+                                    Margin="0,0,8,0"
+                                    ToolTip.Tip="Virtual controller emulation state">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse Width="7"
+                                             Height="7"
+                                             Margin="0,0,6,0"
+                                             VerticalAlignment="Center"
+                                             Classes="StatusDot"
+                                             Classes.Ok="{Binding IsEmulationStarted}" />
+                                    <TextBlock Classes="StatusPillText"
+                                               Text="{Binding IsEmulationStarted, Converter={StaticResource BoolChoice}, ConverterParameter='Emulation off|Emulating'}" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Classes="StatusPill"
+                                    IsVisible="{Binding GameProfiles.HasActiveProfile}"
+                                    ToolTip.Tip="{Binding GameProfiles.ActiveProfileText}">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse Width="7"
+                                             Height="7"
+                                             Margin="0,0,6,0"
+                                             VerticalAlignment="Center"
+                                             Classes="StatusDot Accent" />
+                                    <TextBlock Classes="StatusPillText"
+                                               MaxWidth="240"
+                                               TextTrimming="CharacterEllipsis">
+                                        <Run FontWeight="Normal" Text="Profile: " /><Run Text="{Binding GameProfiles.ActiveProfileText, Mode=OneWay}" />
+                                    </TextBlock>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1"
+                                    Orientation="Horizontal"
+                                    VerticalAlignment="Center"
+                                    Margin="12,0,0,0">
+                            <Button Content="Stop Capture"
+                                    Command="{Binding StopCaptureCommand}"
+                                    shadui:ButtonAssist.Icon="{controls:SymbolIconExtension RecordStop24}"
+                                    Classes="Secondary"
+                                    IsVisible="{Binding IsInputRunning}"
+                                    ToolTip.Tip="Stop Raw Input capture. Any running emulation is stopped first." />
+                            <Button Content="Start Capture"
+                                    Command="{Binding StartCaptureCommand}"
+                                    shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Record24}"
+                                    Classes="Secondary"
+                                    IsVisible="{Binding IsInputRunning, Converter={StaticResource InverseBool}}"
+                                    ToolTip.Tip="Start Raw Input capture and assign connected devices." />
+                            <Button Content="Start Emulation"
+                                    Command="{Binding StartEmulationCommand}"
+                                    shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Play24}"
+                                    Classes="Primary"
+                                    Margin="8,0,0,0"
+                                    IsVisible="{Binding IsEmulationStarted, Converter={StaticResource InverseBool}}"
+                                    ToolTip.Tip="Plug in the configured virtual controllers and translate input using each slot's preset." />
+                            <Button Content="Stop Emulation"
+                                    Command="{Binding StopEmulationCommand}"
+                                    shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Stop24}"
+                                    Classes="Destructive"
+                                    Margin="8,0,0,0"
+                                    IsVisible="{Binding IsEmulationStarted}"
+                                    ToolTip.Tip="Unplug the virtual controllers. Input capture and game profile watching stay active." />
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid Margin="0,10,0,0"
+                          IsVisible="{Binding IsDriverMissing}"
+                          ColumnDefinitions="*,Auto">
+                        <controls:InfoBar Title="Virtual controller driver isn't installed"
+                                          Message="Emulation needs it once; installing asks for administrator approval."
+                                          IsClosable="False"
+                                          IsOpen="True"
+                                          Severity="Warning" />
+                        <Button Grid.Column="1"
+                                Content="Install driver"
+                                Command="{Binding InstallDriverCommand}"
+                                shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Shield24}"
+                                Classes="Primary"
+                                Margin="10,0,0,0"
+                                VerticalAlignment="Center"
+                                ToolTip.Tip="Install the HIDMaestro virtual controller driver (administrator prompt)." />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Current functional page. -->
+            <ContentControl x:Name="PageHost"
+                            Grid.Row="1"
+                            HorizontalContentAlignment="Stretch"
+                            VerticalContentAlignment="Stretch" />
+
+            <!-- Status strip -->
+            <Border Grid.Row="2"
+                    Padding="16,6"
+                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="0,1,0,0">
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                    <Ellipse Width="8"
+                             Height="8"
+                             Margin="0,0,8,0"
+                             VerticalAlignment="Center"
+                             Classes="StatusDot Accent"
+                             Classes.Bad="{Binding IsStatusError}" />
+                    <TextBlock Grid.Column="1"
+                               Text="{Binding StatusMessage}"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               ToolTip.Tip="{Binding StatusMessage}"
+                               Classes="StatusMessage"
+                               Classes.error="{Binding IsStatusError}" />
+                    <Button Grid.Column="2"
+                            x:Name="LogToggleButton"
+                            Content="Activity log"
+                            Click="OnToggleLogClick"
+                            shadui:ButtonAssist.Icon="{controls:SymbolIconExtension TextBulletListSquare24}"
+                            Classes="Secondary"
+                            Padding="10,4"
+                            FontSize="12.5"
+                            Margin="12,0,0,0"
+                            ToolTip.Tip="Show or hide the host activity log." />
+                </Grid>
+            </Border>
+
+            <!-- Collapsible activity log -->
+            <Border x:Name="LogPanel"
+                    Grid.Row="3"
+                    IsVisible="False"
+                    Margin="12,0,12,10"
+                    Padding="12,8"
+                    Background="{StaticResource LogBackgroundBrush}"
+                    BorderBrush="{StaticResource LogBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8">
+                <Grid RowDefinitions="Auto,Auto">
+                    <Grid Margin="2,0,2,4" ColumnDefinitions="*,Auto">
+                        <TextBlock Text="Activity log"
+                                   Foreground="#E2E8F0"
+                                   FontSize="12.5"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center" />
+                        <Button Grid.Column="1"
+                                Content="Clear log"
+                                Command="{Binding ClearLogsCommand}"
+                                Classes="DarkButton"
+                                ToolTip.Tip="Clear the log pane and the in-memory log buffer." />
+                    </Grid>
+
+                    <ListBox x:Name="LogList"
+                             Grid.Row="1"
+                             Height="130"
+                             ItemsSource="{Binding LogEntries}"
+                             Classes="LogListBox"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid ColumnDefinitions="Auto,Auto,Auto,*">
+                                    <TextBlock Text="{Binding Timestamp, StringFormat=HH:mm:ss.fff}"
+                                               Foreground="#64748B"
+                                               FontSize="11.5" />
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding Level, StringFormat=[{0}]}"
+                                               Foreground="{Binding Level, Converter={StaticResource LogLevelToBrush}}"
+                                               FontSize="11.5"
+                                               Margin="8,0,0,0" />
+                                    <TextBlock Grid.Column="2"
+                                               Text="{Binding ShortCategory}"
+                                               Foreground="#93C5FD"
+                                               FontSize="11.5"
+                                               Margin="8,0,0,0" />
+                                    <TextBlock Grid.Column="3"
+                                               Text="{Binding Message}"
+                                               Foreground="{Binding Level, Converter={StaticResource LogLevelToBrush}}"
+                                               FontSize="11.5"
+                                               Margin="10,0,0,0"
+                                               TextWrapping="Wrap" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</shadui:Window>

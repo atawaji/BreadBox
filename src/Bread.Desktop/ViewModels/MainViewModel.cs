@@ -4,7 +4,6 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
-using System.Windows.Threading;
 using Bread.Application;
 using Bread.Application.Diagnostics;
 using Bread.Application.Installation;
@@ -38,7 +37,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private readonly bool _ownsUpdateService;
     private readonly ILogger<MainViewModel> _logger;
     private BreadDiagnostics? _diagnostics;
-    private DispatcherTimer? _diagnosticsTimer;
+    private UiTimer? _diagnosticsTimer;
     private int _diagnosticsIntervalMs = 1000;
     private string _hotkeyStatusText = "Global hotkeys register when the main window is ready.";
     private string _statusMessage = "Ready.";
@@ -238,6 +237,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>True when the shell shows the full Expert navigation.</summary>
     public bool IsExpertMode => !IsSimpleMode;
+
+    /// <summary>True when the Diagnostics Lab page is available in the Expert navigation.</summary>
+    public bool ShowDiagnosticsLab => IsExpertMode && IsDeveloperModeEnabled;
 
     /// <summary>Shell-level navigation key for the Simple landing page.</summary>
     public const string HomeNavigationKey = "Home";
@@ -687,18 +689,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         GC.SuppressFinalize(this);
     }
 
-    private static void DefaultDispatch(Action action)
-    {
-        var dispatcher = System.Windows.Application.Current?.Dispatcher;
-        if (dispatcher is null || dispatcher.CheckAccess())
-        {
-            action();
-        }
-        else
-        {
-            dispatcher.BeginInvoke(action);
-        }
-    }
+    private static void DefaultDispatch(Action action) => UiThread.InvokeOrPost(action);
 
     private void SyncSlots()
     {
@@ -997,6 +988,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(DiagnosticsRefreshIntervalMs));
         OnPropertyChanged(nameof(IsSimpleMode));
         OnPropertyChanged(nameof(IsExpertMode));
+        OnPropertyChanged(nameof(ShowDiagnosticsLab));
         if (wasSimple != _isSimpleMode)
         {
             NavigationRequested?.Invoke(this, _isSimpleMode ? HomeNavigationKey : ControllersNavigationKey);
@@ -1495,16 +1487,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var dispatcher = System.Windows.Application.Current?.Dispatcher;
-        if (dispatcher is null)
+        if (!UiThread.HasApplication)
         {
             return;
         }
 
-        _diagnosticsTimer = new DispatcherTimer(DispatcherPriority.Background, dispatcher)
-        {
-            Interval = TimeSpan.FromMilliseconds(_diagnosticsIntervalMs)
-        };
+        _diagnosticsTimer = new UiTimer(TimeSpan.FromMilliseconds(_diagnosticsIntervalMs));
         _diagnosticsTimer.Tick += OnDiagnosticsTimerTick;
         _diagnosticsTimer.Start();
     }

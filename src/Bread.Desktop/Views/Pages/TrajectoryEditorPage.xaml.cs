@@ -1,9 +1,9 @@
 namespace Bread.Desktop.Views.Pages;
 
 using System;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Threading;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Bread.Desktop.ViewModels;
 
 /// <summary>
@@ -19,7 +19,7 @@ public partial class TrajectoryEditorPage : UserControl
     public TrajectoryEditorPage()
     {
         InitializeComponent();
-        _previewTimer = new DispatcherTimer(DispatcherPriority.Background)
+        _previewTimer = new DispatcherTimer
         {
             Interval = TimeSpan.FromMilliseconds(33),
         };
@@ -28,7 +28,7 @@ public partial class TrajectoryEditorPage : UserControl
         Unloaded += OnUnloaded;
     }
 
-    private void OnLoaded(object sender, RoutedEventArgs e)
+    private void OnLoaded(object? sender, RoutedEventArgs e)
     {
         if (DataContext is MainViewModel main)
         {
@@ -39,7 +39,7 @@ public partial class TrajectoryEditorPage : UserControl
         _previewTimer.Start();
     }
 
-    private void OnUnloaded(object sender, RoutedEventArgs e)
+    private void OnUnloaded(object? sender, RoutedEventArgs e)
     {
         _previewTimer.Stop();
         _viewModel = null;

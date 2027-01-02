@@ -1,16 +1,15 @@
 namespace Bread.Desktop.Services;
 
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Media;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 
 /// <summary>
 /// Sends the mouse wheel over a closed <see cref="ComboBox"/> to the surrounding
 /// <see cref="ScrollViewer"/> instead of letting the ComboBox silently cycle its selection.
-/// WPF's stock ComboBox handles <c>MouseWheel</c> even while the dropdown is closed, which makes
-/// pages feel unscrollable whenever the pointer crosses a selector and can change a setting by
-/// accident. An open dropdown keeps normal wheel behavior so its item list scrolls.
+/// An open dropdown keeps normal wheel behavior so its item list scrolls.
 /// </summary>
 public static class ComboBoxWheelRouter
 {
@@ -24,23 +23,21 @@ public static class ComboBoxWheelRouter
             return;
         }
 
-        EventManager.RegisterClassHandler(
-            typeof(ComboBox),
-            UIElement.PreviewMouseWheelEvent,
-            new MouseWheelEventHandler(OnPreviewMouseWheel));
+        InputElement.PointerWheelChangedEvent.AddClassHandler<ComboBox>(
+            OnPreviewWheel,
+            RoutingStrategies.Tunnel,
+            handledEventsToo: false);
     }
 
-    private static void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    private static void OnPreviewWheel(ComboBox comboBox, PointerWheelEventArgs e)
     {
-        if (sender is not ComboBox comboBox || comboBox.IsDropDownOpen || e.Delta == 0)
+        if (comboBox.IsDropDownOpen || e.Delta.Y == 0)
         {
             return;
         }
 
-        // Swallow the preview so the ComboBox's own class handler never sees the wheel, then
-        // scroll the closest ancestor that can actually move.
         e.Handled = true;
-        ScrollAncestor(comboBox, e.Delta);
+        ScrollAncestor(comboBox, (int)Math.Round(e.Delta.Y * 120.0));
     }
 
     /// <summary>
@@ -60,12 +57,10 @@ public static class ComboBoxWheelRouter
         return true;
     }
 
-    private static void ScrollAncestor(DependencyObject start, int delta)
+    private static void ScrollAncestor(Visual start, int delta)
     {
-        for (DependencyObject? current = VisualTreeHelper.GetParent(start); current is not null; current = VisualTreeHelper.GetParent(current))
+        for (var current = start.GetVisualParent(); current is not null; current = current.GetVisualParent())
         {
-            // Skip viewers that have no room left in the wheel direction, so a ComboBox inside a
-            // nested scroll area chains to the page at the boundary like any other wheel input.
             if (current is not ScrollViewer viewer
                 || !viewer.IsEnabled
                 || !ScrollViewerWheelChaining.CanScroll(viewer, delta))
@@ -73,8 +68,8 @@ public static class ComboBoxWheelRouter
                 continue;
             }
 
-            var step = Math.Max(48d, Math.Max(viewer.ViewportHeight, 0) * 0.12);
-            viewer.ScrollToVerticalOffset(viewer.VerticalOffset - (Math.Sign(delta) * step));
+            var step = Math.Max(48d, Math.Max(viewer.Viewport.Height, 0) * 0.12);
+            ScrollViewerWheelChaining.ScrollBy(viewer, delta, step);
             return;
         }
     }

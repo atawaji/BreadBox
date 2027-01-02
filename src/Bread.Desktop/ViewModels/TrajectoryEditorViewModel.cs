@@ -2,8 +2,7 @@ namespace Bread.Desktop.ViewModels;
 
 using System.Collections.ObjectModel;
 using System.Globalization;
-using System.Windows;
-using System.Windows.Media;
+using Avalonia;
 using Bread.Application;
 using Bread.Core.Analog;
 using Bread.Core.Common;
@@ -280,7 +279,7 @@ public sealed class TrajectoryEditorViewModel : ObservableObject, IDisposable
     private double _rotationDegrees;
     private double _targetDurationSeconds = 0.5;
 
-    private PointCollection _previewPathPoints = new();
+    private List<Point> _previewPathPoints = new();
     private double _previewThumbX = CanvasCenter - ThumbRadius;
     private double _previewThumbY = CanvasCenter - ThumbRadius;
     private double _previewX;
@@ -644,7 +643,7 @@ public sealed class TrajectoryEditorViewModel : ObservableObject, IDisposable
         set => SetProperty(ref _targetDurationSeconds, value);
     }
 
-    public PointCollection PreviewPathPoints
+    public List<Point> PreviewPathPoints
     {
         get => _previewPathPoints;
         private set => SetProperty(ref _previewPathPoints, value);
@@ -970,7 +969,7 @@ public sealed class TrajectoryEditorViewModel : ObservableObject, IDisposable
             points.Add((0.0, 0.0));
         }
 
-        var collection = new PointCollection(points.Count);
+        var collection = new List<Point>(points.Count);
         foreach (var (x, y) in points)
         {
             collection.Add(ToCanvasPoint(x, y));

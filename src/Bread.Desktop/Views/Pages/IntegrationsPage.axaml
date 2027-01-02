@@ -1,0 +1,454 @@
+<UserControl x:Class="Bread.Desktop.Views.Pages.IntegrationsPage"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Bread.Desktop.Controls"
+             xmlns:shadui="clr-namespace:ShadUI;assembly=ShadUI"
+             Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+    <Grid Margin="{StaticResource PageContentPadding}"
+          MaxWidth="{StaticResource PageContentMaxWidth}"
+          HorizontalAlignment="Stretch">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Classes="PageHeader">
+            <TextBlock Classes="PageTitleText" Text="Integrations" />
+            <TextBlock Classes="PageSubtitleText"
+                          Text="A local named-pipe bridge lets approved applications contribute virtual controller input to the selected slot. Each client is granted capabilities explicitly, and Bread never captures or injects global input for them." />
+        </StackPanel>
+
+        <ScrollViewer Grid.Row="1"
+                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                      ScrollViewer.VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <!-- Bridge -->
+                <Border Classes="SectionCard">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse Width="9"
+                                     Height="9"
+                                     Margin="0,0,8,0"
+                                     VerticalAlignment="Center"
+                                     Classes="StatusDot Secondary"
+                                     Classes.Ok="{Binding Integrations.StatusSeverity, Converter={StaticResource Equals}, ConverterParameter=Success}"
+                                     Classes.Warn="{Binding Integrations.StatusSeverity, Converter={StaticResource Equals}, ConverterParameter=Caution}"
+                                     Classes.Bad="{Binding Integrations.StatusSeverity, Converter={StaticResource Equals}, ConverterParameter=Error}" />
+                            <TextBlock Classes="SectionTitleText"
+                                          VerticalAlignment="Center"
+                                          Text="Integrations bridge" />
+                            <Border Classes="StatusPill" Margin="12,0,0,0">
+                                <TextBlock Classes="StatusPillText"
+                                              Text="{Binding Integrations.StateText}" />
+                            </Border>
+                        </StackPanel>
+
+                        <TextBlock Margin="0,8,0,0"
+                                      Classes="SectionBodyText"
+                                      Text="{Binding Integrations.StateDetail}" />
+
+                        <Border Classes="SectionDivider" />
+
+                        <Grid Margin="0,16,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0"
+                                          Grid.Column="0"
+                                          Classes="MetricLabel"
+                                          Margin="0,0,16,8"
+                                          Text="Pipe name" />
+                            <TextBlock Grid.Row="0"
+                                          Grid.Column="1"
+                                          Classes="MonoText"
+                                          Margin="0,0,0,8"
+                                          VerticalAlignment="Center"
+                                          TextTrimming="CharacterEllipsis"
+                                          Text="{Binding Integrations.PipeName}" />
+                            <Button Grid.Row="0"
+                                       Grid.Column="2"
+                                       Content="Copy"
+                                       Command="{Binding Integrations.CopyPipeNameCommand}"
+                                       shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Copy24}"
+                                       Margin="12,0,0,0"
+                                       ToolTip.Tip="Copy the per-user pipe name to the clipboard." Classes="Secondary" AutomationProperties.Name="Copy pipe name" />
+
+                            <TextBlock Grid.Row="1"
+                                          Grid.Column="0"
+                                          Classes="MetricLabel"
+                                          Margin="0,0,16,8"
+                                          Text="Protocol" />
+                            <TextBlock Grid.Row="1"
+                                          Grid.Column="1"
+                                          Classes="MetricValue"
+                                          Margin="0,0,0,8"
+                                          Text="{Binding Integrations.ProtocolVersionText}" />
+
+                            <TextBlock Grid.Row="2"
+                                          Grid.Column="0"
+                                          Classes="MetricLabel"
+                                          Margin="0,0,16,0"
+                                          Text="Latched slot" />
+                            <TextBlock Grid.Row="2"
+                                          Grid.Column="1"
+                                          Classes="MetricValue"
+                                          Margin="0"
+                                          Text="{Binding Integrations.TargetSlotText}" />
+                        </Grid>
+
+                        <Border Classes="SectionDivider" />
+
+                        <StackPanel Classes="ActionRow">
+                            <Button Content="{Binding Integrations.ToggleBridgeText}"
+                                       Command="{Binding Integrations.ToggleBridgeCommand}"
+                                       shadui:ButtonAssist.Icon="{controls:SymbolIconExtension PlugConnected24}"
+                                       ToolTip.Tip="Enable or disable the local integrations bridge. Enabling requires running emulation and latches the selected slot." Classes="Primary"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Target process and auto-start -->
+                <Border Classes="SectionCard">
+                    <StackPanel>
+                        <TextBlock Classes="SectionTitleText"
+                                      Text="Target process and automatic start" />
+                        <TextBlock Margin="0,8,0,0"
+                                      Classes="SectionBodyText"
+                                      Text="Optionally restrict the bridge to one game or application. While the target process is not running, approved clients stay connected and their input is not applied. Editing is locked while the bridge is enabled." />
+
+                        <StackPanel Margin="0,16,0,0">
+                            <TextBlock Classes="FieldLabel"
+                                          Text="Target process (optional)" />
+                            <TextBox Text="{Binding Integrations.TargetProcess, UpdateSourceTrigger=PropertyChanged}"
+                                     IsEnabled="{Binding Integrations.CanEditTargetProcess}"
+                                     MaxLength="260"
+                                     ToolTip.Tip="Executable or process name such as game or game.exe. Leave empty to allow every process." AutomationProperties.Name="Integrations target process" />
+                            <TextBlock Margin="0,6,0,0"
+                                          Classes="CaptionText"
+                                          Text="Process name with or without .exe, or a full executable path. Empty keeps the gate open to every process." />
+                        </StackPanel>
+
+                        <StackPanel Classes="ActionRow">
+                            <Button Content="Save target process"
+                                       Command="{Binding Integrations.SaveTargetProcessCommand}"
+                                       shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Save24}"
+                                       ToolTip.Tip="Persist the target process and apply it to the bridge." Classes="Secondary"/>
+                        </StackPanel>
+
+                        <Border Classes="SectionDivider" />
+
+                        <CheckBox Margin="0,16,0,0"
+                                  IsChecked="{Binding Integrations.AutoStart}"
+                                  IsEnabled="{Binding Integrations.CanEditAutoStart}" AutomationProperties.Name="Start bridge automatically when emulation starts">
+                            <TextBlock TextWrapping="Wrap"
+                                       Text="Start bridge automatically when emulation starts" />
+                        </CheckBox>
+                        <TextBlock Margin="0,6,0,0"
+                                      Classes="CaptionText"
+                                      Text="When enabled, Bread enables the bridge as soon as emulation starts with the target process configured above. The selected slot is still latched at that moment, and switching slots disables the bridge again." />
+                    </StackPanel>
+                </Border>
+
+                <!-- Connected clients -->
+                <Border Classes="SectionCard">
+                    <StackPanel>
+                        <TextBlock Classes="SectionTitleText"
+                                      Text="Connected clients" />
+                        <TextBlock Margin="0,8,0,0"
+                                      Classes="SectionBodyText"
+                                      Text="Clients currently connected to the bridge, with the executable identity each connection was matched against. A connection that is still waiting for approval is listed here until it is approved or denied." />
+
+                        <TextBlock Classes="InlineEmptyState"
+                                           Text="{Binding Integrations.ConnectionsEmptyText}"
+                                           IsVisible="{Binding Integrations.HasConnections, Converter={StaticResource InverseBool}}" />
+
+                        <ItemsControl ItemsSource="{Binding Integrations.ConnectedClients}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Margin="0,12,0,0"
+                                            Padding="0,12,0,0"
+                                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="0,1,0,0">
+                                        <StackPanel>
+                                            <TextBlock Classes="SectionBodyText"
+                                                          FontWeight="SemiBold"
+                                                          Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                                          Text="{Binding ClientLabel}" />
+                                            <TextBlock Margin="0,4,0,0"
+                                                          Classes="CaptionText"
+                                                          Text="{Binding ApprovalStateText}" />
+                                            <TextBlock Margin="0,4,0,0"
+                                                          Classes="CaptionText"
+                                                          Text="{Binding CapabilitiesText}" />
+                                            <TextBlock Margin="0,4,0,0"
+                                                          Classes="CaptionText"
+                                                          Text="{Binding ConnectedAtText}" />
+                                            <TextBlock Margin="0,4,0,0"
+                                                          Classes="CaptionText"
+                                                          TextTrimming="CharacterEllipsis"
+                                                          Text="{Binding ExecutablePathText}"
+                                                          ToolTip.Tip="{Binding ExecutablePathText}" />
+                                            <TextBlock Margin="0,4,0,0"
+                                                           Classes="CaptionText"
+                                                           Text="{Binding ExecutableSha256Text}"
+                                                           IsVisible="{Binding HasIdentity}" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
+                <!-- Pending requests -->
+                <Border Classes="SectionCard">
+                    <StackPanel>
+                        <TextBlock Classes="SectionTitleText"
+                                      Text="Pending requests" />
+                        <TextBlock Margin="0,8,0,0"
+                                      Classes="SectionBodyText"
+                                      Text="Clients asking for capabilities wait here until you approve or deny them. Nothing is granted automatically except a stored grant bound to the same Windows user and the same executable file. Approving records the executable's path and SHA-256 with the grant; denying declines repeat requests from that client for a short cooldown (30 seconds by default)." />
+
+                        <TextBlock Classes="InlineEmptyState"
+                                           Text="{Binding Integrations.PendingEmptyText}"
+                                           IsVisible="{Binding Integrations.HasPendingRequests, Converter={StaticResource InverseBool}}" />
+
+                        <ItemsControl ItemsSource="{Binding Integrations.PendingRequests}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Margin="0,12,0,0"
+                                            Padding="0,12,0,0"
+                                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="0,1,0,0">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="16" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <StackPanel Grid.Column="0">
+                                                <TextBlock Classes="SectionBodyText"
+                                                              FontWeight="SemiBold"
+                                                              Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                                              Text="{Binding ClientLabel}" />
+                                                <TextBlock Margin="0,4,0,0"
+                                                              Classes="CaptionText"
+                                                              TextTrimming="CharacterEllipsis"
+                                                              Text="{Binding ExecutablePathText}"
+                                                              ToolTip.Tip="{Binding ExecutablePathText}" />
+                                                <TextBlock Margin="0,4,0,0"
+                                                           Classes="CaptionText"
+                                                           Text="{Binding ExecutableSha256Text}"
+                                                           IsVisible="{Binding HasIdentity}" />
+                                                <TextBlock Margin="0,4,0,0"
+                                                              Classes="CaptionText"
+                                                              Text="{Binding RequestedCapabilitiesText, StringFormat='Requests: {0}'}" />
+                                                <TextBlock Margin="0,4,0,0"
+                                                              Classes="CaptionText"
+                                                              Text="{Binding AlreadyGrantedText}" />
+                                                <TextBlock Margin="0,4,0,0"
+                                                              Classes="CaptionText"
+                                                              Text="{Binding RequestedAtText}" />
+                                            </StackPanel>
+
+                                            <StackPanel Grid.Column="2"
+                                                        Orientation="Horizontal"
+                                                        VerticalAlignment="Center">
+                                                <Button Content="Approve"
+                                                           Command="{Binding DataContext.Integrations.ApproveCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                                                           CommandParameter="{Binding}"
+                                                           Margin="0,0,8,0"
+                                                           ToolTip.Tip="Grant the requested capabilities to this client." Classes="Primary" AutomationProperties.Name="Approve request" />
+                                                <Button Content="Deny"
+                                                           Command="{Binding DataContext.Integrations.DenyCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                                                           CommandParameter="{Binding}"
+                                                           ToolTip.Tip="Decline the request. A client still waiting for approval is disconnected." Classes="Secondary" AutomationProperties.Name="Deny request" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
+                <!-- Grants -->
+                <Border Classes="SectionCard">
+                    <StackPanel>
+                        <TextBlock Classes="SectionTitleText"
+                                      Text="Grants" />
+                        <TextBlock Margin="0,8,0,0"
+                                      Classes="SectionBodyText"
+                                      Text="Persisted grants for this Windows user. Each grant is bound to the executable identity recorded when it was approved (path and SHA-256); a client reconnects without asking again only while its executable still matches. Legacy grants without a recorded identity require re-approval." />
+
+                        <TextBlock Classes="InlineEmptyState"
+                                           Text="{Binding Integrations.GrantsEmptyText}"
+                                           IsVisible="{Binding Integrations.HasGrants, Converter={StaticResource InverseBool}}" />
+
+                        <ItemsControl ItemsSource="{Binding Integrations.Grants}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Margin="0,12,0,0"
+                                            Padding="0,12,0,0"
+                                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="0,1,0,0">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="16" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <StackPanel Grid.Column="0">
+                                                <TextBlock Classes="SectionBodyText"
+                                                              FontWeight="SemiBold"
+                                                              Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                                              Text="{Binding ClientLabel}" />
+                                                <TextBlock Margin="0,4,0,0"
+                                                              Classes="CaptionText"
+                                                              TextTrimming="CharacterEllipsis"
+                                                              Text="{Binding ExecutablePathText}"
+                                                              ToolTip.Tip="{Binding ExecutablePathText}" />
+                                                <TextBlock Margin="0,4,0,0"
+                                                           Classes="CaptionText"
+                                                           Text="{Binding ExecutableSha256Text}"
+                                                           IsVisible="{Binding HasIdentity}" />
+                                                <TextBlock Margin="0,4,0,0"
+                                                              Classes="CaptionText"
+                                                              Text="{Binding CapabilitiesText, StringFormat='Capabilities: {0}'}" />
+                                                <TextBlock Margin="0,4,0,0"
+                                                              Classes="CaptionText"
+                                                              Text="{Binding ApprovedAtText}" />
+                                                <TextBlock Margin="0,4,0,0"
+                                                              Classes="CaptionText"
+                                                              Text="{Binding LastSeenText}" />
+                                            </StackPanel>
+
+                                            <Button Grid.Column="2"
+                                                       Content="Revoke"
+                                                       Command="{Binding DataContext.Integrations.RevokeCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                                                       CommandParameter="{Binding}"
+                                                       VerticalAlignment="Center"
+                                                       ToolTip.Tip="Remove this grant, disconnect the client and release its contributed input." Classes="Destructive" AutomationProperties.Name="Revoke grant" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
+                <!-- Diagnostics -->
+                <Border Classes="SectionCard">
+                    <StackPanel>
+                        <TextBlock Classes="SectionTitleText"
+                                      Text="Diagnostics" />
+                        <TextBlock Margin="0,8,0,0"
+                                      Classes="SectionBodyText"
+                                      Text="Live counters reported by the bridge. Counters accumulate for the lifetime of Bread and are not reset when the bridge is re-enabled." />
+
+                        <Grid Margin="0,16,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="220" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Grid.Column="0" Classes="MetricLabel" Margin="0,0,12,8" Text="Connected clients" />
+                            <TextBlock Grid.Row="0" Grid.Column="1" Classes="MetricValue" Margin="0,0,0,8" Text="{Binding Integrations.ConnectedClientsText}" />
+
+                            <TextBlock Grid.Row="1" Grid.Column="0" Classes="MetricLabel" Margin="0,0,12,8" Text="Contributing clients" />
+                            <TextBlock Grid.Row="1" Grid.Column="1" Classes="MetricValue" Margin="0,0,0,8" Text="{Binding Integrations.AppliedClientsText}" />
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Classes="MetricLabel" Margin="0,0,12,8" Text="Pending requests" />
+                            <TextBlock Grid.Row="2" Grid.Column="1" Classes="MetricValue" Margin="0,0,0,8" Text="{Binding Integrations.PendingCountText}" />
+
+                            <TextBlock Grid.Row="3" Grid.Column="0" Classes="MetricLabel" Margin="0,0,12,8" Text="Stored grants" />
+                            <TextBlock Grid.Row="3" Grid.Column="1" Classes="MetricValue" Margin="0,0,0,8" Text="{Binding Integrations.GrantCountText}" />
+
+                            <TextBlock Grid.Row="4" Grid.Column="0" Classes="MetricLabel" Margin="0,0,12,8" Text="Target-process gate" />
+                            <TextBlock Grid.Row="4" Grid.Column="1" Classes="MetricValue" Margin="0,0,0,8" Text="{Binding Integrations.GateStatusText}" />
+
+                            <TextBlock Grid.Row="5" Grid.Column="0" Classes="MetricLabel" Margin="0,0,12,8" Text="Accepted state frames" />
+                            <TextBlock Grid.Row="5" Grid.Column="1" Classes="MetricValue" Margin="0,0,0,8" Text="{Binding Integrations.AcceptedText}" />
+
+                            <TextBlock Grid.Row="6" Grid.Column="0" Classes="MetricLabel" Margin="0,0,12,8" Text="Coalesced frames" />
+                            <TextBlock Grid.Row="6" Grid.Column="1" Classes="MetricValue" Margin="0,0,0,8" Text="{Binding Integrations.CoalescedText}" />
+
+                            <TextBlock Grid.Row="7" Grid.Column="0" Classes="MetricLabel" Margin="0,0,12,8" Text="Rejected state frames" />
+                            <TextBlock Grid.Row="7" Grid.Column="1" Classes="MetricValue" Margin="0,0,0,8" Text="{Binding Integrations.RejectedText}" />
+
+                            <TextBlock Grid.Row="8" Grid.Column="0" Classes="MetricLabel" Margin="0,0,12,8" Text="Expired leases" />
+                            <TextBlock Grid.Row="8" Grid.Column="1" Classes="MetricValue" Margin="0,0,0,8" Text="{Binding Integrations.ExpiredLeasesText}" />
+
+                            <TextBlock Grid.Row="9" Grid.Column="0" Classes="MetricLabel" Margin="0,0,12,8" Text="Approvals granted" />
+                            <TextBlock Grid.Row="9" Grid.Column="1" Classes="MetricValue" Margin="0,0,0,8" Text="{Binding Integrations.ApprovalsGrantedText}" />
+
+                            <TextBlock Grid.Row="10" Grid.Column="0" Classes="MetricLabel" Margin="0,0,12,8" Text="Approvals denied" />
+                            <TextBlock Grid.Row="10" Grid.Column="1" Classes="MetricValue" Margin="0,0,0,8" Text="{Binding Integrations.ApprovalsDeniedText}" />
+
+                            <TextBlock Grid.Row="11" Grid.Column="0" Classes="MetricLabel" Margin="0,0,12,0" Text="Last error" />
+                            <TextBlock Grid.Row="11"
+                                       Grid.Column="1"
+                                       Classes="MetricValue"
+                                       Classes.error="{Binding Integrations.HasError}"
+                                       Margin="0"
+                                       Text="{Binding Integrations.LastErrorText}" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- How it works -->
+                <Border Classes="SectionCard">
+                    <StackPanel>
+                        <TextBlock Classes="SectionTitleText"
+                                      Text="How it works" />
+                        <TextBlock Margin="0,8,0,0"
+                                      Classes="SectionBodyText"
+                                      Text="Bread listens on a local Windows named pipe scoped to the current user: up to eight clients can connect, and a client that does not send a valid hello within five seconds is dropped." />
+                        <TextBlock Margin="0,8,0,0"
+                                      Classes="SectionBodyText"
+                                      Text="Every capability is approved here before it takes effect. pad.full contributes the whole virtual controller pad, pad.analog.right contributes only the right stick as an exclusive analog source, and state.read only reads the bridge state snapshot. Grants are stored per Windows user, are bound to the requesting executable's path and SHA-256, and can be revoked at any time." />
+                        <TextBlock Margin="0,8,0,0"
+                                      Classes="SectionBodyText"
+                                      Text="Approval fails closed: the grant is written before the client is told it was approved, and if the client disconnects, changes executable, or the grants file cannot be written, nothing is granted. Denying a request declines repeat requests from the same client for a short cooldown." />
+                        <TextBlock Margin="0,8,0,0"
+                                      Classes="SectionBodyText"
+                                      Text="Contributed state is leased for one second and released to neutral when the lease expires or the client disconnects. Clients that enable keepalive or reconnect recover from a dropped connection on their own. Switching the selected slot or changing the slot list disables the bridge and requires enabling it again. Pending requests time out after two minutes." />
+                        <TextBlock Margin="0,8,0,0"
+                                      Classes="SectionBodyText"
+                                      Text="Integrations are separate from HID masking: the bridge adds virtual controller input only, while masking hides physical devices from selected processes." />
+                        <StackPanel Classes="ActionRow">
+                            <Button Content="Open client guide"
+                                       Command="{Binding Integrations.OpenIntegrationsDocsCommand}"
+                                       shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Link24}"
+                                       ToolTip.Tip="Open the integrations client guide from the local docs folder, or its repository page when no local copy is present." Classes="Secondary"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

@@ -726,17 +726,7 @@ public sealed class PresetsViewModel : ObservableObject, IDisposable
         && Enum.IsDefined(key)
         && !KeysHelper.IsMouseMoveKey(key);
 
-    private static void RunOnUiThread(Action action)
-    {
-        var dispatcher = System.Windows.Application.Current?.Dispatcher;
-        if (dispatcher is null || dispatcher.CheckAccess())
-        {
-            action();
-            return;
-        }
-
-        dispatcher.BeginInvoke(action);
-    }
+    private static void RunOnUiThread(Action action) => UiThread.InvokeOrPost(action);
 
     /// <summary>
     /// Detaches from the host's input stream and the shared circular-motion editor. Called by

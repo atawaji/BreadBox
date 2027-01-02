@@ -2,8 +2,7 @@ namespace Bread.Desktop.Services;
 
 using System.ComponentModel;
 using System.Runtime.InteropServices;
-using System.Windows;
-using System.Windows.Interop;
+using Avalonia.Controls;
 using Bread.Core.Settings;
 
 /// <summary>Outcome of registering one configured global hotkey with Windows.</summary>
@@ -21,22 +20,23 @@ public sealed class GlobalHotkeyManager : IDisposable
     private const int FirstHotkeyId = 0x4200;
 
     private readonly IntPtr _windowHandle;
-    private readonly HwndSource _source;
+    private readonly TopLevel _window;
+    private readonly Win32Properties.CustomWndProcHookCallback _wndProc;
     private readonly Dictionary<int, HotkeyAction> _handlers = new();
     private bool _disposed;
 
-    public GlobalHotkeyManager(Window window)
+    public GlobalHotkeyManager(TopLevel window)
     {
         ArgumentNullException.ThrowIfNull(window);
-        _windowHandle = new WindowInteropHelper(window).Handle;
+        _window = window;
+        _windowHandle = window.TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
         if (_windowHandle == IntPtr.Zero)
         {
             throw new InvalidOperationException("The window handle must exist before hotkeys can be registered.");
         }
 
-        _source = HwndSource.FromHwnd(_windowHandle)
-            ?? throw new InvalidOperationException("The window message source is unavailable.");
-        _source.AddHook(WndProc);
+        _wndProc = WndProc;
+        Win32Properties.AddWndProcHookCallback(window, _wndProc);
     }
 
     /// <summary>Raised on the UI thread when a registered chord is pressed.</summary>
@@ -99,10 +99,10 @@ public sealed class GlobalHotkeyManager : IDisposable
 
         _disposed = true;
         UnregisterAll();
-        _source.RemoveHook(WndProc);
+        Win32Properties.RemoveWndProcHookCallback(_window, _wndProc);
     }
 
-    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    private IntPtr WndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (msg == WmHotkey && _handlers.TryGetValue(wParam.ToInt32(), out var action))
         {

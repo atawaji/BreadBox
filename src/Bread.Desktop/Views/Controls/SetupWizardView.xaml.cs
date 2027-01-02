@@ -1,9 +1,11 @@
 namespace Bread.Desktop.Views.Controls;
 
 using System.ComponentModel;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Threading;
+using System;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Bread.Desktop.ViewModels;
 
 /// <summary>
@@ -18,10 +20,10 @@ public partial class SetupWizardView : UserControl
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
-        IsVisibleChanged += OnIsVisibleChanged;
+        PropertyChanged += OnPropertyChanged;
     }
 
-    private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    private void OnDataContextChanged(object? sender, EventArgs e)
     {
         if (_viewModel is not null)
         {
@@ -35,9 +37,9 @@ public partial class SetupWizardView : UserControl
         }
     }
 
-    private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    private void OnPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
     {
-        if (IsVisible)
+        if (e.Property == IsVisibleProperty && IsVisible)
         {
             FocusCard();
         }
@@ -53,14 +55,14 @@ public partial class SetupWizardView : UserControl
 
     private void FocusCard()
     {
-        Dispatcher.BeginInvoke(
-            DispatcherPriority.Input,
-            new Action(() =>
+        Dispatcher.UIThread.Post(
+            () =>
             {
-                if (IsVisible && WizardCard.Visibility == Visibility.Visible)
+                if (IsVisible && WizardCard.IsVisible)
                 {
                     WizardCard.Focus();
                 }
-            }));
+            },
+            DispatcherPriority.Input);
     }
 }

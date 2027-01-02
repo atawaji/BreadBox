@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Bread.Integrations.Client</RootNamespace>
+    <AssemblyName>Bread.Integrations.Client</AssemblyName>
+    <IsWindowsDesktop>false</IsWindowsDesktop>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Bread.Integrations.Protocol/Bread.Integrations.Protocol.csproj" />
+    <InternalsVisibleTo Include="Bread.Integrations.Tests" />
+  </ItemGroup>
+
+</Project>

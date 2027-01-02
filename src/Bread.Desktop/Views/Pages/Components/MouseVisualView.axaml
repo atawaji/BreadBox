@@ -1,0 +1,10 @@
+<UserControl x:Class="Bread.Desktop.Views.Pages.Components.MouseVisualView"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Bread.Desktop.Controls"
+             xmlns:shadui="clr-namespace:ShadUI;assembly=ShadUI"
+             xmlns:visualization="clr-namespace:Bread.Desktop.Visualization">
+    <Grid>
+        <visualization:ModelViewport x:Name="ModelView" />
+    </Grid>
+</UserControl>

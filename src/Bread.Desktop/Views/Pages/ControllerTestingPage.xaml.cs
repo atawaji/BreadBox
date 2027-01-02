@@ -2,11 +2,11 @@ namespace Bread.Desktop.Views.Pages;
 
 using System;
 using System.IO;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Threading;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using Bread.Desktop.Services;
 using Bread.Desktop.ViewModels;
-using Microsoft.Win32;
 
 /// <summary>
 /// Controller Testing Studio page. Owns only the 50 ms refresh timer and the report save
@@ -23,7 +23,7 @@ public partial class ControllerTestingPage : UserControl
     public ControllerTestingPage()
     {
         InitializeComponent();
-        _refreshTimer = new DispatcherTimer(DispatcherPriority.Background)
+        _refreshTimer = new DispatcherTimer
         {
             Interval = TimeSpan.FromMilliseconds(ReplayStepMs),
         };
@@ -32,7 +32,7 @@ public partial class ControllerTestingPage : UserControl
         Unloaded += OnUnloaded;
     }
 
-    private void OnLoaded(object sender, RoutedEventArgs e)
+    private void OnLoaded(object? sender, RoutedEventArgs e)
     {
         if (DataContext is MainViewModel main)
         {
@@ -44,7 +44,7 @@ public partial class ControllerTestingPage : UserControl
         _refreshTimer.Start();
     }
 
-    private void OnUnloaded(object sender, RoutedEventArgs e)
+    private void OnUnloaded(object? sender, RoutedEventArgs e)
     {
         _refreshTimer.Stop();
         _viewModel = null;
@@ -64,11 +64,11 @@ public partial class ControllerTestingPage : UserControl
         }
     }
 
-    private void OnBrowseJsonClick(object sender, RoutedEventArgs e) => BrowseExport(isMarkdown: false);
+    private async void OnBrowseJsonClick(object? sender, RoutedEventArgs e) => await BrowseExportAsync(isMarkdown: false);
 
-    private void OnBrowseMarkdownClick(object sender, RoutedEventArgs e) => BrowseExport(isMarkdown: true);
+    private async void OnBrowseMarkdownClick(object? sender, RoutedEventArgs e) => await BrowseExportAsync(isMarkdown: true);
 
-    private void BrowseExport(bool isMarkdown)
+    private async System.Threading.Tasks.Task BrowseExportAsync(bool isMarkdown)
     {
         if (_viewModel is null)
         {
@@ -76,29 +76,23 @@ public partial class ControllerTestingPage : UserControl
         }
 
         var current = isMarkdown ? _viewModel.MarkdownExportPath : _viewModel.JsonExportPath;
-        var dialog = new SaveFileDialog
-        {
-            Title = isMarkdown
+        var path = await FileDialogService.SaveFileAsync(
+            TopLevel.GetTopLevel(this),
+            isMarkdown
                 ? "Export controller test report (Markdown)"
                 : "Export controller test report (JSON)",
-            Filter = isMarkdown
-                ? "Markdown report (*.md)|*.md|All files (*.*)|*.*"
-                : "JSON report (*.json)|*.json|All files (*.*)|*.*",
-            DefaultExt = isMarkdown ? ".md" : ".json",
-            AddExtension = true,
-            OverwritePrompt = true,
-            FileName = Path.GetFileName(current),
-            InitialDirectory = Path.GetDirectoryName(current) ?? string.Empty,
-        };
-        if (dialog.ShowDialog() == true)
+            isMarkdown ? "Markdown report" : "JSON report",
+            isMarkdown ? ".md" : ".json",
+            current);
+        if (path is not null)
         {
             if (isMarkdown)
             {
-                _viewModel.MarkdownExportPath = dialog.FileName;
+                _viewModel.MarkdownExportPath = path;
             }
             else
             {
-                _viewModel.JsonExportPath = dialog.FileName;
+                _viewModel.JsonExportPath = path;
             }
         }
     }

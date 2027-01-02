@@ -1,14 +1,15 @@
 namespace Bread.Desktop.Services;
 
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Media;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 
 /// <summary>
 /// Lets the mouse wheel keep moving the page when a nested scroll area (a capped list, a
-/// multiline text box, a column editor) has reached its end. Stock WPF stops the wheel at the
-/// inner ScrollViewer, so pages with inner lists appeared to ignore the wheel.
+/// multiline text box, a column editor) has reached its end. Stock behavior stops the wheel
+/// at the inner ScrollViewer, so pages with inner lists appeared to ignore the wheel.
 /// </summary>
 public static class ScrollViewerWheelChaining
 {
@@ -22,33 +23,31 @@ public static class ScrollViewerWheelChaining
             return;
         }
 
-        EventManager.RegisterClassHandler(
-            typeof(ScrollViewer),
-            UIElement.PreviewMouseWheelEvent,
-            new MouseWheelEventHandler(OnPreviewMouseWheel));
+        InputElement.PointerWheelChangedEvent.AddClassHandler<ScrollViewer>(
+            OnPreviewWheel,
+            RoutingStrategies.Tunnel,
+            handledEventsToo: false);
     }
 
-    private static void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    private static void OnPreviewWheel(ScrollViewer viewer, PointerWheelEventArgs e)
     {
-        if (e.Handled || sender is not ScrollViewer viewer || e.Delta == 0)
+        if (e.Handled || e.Delta.Y == 0)
         {
             return;
         }
 
-        // The focused viewer still has room in the wheel direction: leave the event alone so
-        // its own MouseWheel handling scrolls it by the standard amount.
-        if (CanScroll(viewer, e.Delta))
+        var delta = (int)Math.Round(e.Delta.Y * 120.0);
+        if (CanScroll(viewer, delta))
         {
             return;
         }
 
-        // At the boundary: hand the notch to the nearest ancestor ScrollViewer that can move.
-        for (DependencyObject? current = VisualTreeHelper.GetParent(viewer); current is not null; current = VisualTreeHelper.GetParent(current))
+        for (var current = viewer.GetVisualParent(); current is not null; current = current.GetVisualParent())
         {
-            if (current is ScrollViewer ancestor && CanScroll(ancestor, e.Delta))
+            if (current is ScrollViewer ancestor && CanScroll(ancestor, delta))
             {
-                var step = Math.Max(48d, ancestor.ViewportHeight * 0.12);
-                ancestor.ScrollToVerticalOffset(ancestor.VerticalOffset - (Math.Sign(e.Delta) * step));
+                var step = Math.Max(48d, ancestor.Viewport.Height * 0.12);
+                ScrollBy(ancestor, delta, step);
                 e.Handled = true;
                 return;
             }
@@ -59,16 +58,27 @@ public static class ScrollViewerWheelChaining
     public static bool CanScroll(ScrollViewer viewer, int delta)
     {
         ArgumentNullException.ThrowIfNull(viewer);
-        if (viewer.ScrollableHeight <= 0)
+        var scrollableHeight = Math.Max(0, viewer.Extent.Height - viewer.Viewport.Height);
+        if (scrollableHeight <= 0)
         {
             return false;
         }
 
-        // Sub-pixel slack: ScrollToVerticalOffset(ScrollableHeight) can leave the offset a tiny
-        // fraction below the extent, which would otherwise keep swallowing the wheel at the end.
+        // Sub-pixel slack: scrolling to the end can leave the offset a tiny fraction below
+        // the extent, which would otherwise keep swallowing the wheel at the end.
         const double tolerance = 0.5;
         return delta < 0
-            ? viewer.VerticalOffset < viewer.ScrollableHeight - tolerance
-            : viewer.VerticalOffset > tolerance;
+            ? viewer.Offset.Y < scrollableHeight - tolerance
+            : viewer.Offset.Y > tolerance;
+    }
+
+    internal static void ScrollBy(ScrollViewer viewer, int delta, double step)
+    {
+        var scrollableHeight = Math.Max(0, viewer.Extent.Height - viewer.Viewport.Height);
+        var target = Math.Clamp(
+            viewer.Offset.Y - (Math.Sign(delta) * step),
+            0,
+            scrollableHeight);
+        viewer.Offset = new Vector(viewer.Offset.X, target);
     }
 }

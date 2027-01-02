@@ -3,8 +3,7 @@ namespace Bread.Desktop.Commands;
 using System.Windows.Input;
 
 /// <summary>
-/// Minimal synchronous <see cref="ICommand"/> used by the view models. It never hooks the
-/// static <see cref="CommandManager.RequerySuggested"/> event; callers raise
+/// Minimal synchronous <see cref="ICommand"/> used by the view models. Callers raise
 /// <see cref="RaiseCanExecuteChanged"/> explicitly when state changes.
 /// </summary>
 public sealed class RelayCommand : ICommand

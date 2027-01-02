@@ -1,6 +1,6 @@
 namespace Bread.Desktop.Views.Pages;
 
-using System.Windows.Controls;
+using Avalonia.Controls;
 
 /// <summary>
 /// Simple-mode landing page. Binds directly to the shell <see cref="ViewModels.MainViewModel"/>

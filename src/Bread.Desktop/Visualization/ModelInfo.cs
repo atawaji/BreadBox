@@ -3,8 +3,7 @@ namespace Bread.Desktop.Visualization;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
-using System.Windows.Media;
-using System.Windows.Media.Media3D;
+using Avalonia.Media;
 
 /// <summary>
 /// Metadata for a single mesh part inside a 3D controller/keyboard model, as stored in the

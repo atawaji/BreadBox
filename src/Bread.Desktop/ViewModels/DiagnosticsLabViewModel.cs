@@ -3,12 +3,12 @@ namespace Bread.Desktop.ViewModels;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
-using System.Windows;
-using System.Windows.Media;
+using Avalonia;
 using Bread.Application.Diagnostics;
 using Bread.Core.Common;
 using Bread.Core.Diagnostics;
 using Bread.Desktop.Commands;
+using Bread.Desktop.Services;
 
 /// <summary>One row in the live input event monitor (session-only, never exported).</summary>
 public sealed record LiveEventRow(long Sequence, string Category, string Severity, string Text);
@@ -43,8 +43,8 @@ public sealed class DiagnosticsLabViewModel : ObservableObject, IDisposable
     private bool _hasPipelineStages;
     private bool _isRecording;
     private string _recordingStatusText = "Not recording — history is not retained until you start recording.";
-    private PointCollection _queueGraphPoints = new();
-    private PointCollection _latencyGraphPoints = new();
+    private List<Point> _queueGraphPoints = new();
+    private List<Point> _latencyGraphPoints = new();
     private string _queueGraphSummary = "No queue samples recorded yet.";
     private string _latencyGraphSummary = "No latency samples recorded yet.";
     private string _rawInputSummary = "No snapshot yet.";
@@ -235,13 +235,13 @@ public sealed class DiagnosticsLabViewModel : ObservableObject, IDisposable
         private set => SetProperty(ref _hasPipelineStages, value);
     }
 
-    public PointCollection QueueGraphPoints
+    public List<Point> QueueGraphPoints
     {
         get => _queueGraphPoints;
         private set => SetProperty(ref _queueGraphPoints, value);
     }
 
-    public PointCollection LatencyGraphPoints
+    public List<Point> LatencyGraphPoints
     {
         get => _latencyGraphPoints;
         private set => SetProperty(ref _latencyGraphPoints, value);
@@ -586,9 +586,9 @@ public sealed class DiagnosticsLabViewModel : ObservableObject, IDisposable
             : $"Last {latency.Count} sample(s) · capture p95 peak {latency.Max(sample => sample.CaptureP95Ms):F2} ms · output p95 peak {latency.Max(sample => sample.OutputP95Ms):F2} ms";
     }
 
-    private static PointCollection BuildQueuePoints(IReadOnlyList<QueueSample> samples)
+    private static List<Point> BuildQueuePoints(IReadOnlyList<QueueSample> samples)
     {
-        var points = new PointCollection();
+        var points = new List<Point>();
         if (samples.Count == 0)
         {
             return points;
@@ -605,9 +605,9 @@ public sealed class DiagnosticsLabViewModel : ObservableObject, IDisposable
         return points;
     }
 
-    private static PointCollection BuildLatencyPoints(IReadOnlyList<LatencySample> samples)
+    private static List<Point> BuildLatencyPoints(IReadOnlyList<LatencySample> samples)
     {
-        var points = new PointCollection();
+        var points = new List<Point>();
         if (samples.Count == 0)
         {
             return points;
@@ -636,16 +636,5 @@ public sealed class DiagnosticsLabViewModel : ObservableObject, IDisposable
         }
     }
 
-    private static void DefaultDispatch(Action action)
-    {
-        var dispatcher = Application.Current?.Dispatcher;
-        if (dispatcher is null || dispatcher.CheckAccess())
-        {
-            action();
-        }
-        else
-        {
-            dispatcher.BeginInvoke(action);
-        }
-    }
+    private static void DefaultDispatch(Action action) => UiThread.InvokeOrPost(action);
 }

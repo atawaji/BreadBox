@@ -2,8 +2,7 @@ namespace Bread.Desktop.Visualization;
 
 using System.Collections.Concurrent;
 using System.IO;
-using System.Windows.Media;
-using System.Windows.Media.Media3D;
+using Avalonia.Media;
 
 /// <summary>
 /// Visual states that can be applied to an interactive model part.
@@ -17,6 +16,30 @@ public enum PartVisualState
     Pressed,
 }
 
+/// <summary>Simple lit material used by the software model renderer.</summary>
+public sealed class Material
+{
+    public Material(Color color, double specularStrength)
+    {
+        Color = color;
+        SpecularStrength = specularStrength;
+    }
+
+    public Color Color { get; }
+
+    public double SpecularStrength { get; }
+}
+
+/// <summary>Geometry surface exposed by each <see cref="VisualModelPart"/>.</summary>
+public sealed class ModelGeometry
+{
+    public Material? Material { get; set; }
+
+    public Material? BackMaterial { get; set; }
+
+    public Transform3D? Transform { get; set; }
+}
+
 /// <summary>
 /// A single renderable mesh from a <see cref="VisualModel"/>, including its materials,
 /// hierarchical transform and press/trigger animation hooks.
@@ -24,53 +47,40 @@ public enum PartVisualState
 public sealed class VisualModelPart
 {
     private readonly Dictionary<PartVisualState, Material> _materials;
-    private readonly TranslateTransform3D _travel = new();
-    private readonly AxisAngleRotation3D _pressRotation = new(new Vector3D(1, 0, 0), 0);
+    private readonly List<VisualModelPart> _children = new();
+    private readonly Matrix3D _localStaticMatrix;
+    private Vector3D _travelOffset;
+    private double _pressAngle;
+    private Matrix3D _fullMatrix = Matrix3D.Identity;
     private bool _isVisible = true;
 
     internal VisualModelPart(ModelPartInfo info, ObjMesh mesh, Color baseColor, double specularStrength)
     {
         Info = info;
+        Mesh = mesh;
         IsLegend = false;
         VisualState = (PartVisualState)(-1);
 
         _materials = BuildMaterials(baseColor, specularStrength);
-
-        var geometry = new MeshGeometry3D
+        Geometry = new ModelGeometry
         {
-            Positions = new Point3DCollection(mesh.Positions),
-            Normals = new Vector3DCollection(mesh.Normals),
-            TriangleIndices = new Int32Collection(mesh.TriangleIndices),
+            Material = _materials[PartVisualState.Normal],
+            BackMaterial = _materials[PartVisualState.Normal],
         };
-        geometry.Freeze();
-
-        var initial = _materials[PartVisualState.Normal];
-        Geometry = new GeometryModel3D(geometry, initial) { BackMaterial = initial };
         VisualState = PartVisualState.Normal;
 
-        LocalStaticTransform = BuildLocalStaticTransform(info);
-        DynamicTransform = new Transform3DGroup();
-        DynamicTransform.Children.Add(_travel);
-        if (info.TriggerMax > 0.0)
-        {
-            DynamicTransform.Children.Add(new RotateTransform3D(_pressRotation));
-        }
-
-        if (mesh.Bounds.IsEmpty)
-        {
-            MeshBounds = Rect3D.Empty;
-        }
-        else
-        {
-            MeshBounds = mesh.Bounds;
-        }
+        _localStaticMatrix = BuildLocalStaticTransform(info);
+        MeshBounds = mesh.Bounds;
     }
+
+    /// <summary>Raised when the part's visual state, visibility or press transform changes.</summary>
+    public event Action? Changed;
 
     /// <summary>Metadata from the model manifest.</summary>
     public ModelPartInfo Info { get; }
 
-    /// <summary>The WPF model that is added to the scene.</summary>
-    public GeometryModel3D Geometry { get; }
+    /// <summary>The renderable geometry description for this part.</summary>
+    public ModelGeometry Geometry { get; }
 
     /// <summary>Parent part, or <see langword="null"/> for top-level parts.</summary>
     public VisualModelPart? Parent { get; internal set; }
@@ -93,15 +103,13 @@ public sealed class VisualModelPart
     /// </summary>
     public bool IsVisible => _isVisible;
 
+    internal ObjMesh Mesh { get; }
+
     internal List<VisualModelPart> Descendants { get; } = new();
 
-    internal Transform3D LocalStaticTransform { get; }
+    internal Matrix3D WorldStaticMatrix { get; private set; } = Matrix3D.Identity;
 
-    internal Transform3DGroup DynamicTransform { get; }
-
-    internal Transform3DGroup? FullTransform { get; set; }
-
-    internal Matrix3D WorldStaticMatrix { get; set; } = Matrix3D.Identity;
+    internal Matrix3D FullMatrix => _fullMatrix;
 
     internal Rect3D MeshBounds { get; }
 
@@ -143,14 +151,18 @@ public sealed class VisualModelPart
     public void SetPress(double amount)
     {
         amount = Math.Clamp(amount, 0.0, 1.0);
-        _travel.OffsetX = Info.Travel.X * amount;
-        _travel.OffsetY = Info.Travel.Y * amount;
-        _travel.OffsetZ = Info.Travel.Z * amount;
+        _travelOffset = new Vector3D(
+            Info.Travel.X * amount,
+            Info.Travel.Y * amount,
+            Info.Travel.Z * amount);
 
         if (Info.TriggerMax > 0.0)
         {
-            _pressRotation.Angle = -Info.TriggerMax * (180.0 / Math.PI) * amount;
+            _pressAngle = -Info.TriggerMax * (180.0 / Math.PI) * amount;
         }
+
+        RefreshTransforms(new HashSet<VisualModelPart>());
+        Changed?.Invoke();
     }
 
     /// <summary>Shows or hides the part's geometry in the scene.</summary>
@@ -163,6 +175,42 @@ public sealed class VisualModelPart
 
         _isVisible = visible;
         ApplyMaterial();
+    }
+
+    internal void AddChild(VisualModelPart child) => _children.Add(child);
+
+    internal void RefreshTransforms(HashSet<VisualModelPart> visiting)
+    {
+        if (!visiting.Add(this))
+        {
+            return;
+        }
+
+        var parentWorldStatic = Parent?.WorldStaticMatrix ?? Matrix3D.Identity;
+        var parentFull = Parent?.FullMatrix ?? Matrix3D.Identity;
+        WorldStaticMatrix = Matrix3D.Multiply(parentWorldStatic, _localStaticMatrix);
+        _fullMatrix = Matrix3D.Multiply(
+            Matrix3D.Multiply(parentFull, _localStaticMatrix),
+            BuildDynamicMatrix());
+        Geometry.Transform = new Transform3D(_fullMatrix);
+
+        foreach (var child in _children)
+        {
+            child.RefreshTransforms(visiting);
+        }
+
+        visiting.Remove(this);
+    }
+
+    private Matrix3D BuildDynamicMatrix()
+    {
+        var matrix = Matrix3D.Translation(_travelOffset.X, _travelOffset.Y, _travelOffset.Z);
+        if (Info.TriggerMax > 0.0)
+        {
+            matrix = Matrix3D.Multiply(matrix, Matrix3D.RotationX(_pressAngle));
+        }
+
+        return matrix;
     }
 
     private void ApplyState(PartVisualState state)
@@ -182,52 +230,54 @@ public sealed class VisualModelPart
         {
             Geometry.Material = null;
             Geometry.BackMaterial = null;
+            Changed?.Invoke();
             return;
         }
 
         var material = _materials[VisualState];
         Geometry.Material = material;
         Geometry.BackMaterial = material;
+        Changed?.Invoke();
     }
 
-    private static Transform3D BuildLocalStaticTransform(ModelPartInfo info)
+    private static Matrix3D BuildLocalStaticTransform(ModelPartInfo info)
     {
         var hasRotation = info.Rotation.X != 0.0 || info.Rotation.Y != 0.0 || info.Rotation.Z != 0.0;
         var hasPivot = info.PivotOffset.LengthSquared > 0.0;
         if (!hasRotation && !hasPivot)
         {
-            var translation = new TranslateTransform3D(info.Position.X, info.Position.Y, info.Position.Z);
-            translation.Freeze();
-            return translation;
+            return Matrix3D.Translation(info.Position.X, info.Position.Y, info.Position.Z);
         }
 
-        var group = new Transform3DGroup();
+        var matrix = Matrix3D.Identity;
         if (hasPivot)
         {
-            group.Children.Add(new TranslateTransform3D(-info.PivotOffset.X, -info.PivotOffset.Y, -info.PivotOffset.Z));
+            matrix = Matrix3D.Multiply(
+                matrix,
+                Matrix3D.Translation(-info.PivotOffset.X, -info.PivotOffset.Y, -info.PivotOffset.Z));
         }
 
         if (info.Rotation.X != 0.0)
         {
-            group.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(1, 0, 0), info.Rotation.X)));
+            matrix = Matrix3D.Multiply(matrix, Matrix3D.RotationX(info.Rotation.X));
         }
 
         if (info.Rotation.Y != 0.0)
         {
-            group.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(0, 1, 0), info.Rotation.Y)));
+            matrix = Matrix3D.Multiply(matrix, Matrix3D.RotationY(info.Rotation.Y));
         }
 
         if (info.Rotation.Z != 0.0)
         {
-            group.Children.Add(new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(0, 0, 1), info.Rotation.Z)));
+            matrix = Matrix3D.Multiply(matrix, Matrix3D.RotationZ(info.Rotation.Z));
         }
 
-        group.Children.Add(new TranslateTransform3D(
-            info.PivotOffset.X + info.Position.X,
-            info.PivotOffset.Y + info.Position.Y,
-            info.PivotOffset.Z + info.Position.Z));
-        group.Freeze();
-        return group;
+        return Matrix3D.Multiply(
+            matrix,
+            Matrix3D.Translation(
+                info.PivotOffset.X + info.Position.X,
+                info.PivotOffset.Y + info.Position.Y,
+                info.PivotOffset.Z + info.Position.Z));
     }
 
     private static Dictionary<PartVisualState, Material> BuildMaterials(Color baseColor, double specularStrength)
@@ -247,24 +297,8 @@ public sealed class VisualModelPart
         };
     }
 
-    internal static Material CreateMaterial(Color color, double specularStrength)
-    {
-        var group = new MaterialGroup();
-        var brush = new SolidColorBrush(color);
-        brush.Freeze();
-        group.Children.Add(new DiffuseMaterial(brush));
-
-        var specularByte = (byte)Math.Round(Math.Clamp(specularStrength, 0.0, 0.6) * 255.0);
-        if (specularByte > 0)
-        {
-            var specularBrush = new SolidColorBrush(Color.FromRgb(specularByte, specularByte, specularByte));
-            specularBrush.Freeze();
-            group.Children.Add(new SpecularMaterial(specularBrush, 36.0));
-        }
-
-        group.Freeze();
-        return group;
-    }
+    internal static Material CreateMaterial(Color color, double specularStrength) =>
+        new(color, Math.Clamp(specularStrength, 0.0, 0.6));
 
     internal static Color Blend(Color from, Color to, double amount)
     {
@@ -297,12 +331,10 @@ public sealed class VisualModel
 
     private VisualModel(
         string directory,
-        Model3DGroup root,
         IReadOnlyList<VisualModelPart> parts,
         Rect3D bounds)
     {
         DirectoryPath = directory;
-        Root = root;
         Parts = parts;
         Bounds = bounds;
 
@@ -322,8 +354,6 @@ public sealed class VisualModel
     }
 
     public string DirectoryPath { get; }
-
-    public Model3DGroup Root { get; }
 
     public IReadOnlyList<VisualModelPart> Parts { get; }
 
@@ -386,6 +416,7 @@ public sealed class VisualModel
             if (part.Info.ParentIndex >= 0 && partsByIndex.TryGetValue(part.Info.ParentIndex, out var parent))
             {
                 part.Parent = parent;
+                parent.AddChild(part);
                 if (parent.Info.InputBinding.StartsWith("keyboard:", StringComparison.OrdinalIgnoreCase) &&
                     part.Info.FileName.Contains("text", StringComparison.OrdinalIgnoreCase))
                 {
@@ -405,12 +436,13 @@ public sealed class VisualModel
             }
         }
 
-        var root = new Model3DGroup();
         var visiting = new HashSet<VisualModelPart>();
         foreach (var part in parts)
         {
-            root.Children.Add(part.Geometry);
-            EnsureTransform(part, visiting);
+            if (part.Parent is null)
+            {
+                part.RefreshTransforms(visiting);
+            }
         }
 
         var bounds = Rect3D.Empty;
@@ -425,42 +457,7 @@ public sealed class VisualModel
             bounds = bounds.IsEmpty ? transformed : Rect3D.Union(bounds, transformed);
         }
 
-        return new VisualModel(fullPath, root, parts, bounds);
-    }
-
-    private static Matrix3D EnsureTransform(VisualModelPart part, HashSet<VisualModelPart> visiting)
-    {
-        if (part.FullTransform is not null)
-        {
-            return part.WorldStaticMatrix;
-        }
-
-        if (!visiting.Add(part))
-        {
-            part.Parent = null;
-            visiting.Remove(part);
-        }
-
-        var parentWorld = Matrix3D.Identity;
-        if (part.Parent is not null)
-        {
-            parentWorld = EnsureTransform(part.Parent, visiting);
-        }
-
-        visiting.Remove(part);
-
-        var full = new Transform3DGroup();
-        if (part.Parent?.FullTransform is not null)
-        {
-            full.Children.Add(part.Parent.FullTransform);
-        }
-
-        full.Children.Add(part.LocalStaticTransform);
-        full.Children.Add(part.DynamicTransform);
-        part.FullTransform = full;
-        part.Geometry.Transform = full;
-        part.WorldStaticMatrix = Matrix3D.Multiply(parentWorld, part.LocalStaticTransform.Value);
-        return part.WorldStaticMatrix;
+        return new VisualModel(fullPath, parts, bounds);
     }
 
     private static Rect3D TransformBounds(Rect3D rect, Matrix3D matrix)

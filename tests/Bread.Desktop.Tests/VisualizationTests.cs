@@ -1,7 +1,6 @@
 namespace Bread.Desktop.Tests;
 
-using System.Windows.Media;
-using System.Windows.Media.Media3D;
+using Avalonia.Media;
 using Bread.Core.Domain;
 using Bread.Core.Input;
 using Bread.Desktop.Visualization;

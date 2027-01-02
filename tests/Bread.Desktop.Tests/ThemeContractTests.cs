@@ -3,21 +3,25 @@ namespace Bread.Desktop.Tests;
 using System.Xml.Linq;
 
 /// <summary>
-/// Locks the shared design tokens and page styles in <c>Themes/Theme.xaml</c> without loading WPF.
-/// Reads the snapshot copied next to the test assembly.
+/// Locks the shared design tokens in <c>Themes/Theme.axaml</c> and the class-based page
+/// styles in <c>Themes/Styles.axaml</c> without loading the UI stack. Reads the snapshots
+/// copied next to the test assembly.
 /// </summary>
 public sealed class ThemeContractTests
 {
-    private static readonly XNamespace Wpf = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+    private static readonly XNamespace Avalonia = "https://github.com/avaloniaui";
     private static readonly XNamespace Xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
+    private static readonly XNamespace ShadUi = "clr-namespace:ShadUI;assembly=ShadUI";
 
     // Lazy so a missing snapshot surfaces the File.Exists assertion, not a TypeInitializationException.
-    private static readonly Lazy<XDocument> Theme = new(LoadTheme, LazyThreadSafetyMode.ExecutionAndPublication);
+    private static readonly Lazy<XDocument> Theme = new(() => Load("Theme.axaml"), LazyThreadSafetyMode.ExecutionAndPublication);
+    private static readonly Lazy<XDocument> Styles = new(() => Load("Styles.axaml"), LazyThreadSafetyMode.ExecutionAndPublication);
+    private static readonly Lazy<XDocument> App = new(() => Load("App.axaml"), LazyThreadSafetyMode.ExecutionAndPublication);
 
-    private static XDocument LoadTheme()
+    private static XDocument Load(string fileName)
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "UiSnapshot", "Theme.xaml");
-        Assert.True(File.Exists(path), $"Theme snapshot not found at '{path}'.");
+        var path = Path.Combine(AppContext.BaseDirectory, "UiSnapshot", fileName);
+        Assert.True(File.Exists(path), $"UI snapshot not found at '{path}'.");
         return XDocument.Load(path);
     }
 
@@ -30,23 +34,25 @@ public sealed class ThemeContractTests
         return matches[0];
     }
 
-    private static XElement Style(string key)
+    private static XElement ClassStyle(string selector)
     {
-        var element = Resource(key);
-        Assert.Equal("Style", element.Name.LocalName);
-        return element;
+        var matches = Styles.Value.Root!.Elements(Avalonia + "Style")
+            .Where(element => (string?)element.Attribute("Selector") == selector)
+            .ToList();
+        Assert.True(matches.Count == 1, $"Expected exactly one style with selector '{selector}', found {matches.Count}.");
+        return matches[0];
     }
 
     private static string TokenValue(string key) => Resource(key).Value.Trim();
 
     private static string? FindSetterValue(XElement style, string property)
     {
-        var matches = style.Elements(Wpf + "Setter")
+        var matches = style.Elements(Avalonia + "Setter")
             .Where(element => (string?)element.Attribute("Property") == property)
             .ToList();
         Assert.True(
             matches.Count <= 1,
-            $"Expected at most one '{property}' setter on style '{(string?)style.Attribute(Xaml + "Key")}', found {matches.Count}.");
+            $"Expected at most one '{property}' setter on style '{(string?)style.Attribute("Selector")}', found {matches.Count}.");
         return matches.Count == 0 ? null : ((string?)matches[0].Attribute("Value") ?? string.Empty).Trim();
     }
 
@@ -55,13 +61,13 @@ public sealed class ThemeContractTests
         var value = FindSetterValue(style, property);
         Assert.True(
             value is not null,
-            $"Expected a '{property}' setter on style '{(string?)style.Attribute(Xaml + "Key")}'.");
+            $"Expected a '{property}' setter on style '{(string?)style.Attribute("Selector")}'.");
         return value!;
     }
 
-    private static void AssertStyleTarget(XElement style, string targetType)
+    private static void AssertStyleSelector(XElement style, string expectedSelector)
     {
-        Assert.Equal($"{{x:Type {targetType}}}", (string?)style.Attribute("TargetType"));
+        Assert.Equal(expectedSelector, (string?)style.Attribute("Selector"));
     }
 
     [Theory]
@@ -77,25 +83,59 @@ public sealed class ThemeContractTests
     }
 
     [Fact]
+    public void ThemeVariants_DefineTheSamePaletteKeys()
+    {
+        var dictionaries = Theme.Value.Root!.Element(Avalonia + "ResourceDictionary.ThemeDictionaries");
+        Assert.NotNull(dictionaries);
+
+        var light = dictionaries!.Elements(Avalonia + "ResourceDictionary")
+            .Single(dictionary => (string?)dictionary.Attribute(Xaml + "Key") == "Light");
+        var dark = dictionaries.Elements(Avalonia + "ResourceDictionary")
+            .Single(dictionary => (string?)dictionary.Attribute(Xaml + "Key") == "Dark");
+
+        var lightKeys = light.Elements().Select(element => (string?)element.Attribute(Xaml + "Key")).OrderBy(key => key).ToList();
+        var darkKeys = dark.Elements().Select(element => (string?)element.Attribute(Xaml + "Key")).OrderBy(key => key).ToList();
+
+        Assert.NotEmpty(lightKeys);
+        Assert.All(lightKeys, key => Assert.False(string.IsNullOrWhiteSpace(key)));
+        Assert.Equal(lightKeys, darkKeys);
+    }
+
+    [Fact]
+    public void AppTheme_InstallsShadUiAndSharedClassStyles()
+    {
+        var root = App.Value.Root!;
+        Assert.Equal("Application", root.Name.LocalName);
+
+        var styles = root.Element(Avalonia + "Application.Styles");
+        Assert.NotNull(styles);
+        Assert.Contains(styles!.Elements(), element => element.Name == ShadUi + "ShadTheme");
+        Assert.Contains(
+            styles.Elements(Avalonia + "StyleInclude"),
+            element => (string?)element.Attribute("Source") == "avares://Bread/Themes/Styles.axaml");
+
+        var resources = root.Element(Avalonia + "Application.Resources");
+        Assert.NotNull(resources);
+        Assert.Contains(
+            resources!.Descendants(Avalonia + "ResourceInclude"),
+            element => (string?)element.Attribute("Source") == "avares://Bread/Themes/Theme.axaml");
+    }
+
+    [Fact]
     public void PageHeaderStyle_IsAVerticalStackWithBottomGap()
     {
-        var style = Style("PageHeader");
+        var style = ClassStyle("StackPanel.PageHeader");
 
-        AssertStyleTarget(style, "StackPanel");
-        // StackPanel defaults to Vertical; an explicit setter must agree if someone adds one.
-        var orientation = FindSetterValue(style, "Orientation");
-        Assert.True(
-            orientation is null or "Vertical",
-            $"PageHeader Orientation must be absent (default Vertical) or 'Vertical', found '{orientation}'.");
+        Assert.Equal("Vertical", FindSetterValue(style, "Orientation") ?? "Vertical");
         Assert.Equal("0,0,0,24", SetterValue(style, "Margin"));
     }
 
     [Fact]
     public void ActionRowStyle_IsHorizontalWithActionRowMargin()
     {
-        var style = Style("ActionRow");
+        var style = ClassStyle("StackPanel.ActionRow");
 
-        AssertStyleTarget(style, "StackPanel");
+        AssertStyleSelector(style, "StackPanel.ActionRow");
         Assert.Equal("Horizontal", SetterValue(style, "Orientation"));
         Assert.Equal("{StaticResource ActionRowMargin}", SetterValue(style, "Margin"));
     }
@@ -103,9 +143,8 @@ public sealed class ThemeContractTests
     [Fact]
     public void SectionDividerStyle_IsATopHairline()
     {
-        var style = Style("SectionDivider");
+        var style = ClassStyle("Border.SectionDivider");
 
-        AssertStyleTarget(style, "Border");
         Assert.Equal("0,1,0,0", SetterValue(style, "BorderThickness"));
         Assert.Equal("{DynamicResource CardStrokeColorDefaultBrush}", SetterValue(style, "BorderBrush"));
         Assert.Equal("0,16,0,0", SetterValue(style, "Margin"));
@@ -114,9 +153,8 @@ public sealed class ThemeContractTests
     [Fact]
     public void SectionCardStyle_IsPresentWithCardPaddingAndBorder()
     {
-        var style = Style("SectionCard");
+        var style = ClassStyle("Border.SectionCard");
 
-        AssertStyleTarget(style, "Border");
         Assert.Equal("{StaticResource CardPadding}", SetterValue(style, "Padding"));
         Assert.Equal("{StaticResource CardMargin}", SetterValue(style, "Margin"));
         Assert.Equal("1", SetterValue(style, "BorderThickness"));
@@ -124,34 +162,22 @@ public sealed class ThemeContractTests
     }
 
     [Fact]
-    public void ButtonStyles_HoldMinimumHeightAndHorizontalPadding()
+    public void ListStyles_UseTheSharedItemThemes()
     {
-        var action = Style("PageActionButton");
-        AssertStyleTarget(action, "ui:Button");
-        Assert.Equal("{StaticResource ControlMinHeight}", SetterValue(action, "MinHeight"));
-        Assert.Equal("16,0", SetterValue(action, "Padding"));
+        var resources = Styles.Value.Root!.Element(Avalonia + "Styles.Resources");
+        Assert.NotNull(resources);
+        var listBoxItemTheme = resources!.Elements(Avalonia + "ControlTheme")
+            .Single(theme => (string?)theme.Attribute(Xaml + "Key") == "BreadListBoxItemTheme");
+        Assert.Equal("ListBoxItem", (string?)listBoxItemTheme.Attribute("TargetType"));
 
-        var primary = Style("PagePrimaryButton");
-        AssertStyleTarget(primary, "ui:Button");
-        Assert.Equal("{StaticResource PageActionButton}", (string?)primary.Attribute("BasedOn"));
-        Assert.Equal("Primary", SetterValue(primary, "Appearance"));
+        var logListBoxItemTheme = resources.Elements(Avalonia + "ControlTheme")
+            .Single(theme => (string?)theme.Attribute(Xaml + "Key") == "LogListBoxItemTheme");
+        Assert.Equal("ListBoxItem", (string?)logListBoxItemTheme.Attribute("TargetType"));
 
-        var danger = Style("PageDangerButton");
-        AssertStyleTarget(danger, "ui:Button");
-        Assert.Equal("{StaticResource PageActionButton}", (string?)danger.Attribute("BasedOn"));
-        Assert.Equal("Danger", SetterValue(danger, "Appearance"));
-    }
-
-    [Fact]
-    public void ImplicitUiButtonStyle_KeepsUnstyledButtonsOnTheSameRhythm()
-    {
-        var style = Theme.Value.Root!.Elements(Wpf + "Style")
-            .Single(element => element.Attribute("TargetType")?.Value == "{x:Type ui:Button}"
-                && element.Attribute(Xaml + "Key") is null);
-
-        Assert.Equal("{StaticResource DefaultUiButtonStyle}", (string?)style.Attribute("BasedOn"));
-        Assert.Equal("{StaticResource ControlMinHeight}", SetterValue(style, "MinHeight"));
-        Assert.Equal("16,0", SetterValue(style, "Padding"));
+        var listBox = ClassStyle("ListBox");
+        Assert.Equal("{StaticResource BreadListBoxItemTheme}", SetterValue(listBox, "ItemContainerTheme"));
+        var logListBox = ClassStyle("ListBox.LogListBox");
+        Assert.Equal("{StaticResource LogListBoxItemTheme}", SetterValue(logListBox, "ItemContainerTheme"));
     }
 
     [Theory]
@@ -163,10 +189,22 @@ public sealed class ThemeContractTests
     [InlineData("SectionBodyText")]
     [InlineData("EmptyState")]
     [InlineData("InlineEmptyState")]
-    public void TextStyles_Exist(string key)
+    public void TextStyles_ExistAsTextBlockClasses(string key)
     {
-        var style = Style(key);
+        var style = ClassStyle($"TextBlock.{key}");
 
-        AssertStyleTarget(style, "ui:TextBlock");
+        AssertStyleSelector(style, $"TextBlock.{key}");
+        Assert.NotNull(FindSetterValue(style, "Foreground"));
+    }
+
+    [Fact]
+    public void ErrorTextOverride_WinsOverBaseTextClassesByDeclarationOrder()
+    {
+        var styles = Styles.Value.Root!.Elements(Avalonia + "Style").ToList();
+        var baseCaption = styles.FindIndex(style => (string?)style.Attribute("Selector") == "TextBlock.CaptionText");
+        var error = styles.FindIndex(style => (string?)style.Attribute("Selector") == "TextBlock.error");
+
+        Assert.True(baseCaption >= 0);
+        Assert.True(error > baseCaption, "TextBlock.error must be declared after base text classes.");
     }
 }

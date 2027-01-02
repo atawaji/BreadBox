@@ -1,0 +1,307 @@
+<UserControl x:Class="Bread.Desktop.Views.Pages.SettingsPage"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Bread.Desktop.Controls"
+             xmlns:shadui="clr-namespace:ShadUI;assembly=ShadUI"
+             Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+
+    <ScrollViewer ScrollViewer.VerticalScrollBarVisibility="Auto"
+                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+        <StackPanel MaxWidth="{StaticResource PageContentMaxWidth}"
+                    Margin="{StaticResource PageContentPadding}"
+                    HorizontalAlignment="Stretch">
+            <StackPanel Classes="PageHeader">
+                <TextBlock Classes="PageTitleText" Text="Settings" />
+                <TextBlock Classes="PageSubtitleText"
+                              Text="Persisted preferences with explicit runtime effects. Changes are validated before anything is saved." />
+                <TextBlock Margin="0,8,0,0"
+                              Classes="CaptionText"
+                              TextTrimming="CharacterEllipsis">
+                    <Run Text="Settings file: " /><Run Text="{Binding Settings.SettingsFilePath, Mode=OneWay}" />
+                </TextBlock>
+            </StackPanel>
+
+            <!-- Save / revert / status -->
+            <Border Classes="SectionCard">
+                <StackPanel>
+                    <StackPanel Classes="ActionRow" Margin="0">
+                        <Button Content="Save settings"
+                                   Command="{Binding Settings.SaveCommand}"
+                                   shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Save24}" Classes="Primary"/>
+                        <Button Content="Revert edits"
+                                   Command="{Binding Settings.RevertCommand}"
+                                   shadui:ButtonAssist.Icon="{controls:SymbolIconExtension ArrowUndo24}"
+                                   Margin="12,0,0,0"
+                                   ToolTip.Tip="Discard unsaved form edits and reload the persisted settings." Classes="Secondary"/>
+                    </StackPanel>
+                    <TextBlock Margin="0,16,0,0"
+                                  FontSize="12.5"
+                                  Text="{Binding Settings.StatusMessage, Mode=OneWay}"
+                                  TextWrapping="Wrap" Classes="CaptionText" Classes.error="{Binding Settings.IsStatusError}">
+                    </TextBlock>
+                    <TextBlock Margin="0,8,0,0"
+                                  FontSize="12.5"
+                                  Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                                  Text="{Binding Settings.ValidationErrors, Mode=OneWay}"
+                                  TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <!-- General -->
+            <Border Classes="SectionCard">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <controls:SymbolIcon Symbol="Settings24"
+                                       FontSize="18"
+                                       Margin="0,0,8,0"
+                                       VerticalAlignment="Center" />
+                        <TextBlock Classes="SectionTitleText" Text="General" />
+                    </StackPanel>
+                    <TextBlock Margin="0,8,0,16"
+                                  Classes="CaptionText"
+                                  Text="Window and tray behavior applies immediately. Theme previews immediately and applies when saved. Start minimized applies at the next launch." />
+                    <CheckBox Content="Start with Windows (current user)"
+                              IsChecked="{Binding Settings.StartWithWindows, Mode=TwoWay}"
+                              ToolTip.Tip="Adds or removes Bread in the current user's Run registry key when settings are saved." />
+                    <CheckBox Content="Start minimized (next launch)"
+                              IsChecked="{Binding Settings.StartMinimized, Mode=TwoWay}"
+                              Margin="0,8,0,0" />
+                    <CheckBox Content="Minimize to system tray instead of the taskbar"
+                              IsChecked="{Binding Settings.MinimizeToTray, Mode=TwoWay}"
+                              Margin="0,8,0,0" />
+                    <CheckBox Content="Close to system tray (capture and hotkeys keep running)"
+                              IsChecked="{Binding Settings.CloseToTray, Mode=TwoWay}"
+                              Margin="0,8,0,0" />
+                    <Grid Margin="0,16,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,0,8" VerticalAlignment="Center">
+                            <TextBlock Classes="FieldLabel" Text="Theme" />
+                            <ComboBox
+                                      ItemsSource="{Binding Settings.ThemeOptions}"
+                                      SelectedItem="{Binding Settings.Theme, Mode=TwoWay}" AutomationProperties.Name="Theme" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Margin="16,0,0,8" VerticalAlignment="Center">
+                            <TextBlock Classes="FieldLabel" Text="Language" />
+                            <TextBlock VerticalAlignment="Center" Text="{Binding Settings.LanguageText, Mode=OneWay}" />
+                            <TextBlock Margin="0,4,0,0"
+                                          Classes="CaptionText"
+                                          Text="Only en-US ships in this build." />
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Performance -->
+            <Border Classes="SectionCard">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <controls:SymbolIcon Symbol="TopSpeed24"
+                                       FontSize="18"
+                                       Margin="0,0,8,0"
+                                       VerticalAlignment="Center" />
+                        <TextBlock Classes="SectionTitleText" Text="Performance" />
+                    </StackPanel>
+                    <TextBlock Margin="0,8,0,16"
+                                  Classes="CaptionText"
+                                  Text="Consumed when the host pipeline is composed. Saving any change here requires restarting Bread to take effect." />
+                    <StackPanel Margin="0,0,0,16" HorizontalAlignment="Left">
+                        <TextBlock Classes="FieldLabel" Text="Processing mode" />
+                        <ComboBox Width="220"
+                                  ItemsSource="{Binding Settings.ProcessingModes}"
+                                  SelectedItem="{Binding Settings.ProcessingMode, Mode=TwoWay}" AutomationProperties.Name="Processing mode" />
+                    </StackPanel>
+                    <WrapPanel>
+                        <StackPanel Margin="0,0,16,8">
+                            <TextBlock Classes="FieldLabel" Text="Input queue capacity (16-65536)" />
+                            <TextBox Classes="SettingsNumberBox"
+                                     Text="{Binding Settings.InputQueueCapacity, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Input queue capacity" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,16,8">
+                            <TextBlock Classes="FieldLabel" Text="Movement queue capacity (4-4096)" />
+                            <TextBox Classes="SettingsNumberBox"
+                                     Text="{Binding Settings.MovementQueueCapacity, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Movement queue capacity" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,16,8">
+                            <TextBlock Classes="FieldLabel" Text="Stuck-key timeout seconds (1-120)" />
+                            <TextBox Classes="SettingsNumberBox"
+                                     Text="{Binding Settings.StuckKeyTimeoutSeconds, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Stuck-key timeout seconds" />
+                        </StackPanel>
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Input -->
+            <Border Classes="SectionCard">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <controls:SymbolIcon Symbol="Keyboard24"
+                                       FontSize="18"
+                                       Margin="0,0,8,0"
+                                       VerticalAlignment="Center" />
+                        <TextBlock Classes="SectionTitleText" Text="Input" />
+                    </StackPanel>
+                    <TextBlock Margin="0,8,0,16"
+                                  Classes="CaptionText"
+                                  Text="The mouse movement dead zone is applied live when the composed Raw Input monitor supports it. Start capture on startup applies at the next launch." />
+                    <WrapPanel>
+                        <StackPanel Margin="0,0,24,8">
+                            <TextBlock Classes="FieldLabel" Text="Mouse movement dead zone (0-12)" />
+                            <TextBox Classes="SettingsNumberBox"
+                                     Text="{Binding Settings.MouseMoveDeadZone, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Mouse movement dead zone" />
+                        </StackPanel>
+                        <CheckBox Content="Start input capture on startup"
+                                  IsChecked="{Binding Settings.StartCaptureOnStartup, Mode=TwoWay}"
+                                  VerticalAlignment="Bottom"
+                                  Margin="0,0,0,8" />
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Profiles -->
+            <Border Classes="SectionCard">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <controls:SymbolIcon Symbol="Apps24"
+                                       FontSize="18"
+                                       Margin="0,0,8,0"
+                                       VerticalAlignment="Center" />
+                        <TextBlock Classes="SectionTitleText" Text="Game profiles" />
+                    </StackPanel>
+                    <TextBlock Margin="0,8,0,16"
+                                  Classes="CaptionText"
+                                  Text="Automatic switching and the poll interval are applied live. Disabling automatic switching clears the active game profile and stops polling." />
+                    <WrapPanel>
+                        <CheckBox Content="Automatic game-profile switching"
+                                  IsChecked="{Binding Settings.AutomaticSwitchingEnabled, Mode=TwoWay}"
+                                  VerticalAlignment="Center"
+                                  Margin="0,0,24,8" />
+                        <StackPanel Margin="0,0,0,8">
+                            <TextBlock Classes="FieldLabel" Text="Poll interval seconds (1-60)" />
+                            <TextBox Classes="SettingsNumberBox"
+                                     Text="{Binding Settings.PollIntervalSeconds, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Profile poll interval seconds" />
+                        </StackPanel>
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Diagnostics -->
+            <Border Classes="SectionCard">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <controls:SymbolIcon Symbol="Pulse24"
+                                       FontSize="18"
+                                       Margin="0,0,8,0"
+                                       VerticalAlignment="Center" />
+                        <TextBlock Classes="SectionTitleText" Text="Diagnostics" />
+                    </StackPanel>
+                    <TextBlock Margin="0,8,0,16"
+                                  Classes="CaptionText"
+                                  Text="Diagnostics snapshot refresh interval, applied live to the Desktop activity timer." />
+                    <StackPanel>
+                        <TextBlock Classes="FieldLabel" Text="Refresh interval milliseconds (250-5000)" />
+                        <TextBox Classes="SettingsNumberBox"
+                                     Text="{Binding Settings.RefreshIntervalMs, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Diagnostics refresh interval milliseconds" />
+                    </StackPanel>
+                    <CheckBox Margin="0,16,0,0"
+                              Content="Enable developer mode"
+                              IsChecked="{Binding Settings.DeveloperMode, Mode=TwoWay}" AutomationProperties.Name="Enable developer mode" />
+                    <TextBlock Margin="0,8,0,0"
+                                  Classes="CaptionText"
+                                  Text="Reveals the Diagnostics Lab page (live input monitor, pipeline viewers, graphs, macro/profile history, health monitors, compatibility report and diagnostics bundle export) and extended environment readouts. Off by default so the normal UI stays uncluttered." />
+                </StackPanel>
+            </Border>
+
+            <!-- Setup wizard -->
+            <Border Margin="0,12,0,0" Padding="16,14" VerticalAlignment="Stretch">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <controls:SymbolIcon Symbol="ArrowClockwise24"
+                                       FontSize="18"
+                                       Margin="0,0,8,0"
+                                       VerticalAlignment="Center" />
+                        <TextBlock FontSize="15" FontWeight="SemiBold" Text="Setup wizard" />
+                    </StackPanel>
+                    <TextBlock Margin="0,3,0,10"
+                                  Classes="CaptionText"
+                                  Text="Reopens the first-run setup wizard at the Welcome step: environment check, scenario, devices, preset and optional preferences. Saving this page keeps your setup completion state and answers intact; only finishing the wizard changes them." />
+                    <StackPanel Orientation="Horizontal">
+                        <Button Content="Run setup again"
+                                   Command="{Binding Setup.OpenCommand}"
+                                   shadui:ButtonAssist.Icon="{controls:SymbolIconExtension ArrowClockwise24}" Classes="Secondary"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Updates -->
+            <Border Classes="SectionCard">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <controls:SymbolIcon Symbol="ArrowDownload24"
+                                       FontSize="18"
+                                       Margin="0,0,8,0"
+                                       VerticalAlignment="Center" />
+                        <TextBlock Classes="SectionTitleText" Text="Updates" />
+                    </StackPanel>
+                    <TextBlock Margin="0,8,0,16"
+                                  Classes="CaptionText"
+                                  Text="Stable receives normal releases only; Preview also receives prereleases. The startup check only reads the release feed and notifies when a newer version exists — downloading and installing is always an explicit action on the Install &amp; Update page. Changes apply when saved." />
+                    <StackPanel Margin="0,0,0,8" HorizontalAlignment="Left">
+                        <TextBlock Classes="FieldLabel" Text="Update channel" />
+                        <ComboBox Width="200"
+                                  ItemsSource="{Binding Settings.UpdateChannelOptions}"
+                                  SelectedItem="{Binding Settings.UpdateChannel, Mode=TwoWay}" AutomationProperties.Name="Update channel" />
+                    </StackPanel>
+                    <CheckBox
+                              Content="Check for updates on startup"
+                              IsChecked="{Binding Settings.CheckForUpdatesOnStartup, Mode=TwoWay}" AutomationProperties.Name="Check for updates on startup" />
+                    <TextBlock Margin="0,8,0,0"
+                                  Classes="CaptionText"
+                                  Text="Updates require an authenticode-signed Bread.exe, or an explicit unsigned override for locally built packages. Program files live under %LocalAppData%\Programs\Bread; uninstalling preserves your configuration and profiles in %LocalAppData%\Bread." />
+                </StackPanel>
+            </Border>
+
+            <!-- Hotkeys -->
+            <Border Classes="SectionCard">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <controls:SymbolIcon Symbol="Keyboard24"
+                                       FontSize="18"
+                                       Margin="0,0,8,0"
+                                       VerticalAlignment="Center" />
+                        <TextBlock Classes="SectionTitleText" Text="Global hotkeys" />
+                    </StackPanel>
+                    <TextBlock Margin="0,8,0,16"
+                                  Classes="CaptionText"
+                                  Text="Global shortcuts register with Windows when settings are saved. Use chords such as Ctrl+Alt+F9, Win+Shift+S or F10; leave a field empty to unbind it. Duplicate chords are rejected before saving." />
+                    <CheckBox Content="Enable global hotkeys"
+                              IsChecked="{Binding Settings.HotkeysEnabled, Mode=TwoWay}"
+                              Margin="0,0,0,16" />
+                    <ItemsControl ItemsSource="{Binding Settings.Hotkeys}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="0,0,0,16">
+                                    <TextBlock Classes="FieldLabel"
+                                                  Text="{Binding DisplayName}" />
+                                    <TextBox
+                                             Width="260"
+                                             MaxWidth="260"
+                                             HorizontalAlignment="Left"
+                                             MinWidth="220"
+                                             Text="{Binding Gesture, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{Binding DisplayName}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Margin="0,0,0,8"
+                                  Classes="CaptionText"
+                                  Text="{Binding HotkeyStatusText, Mode=OneWay}" />
+                    <TextBlock Classes="CaptionText"
+                                  Text="Emergency stop (Ctrl+Alt+Delete gesture) always stops emulation and releases every virtual control." />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

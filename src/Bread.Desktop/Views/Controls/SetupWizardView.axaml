@@ -1,0 +1,340 @@
+<UserControl x:Class="Bread.Desktop.Views.Controls.SetupWizardView"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Bread.Desktop.Controls"
+             xmlns:shadui="clr-namespace:ShadUI;assembly=ShadUI"
+             Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+    <Grid>
+        <!-- Backdrop: dims the shell and blocks clicks while the wizard is open. -->
+        <Border Background="#A6000000" AutomationProperties.Name="Setup wizard backdrop" />
+
+        <Border x:Name="WizardCard"
+                MaxWidth="760"
+                Margin="24"
+                Padding="{StaticResource CardPadding}"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Focusable="True"
+                Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="12" AutomationProperties.AutomationId="SetupWizardCard" AutomationProperties.Name="Bread setup wizard">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Header: step position, title, subtitle -->
+                <StackPanel Grid.Row="0" Margin="0,0,0,16">
+                    <TextBlock Classes="FieldLabel"
+                                  Margin="0,0,0,4"
+                                  Text="{Binding StepPositionText, Mode=OneWay}" />
+                    <TextBlock Classes="PageTitleText"
+                                  FontSize="22"
+                                  Text="{Binding CurrentStepTitle, Mode=OneWay}" AutomationProperties.HeadingLevel="1" />
+                    <TextBlock Classes="PageSubtitleText"
+                                  Text="{Binding CurrentStepSubtitle, Mode=OneWay}" />
+                </StackPanel>
+
+                <!-- Step content -->
+                <ScrollViewer Grid.Row="1"
+                              MinHeight="220"
+                              MaxHeight="420"
+                              ScrollViewer.VerticalScrollBarVisibility="Auto"
+                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                              Focusable="False">
+                    <Grid Margin="0,0,8,0">
+
+                        <!-- Step 0: Welcome -->
+                        <StackPanel IsVisible="{Binding IsWelcomeStep}">
+                            <TextBlock Classes="SectionBodyText"
+                                          Text="Bread lets a keyboard and mouse drive one or more virtual Xbox controllers, so PC games see a pad where you prefer keys. Setup walks through the few things Bread needs before your first session." />
+                            <StackPanel Margin="0,16,0,0">
+                                <TextBlock Classes="SectionBodyText" Margin="0,0,0,8"
+                                              Text="1. Check the environment: the virtual controller driver and connected devices." />
+                                <TextBlock Classes="SectionBodyText" Margin="0,0,0,8"
+                                              Text="2. Pick a starting scenario, assign devices and choose a preset." />
+                                <TextBlock Classes="SectionBodyText" Margin="0,0,0,8"
+                                              Text="3. Optionally note later-phase preferences and review your choices." />
+                            </StackPanel>
+                            <TextBlock Classes="CaptionText"
+                                          Margin="0,16,0,0"
+                                          Text="You can cancel at any time. Nothing is saved until you finish, and you can run setup again later from Home or Settings." />
+                        </StackPanel>
+
+                        <!-- Step 1: Environment -->
+                        <StackPanel IsVisible="{Binding IsEnvironmentStep}">
+                            <Grid Margin="0,0,0,16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="220" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Grid.Row="0" Grid.Column="0" Classes="FieldLabel" Text="Virtual controller driver" />
+                                <TextBlock Grid.Row="0" Grid.Column="1" Classes="MetricValue" Margin="0,0,0,12"
+                                              Text="{Binding DriverStatusText, Mode=OneWay}" />
+
+                                <TextBlock Grid.Row="1" Grid.Column="0" Classes="FieldLabel" Text="Permissions" />
+                                <TextBlock Grid.Row="1" Grid.Column="1" Classes="MetricValue" Margin="0,0,0,12"
+                                              Text="{Binding ElevationStatusText, Mode=OneWay}" />
+
+                                <TextBlock Grid.Row="2" Grid.Column="0" Classes="FieldLabel" Text="Detected input devices" />
+                                <TextBlock Grid.Row="2" Grid.Column="1" Classes="MetricValue" Margin="0,0,0,0"
+                                              Text="{Binding DeviceCountsText, Mode=OneWay}" />
+                            </Grid>
+
+                            <controls:InfoBar Title="Driver install needs administrator approval"
+                                        Message="Windows shows a permission prompt. If you cancel, setup stays on this step so you can try again later."
+                                        IsClosable="False"
+                                        IsOpen="True"
+                                        Severity="Informational"
+                                        IsVisible="{Binding IsDriverMissing}" />
+
+                            <StackPanel Orientation="Horizontal" Margin="{StaticResource ActionRowMargin}">
+                                <Button Content="Install driver"
+                                           Command="{Binding InstallDriverCommand}"
+                                           shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Shield24}" Classes="Primary"/>
+                                <Button Content="Refresh"
+                                           Command="{Binding RefreshDevicesCommand}"
+                                           shadui:ButtonAssist.Icon="{controls:SymbolIconExtension ArrowClockwise24}"
+                                           Margin="12,0,0,0"
+                                           ToolTip.Tip="Re-read the driver state and device counts." Classes="Secondary"/>
+                            </StackPanel>
+                        </StackPanel>
+
+                        <!-- Step 2: Scenario -->
+                        <StackPanel IsVisible="{Binding IsScenarioStep}">
+                            <RadioButton GroupName="SetupScenario"
+                                         HorizontalContentAlignment="Stretch"
+                                         Margin="0,0,0,12"
+                                         IsChecked="{Binding IsKeyboardMouseScenario, Mode=TwoWay}" AutomationProperties.Name="Keyboard and mouse">
+                                <StackPanel Margin="4,0,0,0" MaxWidth="660">
+                                    <TextBlock FontSize="14" FontWeight="SemiBold" Text="Keyboard and mouse" />
+                                    <TextBlock Classes="SectionBodyText" Margin="0,4,0,0"
+                                                  Text="Translate a keyboard and mouse into a virtual controller with a preset. The everyday setup for games that support a controller." />
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton GroupName="SetupScenario"
+                                         HorizontalContentAlignment="Stretch"
+                                         Margin="0,0,0,12"
+                                         IsChecked="{Binding IsGamepadPassthroughScenario, Mode=TwoWay}" AutomationProperties.Name="Physical gamepad passthrough">
+                                <StackPanel Margin="4,0,0,0" MaxWidth="660">
+                                    <TextBlock FontSize="14" FontWeight="SemiBold" Text="Physical gamepad passthrough" />
+                                    <TextBlock Classes="SectionBodyText" Margin="0,4,0,0"
+                                                  Text="Also pass a connected physical gamepad through to the selected virtual controller while emulation runs." />
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton GroupName="SetupScenario"
+                                         HorizontalContentAlignment="Stretch"
+                                         Margin="0,0,0,8"
+                                         IsChecked="{Binding IsCustomScenario, Mode=TwoWay}" AutomationProperties.Name="Custom setup">
+                                <StackPanel Margin="4,0,0,0" MaxWidth="660">
+                                    <TextBlock FontSize="14" FontWeight="SemiBold" Text="Custom setup" />
+                                    <TextBlock Classes="SectionBodyText" Margin="0,4,0,0"
+                                                  Text="Configure everything yourself later on the Devices, Presets and Controllers pages. Nothing extra is enabled now." />
+                                </StackPanel>
+                            </RadioButton>
+                        </StackPanel>
+
+                        <!-- Step 3: Devices -->
+                        <StackPanel IsVisible="{Binding IsDevicesStep}">
+                            <controls:InfoBar Title="Emulation is running"
+                                        Message="Stop emulation before changing devices."
+                                        IsClosable="False"
+                                        IsOpen="True"
+                                        Severity="Warning"
+                                        Margin="0,0,0,12"
+                                        IsVisible="{Binding IsEmulationRunning}" />
+                            <TextBlock Classes="SectionBodyText"
+                                          Margin="0,0,0,12"
+                                          Text="{Binding DevicesEditingNote, Mode=OneWay}" />
+
+                            <ItemsControl ItemsSource="{Binding Slots}"
+                                          IsEnabled="{Binding IsEmulationRunning, Converter={StaticResource InverseBool}}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                BorderThickness="0,1,0,0"
+                                                Padding="0,12,0,12">
+                                            <StackPanel>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                                        <TextBlock Classes="FieldLabel" Text="Keyboard" />
+                                                        <ComboBox
+                                                                  controls:ItemsControlAssist.DisplayMemberPath="FriendlyName"
+                                                                  ItemsSource="{Binding AvailableKeyboards}"
+                                                                  SelectedItem="{Binding SelectedKeyboard, Mode=TwoWay}" AutomationProperties.Name="Keyboard" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                                        <TextBlock Classes="FieldLabel" Text="Mouse" />
+                                                        <ComboBox
+                                                                  controls:ItemsControlAssist.DisplayMemberPath="FriendlyName"
+                                                                  ItemsSource="{Binding AvailableMice}"
+                                                                  SelectedItem="{Binding SelectedMouse, Mode=TwoWay}" AutomationProperties.Name="Mouse" />
+                                                    </StackPanel>
+                                                </Grid>
+                                                <TextBlock Classes="CaptionText" Margin="0,8,0,0">
+                                                    <Run FontWeight="SemiBold" Text="{Binding SlotTitle, Mode=OneWay}" />
+                                                    <Run Text="  ·  " />
+                                                    <Run Text="{Binding DeviceSummary, Mode=OneWay}" />
+                                                </TextBlock>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <TextBlock Classes="EmptyState"
+                                          Text="No controller slots are configured. Add a slot on the Controllers page first."
+                                          IsVisible="{Binding HasSlots, Converter={StaticResource InverseBool}}" />
+
+                            <StackPanel Orientation="Horizontal" Margin="{StaticResource ActionRowMargin}">
+                                <Button Content="Auto-assign devices"
+                                           Command="{Binding AutoAssignDevicesCommand}"
+                                           shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Wand24}" Classes="Secondary"/>
+                                <Button Content="Refresh devices"
+                                           Command="{Binding RefreshDevicesCommand}"
+                                           shadui:ButtonAssist.Icon="{controls:SymbolIconExtension ArrowClockwise24}"
+                                           Margin="12,0,0,0" Classes="Secondary"/>
+                            </StackPanel>
+                        </StackPanel>
+
+                        <!-- Step 4: Preset -->
+                        <StackPanel IsVisible="{Binding IsPresetStep}">
+                            <TextBlock Classes="SectionBodyText"
+                                          Margin="0,0,0,12"
+                                          Text="Choose one preset to apply to every slot. You can change presets per slot later on the Controllers and Presets pages." />
+                            <ListBox ItemsSource="{Binding Presets}"
+                                     SelectedItem="{Binding SelectedPreset, Mode=TwoWay}"
+                                     MinHeight="160"
+                                     MaxHeight="260"
+                                     Background="Transparent"
+                                     BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                     BorderThickness="1"
+                                     Padding="4"
+                                     IsVisible="{Binding HasPresets}" AutomationProperties.Name="Presets">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel>
+                                            <TextBlock FontWeight="SemiBold"
+                                                          FontSize="14"
+                                                          Text="{Binding Name}" />
+                                            <TextBlock Classes="CaptionText"
+                                                          Margin="0,2,0,0"
+                                                          Text="{Binding Summary}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <TextBlock Classes="EmptyState"
+                                          Text="No presets are available. Built-in presets appear after the presets file loads."
+                                          IsVisible="{Binding HasPresets, Converter={StaticResource InverseBool}}" />
+                        </StackPanel>
+
+                        <!-- Step 5: Optional preferences -->
+                        <StackPanel IsVisible="{Binding IsOptionalStep}">
+                            <CheckBox
+                                      Content="Enable keyboard blocking"
+                                      IsChecked="{Binding KeyboardBlockingEnabled, Mode=TwoWay}" AutomationProperties.Name="Enable keyboard blocking (later phase)" />
+                            <TextBlock Classes="CaptionText"
+                                          Margin="24,4,0,0"
+                                          Text="Saved now. Keyboard blocking takes effect in a later phase; it is not active yet." />
+
+                            <CheckBox Margin="0,16,0,0"
+                                      Content="Enable integrations"
+                                      IsChecked="{Binding IntegrationsEnabled, Mode=TwoWay}" AutomationProperties.Name="Enable integrations preference" />
+                            <TextBlock Classes="CaptionText"
+                                          Margin="24,4,0,0"
+                                          Text="Saved with the setup answers. Manage the live bridge on the Integrations page; profiles saved before the integrations section use this as the starting auto-start preference." />
+
+                            <StackPanel Margin="0,16,0,0">
+                                <TextBlock Classes="FieldLabel" Text="Target process (optional)" />
+                                <TextBox
+                                         MaxWidth="360"
+                                         HorizontalAlignment="Left"
+                                         MinWidth="280"
+                                         Text="{Binding TargetProcess, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Target process" />
+                                <TextBlock Classes="CaptionText"
+                                              Margin="0,4,0,0"
+                                              Text="{Binding TargetProcessHint, Mode=OneWay}" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <!-- Step 6: Finish -->
+                        <StackPanel IsVisible="{Binding IsFinishStep}">
+                            <Border Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}"
+                                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="6"
+                                    Padding="16">
+                                <ItemsControl ItemsSource="{Binding FinishSummary}" AutomationProperties.Name="Setup summary">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Classes="SectionBodyText"
+                                                          FontSize="13"
+                                                          Margin="0,0,0,4"
+                                                          Text="{Binding}" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Border>
+
+                            <CheckBox Margin="0,16,0,0"
+                                      Content="Start emulation when setup finishes"
+                                      IsChecked="{Binding StartEmulationOnFinish, Mode=TwoWay}" AutomationProperties.Name="Start emulation when setup finishes" />
+                            <CheckBox Margin="0,10,0,0"
+                                      Content="Open Controller Testing when setup finishes"
+                                      IsChecked="{Binding OpenControllerTestingOnFinish, Mode=TwoWay}" AutomationProperties.Name="Open Controller Testing when setup finishes" />
+                        </StackPanel>
+                    </Grid>
+                </ScrollViewer>
+
+                <!-- Footer: status on the left, navigation on the right -->
+                <Border Grid.Row="2"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="0,1,0,0"
+                        Margin="0,16,0,0"
+                        Padding="0,16,0,0">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock Grid.Column="0"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,12,0"
+                                   TextWrapping="Wrap"
+                                   FontSize="12.5"
+                                   Text="{Binding StatusMessage, Mode=OneWay}" Classes="CaptionText" Classes.error="{Binding IsStatusError}">
+                        </TextBlock>
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Content="Close"
+                                       Command="{Binding CloseCommand}"
+                                       ToolTip.Tip="Cancel setup without saving." Classes="Secondary"/>
+                            <Button Content="Back"
+                                       Command="{Binding BackCommand}"
+                                       Margin="8,0,0,0" Classes="Secondary"/>
+                            <Button Content="{Binding NextLabel, Mode=OneWay}"
+                                       Command="{Binding NextCommand}"
+                                       shadui:ButtonAssist.Icon="{controls:SymbolIconExtension ArrowRight24}"
+                                       Margin="8,0,0,0"
+                                       MinWidth="96" Classes="Primary"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

@@ -1,7 +1,8 @@
 using System;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Threading;
+using System;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Bread.Desktop.ViewModels;
 
 namespace Bread.Desktop.Views.Pages;
@@ -17,7 +18,7 @@ public partial class ControllersPage : UserControl
     public ControllersPage()
     {
         InitializeComponent();
-        _liveTimer = new DispatcherTimer(DispatcherPriority.Background)
+        _liveTimer = new DispatcherTimer
         {
             Interval = TimeSpan.FromMilliseconds(50),
         };
@@ -26,13 +27,13 @@ public partial class ControllersPage : UserControl
         Unloaded += OnUnloaded;
     }
 
-    private void OnLoaded(object sender, RoutedEventArgs e)
+    private void OnLoaded(object? sender, RoutedEventArgs e)
     {
         RefreshLive();
         _liveTimer.Start();
     }
 
-    private void OnUnloaded(object sender, RoutedEventArgs e) => _liveTimer.Stop();
+    private void OnUnloaded(object? sender, RoutedEventArgs e) => _liveTimer.Stop();
 
     private void OnLiveTimerTick(object? sender, EventArgs e) => RefreshLive();
 
